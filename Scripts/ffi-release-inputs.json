@@ -1,10 +1,10 @@
 {
-  "source_run_id": 46531754347,
+  "source_run_id": 46536282731,
   "source_run_attempt": 1,
   "release_tag": "v1.5.26",
   "artifact_name": "catbird-mls-ffi",
   "sources": {
-    "CatbirdMLSCore": "4fffbfd981916b86d321e2b58bfa68f81b9261ee",
+    "CatbirdMLSCore": "87e902fd1ae0f24e89dfee96b47f660e1199c20f",
     "Petrel": "0e6e0af40d13d0e5961434b94b120fba45bb3251",
     "Petrel-rust": "0e6e0af40d13d0e5961434b94b120fba45bb3251",
     "PetrelCatbird": "517014dc51bab44dc5e6db959269205ca1bf8612",
