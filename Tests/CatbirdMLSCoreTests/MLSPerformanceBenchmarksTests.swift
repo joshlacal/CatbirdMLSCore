@@ -460,12 +460,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
 
     let (observedHttpCalls, observedDsCalls) = httpCountLock.withLock { (totalHttpCalls, dsHttpCalls) }
     let keychainReads = backend.copyMatchingCount
-    // NativeArchiveMockNetwork predates `com.atproto.space.createSpace` in FFI v1.5.25; any other
-    // contract violation indicates a real protocol regression.
-    let unexpectedViolations = NativeArchiveMockNetwork.shared.contractViolations.filter {
-      !$0.hasPrefix("com.atproto.space.createSpace:")
-    }
-    XCTAssertEqual(unexpectedViolations, [])
+    XCTAssertEqual(NativeArchiveMockNetwork.shared.contractViolations, [])
     // Live DS calls: 15 sends (30 DS calls) + 15 deduplicated acks (vs 30) + 1 coalesced sync (~5 DS calls vs 20) = ~50 DS calls (vs 110 baseline)
     XCTAssertLessThanOrEqual(observedDsCalls, 56)
     // Total HTTP calls including coalesced background Space flushes <= 64 (vs 110 in baseline)

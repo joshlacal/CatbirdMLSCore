@@ -2,6 +2,7 @@ import CPetrelBLAKE3
 import CatbirdMLS
 import CryptoKit
 import Foundation
+import Petrel
 import PetrelCore
 import PetrelCrypto
 import PetrelCatbird
@@ -82,6 +83,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   private var mainThreadRequest = false
   private var sequence: UInt64 = 0
   // PDS + Space world.
+  private var createdSpaces: Set<String> = []
   private var records: [RecordKey: StoredRecord] = [:]
   private var mailboxKeys: [String: [String: StoredRecord]] = [:]
   private var repoRevisions: [String: String] = [:]
@@ -130,6 +132,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     overrideRejections = [:]
     mainThreadRequest = false
     sequence = 0
+    createdSpaces = []
     records = [:]
     mailboxKeys = [:]
     repoRevisions = [:]
@@ -319,6 +322,15 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         return try mailboxKeysRecord(account: account, nsid: nsid, params: params, body: json)
       }
       return try repoRecord(nsid: nsid, params: params, body: json)
+    case "com.atproto.space.createSpace":
+      guard method == "POST",
+            let input = try? JSONDecoder().decode(ComAtprotoSpaceCreateSpace.Input.self, from: body)
+      else { return xrpcError(400, "InvalidRequest") }
+      if case .unexpected = input.policy { return xrpcError(400, "UnsupportedPolicy") }
+      let space = try SpaceRef(spaceDID: account, spaceType: input.spaceType.nsidString(), skey: input.skey?.value ?? tid(next()))
+      if let denied = overridden(space.uriString()) { return denied }
+      guard createdSpaces.insert(space.uriString()).inserted else { return xrpcError(400, "SpaceAlreadyExists") }
+      return reply(200, ["space": space.uriString()])
     case "com.atproto.space.getDelegationToken":
       let space = try SpaceURI(try required(params, "space"))
       let token = SpaceToken.mint(typ: SpaceToken.delegation, key: signingKey(account), claims: [
