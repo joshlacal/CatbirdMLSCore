@@ -90,7 +90,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   private var repoOperations: [String: [SpaceOperation]] = [:]
   private var spentDelegations: Set<String> = []
   private struct RepositorySnapshot {
-    let root: CID
+    let recordCIDs: [String: CID]
     let revision: String
     let commit: CID
     let car: Data
@@ -620,9 +620,11 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return xrpcError(403, "NotAuthorized")
     }
     if let denied = overridden(space.raw) { return denied }
-    let written = records
-      .filter { $0.key.space == space.raw && $0.key.repo == writer }
-      .sorted { "\($0.key.collection)/\($0.key.rkey)".utf8.lexicographicallyPrecedes("\($1.key.collection)/\($1.key.rkey)".utf8) }
+    func sortedRecords() -> [(key: RecordKey, value: StoredRecord)] {
+      records
+        .filter { $0.key.space == space.raw && $0.key.repo == writer }
+        .sorted { "\($0.key.collection)/\($0.key.rkey)".utf8.lexicographicallyPrecedes("\($1.key.collection)/\($1.key.rkey)".utf8) }
+    }
     switch nsid {
     case "com.atproto.space.getRecord":
       let collection = try required(params, "collection")
@@ -638,7 +640,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     case "com.atproto.space.listRecords":
       let collection = params["collection"]
       let reverse = params["reverse"] == "true"
-      var matching = written.filter { entry in
+      var matching = sortedRecords().filter { entry in
         let path = "\(entry.key.collection)/\(entry.key.rkey)"
         return (collection == nil || entry.key.collection == collection)
           && (params["cursor"].map { reverse ? path < $0 : path > $0 } ?? true)
@@ -712,6 +714,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return out
     case "com.atproto.space.getLatestCommit", "com.atproto.space.getRepo", "com.atproto.space.listRepoOps":
       let rev = repoRevisions["\(space.raw)|\(writer)"] ?? tid(0)
+      let written = sortedRecords()
       let data = commitment(written)
       let (label, share, secret) = try sharedSecret(writer, acceptSignature, profile: "atproto-space-commit")
       let commit: JSON = [
@@ -873,26 +876,28 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   /// full exports and head queries share it until a record changes.
   private func repositorySnapshot(did: String) throws -> RepositorySnapshot {
     typealias Leaf = (path: Data, cid: CID, depth: Int)
+    var repository: [String: StoredRecord] = [:]
+    for (key, record) in pdsRecords where key.hasPrefix(did + "|") {
+      let path = key.dropFirst(did.count + 1).replacingOccurrences(of: "|", with: "/")
+      repository[path] = StoredRecord(value: record.value, cid: record.cid)
+    }
+    for (rkey, record) in mailboxKeys[did] ?? [:] {
+      repository["\(Self.mailboxKeysCollection)/\(rkey)"] = record
+    }
+    let recordCIDs = repository.mapValues(\.cid)
+    if let prior = signedRepositories[did], prior.recordCIDs == recordCIDs { return prior }
     var blocks: [CID: Data] = [:]
     var leaves: [Leaf] = []
-    func add(_ path: String, _ value: Any) throws {
-      let encoded = try DAGCBOR.encodeValue(try dataModel(value))
-      let cid = CID.fromDAGCBOR(encoded)
+    for (path, record) in repository {
+      let encoded = try DAGCBOR.encodeValue(try dataModel(record.value))
       let key = Data(path.utf8)
       var zeros = 0
       for byte in SHA256.hash(data: key) {
         zeros += byte.leadingZeroBitCount
         if byte != 0 { break }
       }
-      leaves.append((key, cid, zeros / 2))
-      blocks[cid] = encoded
-    }
-    for (key, record) in pdsRecords where key.hasPrefix(did + "|") {
-      let path = key.dropFirst(did.count + 1).replacingOccurrences(of: "|", with: "/")
-      try add(path, record.value)
-    }
-    for (rkey, record) in mailboxKeys[did] ?? [:] {
-      try add("\(Self.mailboxKeysCollection)/\(rkey)", record.value)
+      leaves.append((key, record.cid, zeros / 2))
+      blocks[record.cid] = encoded
     }
     leaves.sort { $0.path.lexicographicallyPrecedes($1.path) }
 
@@ -923,7 +928,6 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return cid
     }
     let root = try tree(leaves[...], depth: leaves.map(\.depth).max() ?? 0)
-    if let prior = signedRepositories[did], prior.root == root { return prior }
     let revision = tid(next())
     var commit: JSON = ["did": did, "version": Int64(3), "rev": revision, "prev": NSNull(),
                         "data": CIDAsLink(cid: root, representation: .link)]
@@ -936,7 +940,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     for (cid, block) in blocks.sorted(by: { $0.key.string < $1.key.string }) {
       car.append(starFrame(cid.bytes + block))
     }
-    let snapshot = RepositorySnapshot(root: root, revision: revision, commit: cid, car: car)
+    let snapshot = RepositorySnapshot(recordCIDs: recordCIDs, revision: revision, commit: cid, car: car)
     signedRepositories[did] = snapshot
     return snapshot
   }
