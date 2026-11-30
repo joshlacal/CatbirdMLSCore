@@ -735,4 +735,310 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
     XCTAssertNil(try storeA.loadCachedChatDpopToken(accountDidHash: didHash))
     XCTAssertNil(storeA.resolvedPushWakeMaterial(forKid: wakeKeys.kid))
   }
+
+  func testBench6_WP4SendServiceAuthPrewarmOneRttLatencyAndZeroJtiReuse() async throws {
+    NativeArchiveMockNetwork.shared.reset()
+    let boundedSession = MLSBoundedURLSession(protocolClasses: [NativeArchiveMockURLProtocol.self])
+    defer { boundedSession.invalidateAndCancel() }
+
+    let accountDid = "did:plc:perfbenchwpfouraaaaaaaaa"
+    let conversationId = "9b1f2c3e-4b5d-4e6f-8a7b-9c0d1e2f3b06"
+    let deviceId = "9b1f2c3e-4b5d-4e6f-8a7b-9c0d1e2f3a06"
+    let keystore = KeychainPlatformKeyStore(
+      service: "blue.catbird.mls.perf6.\(UUID().uuidString)",
+      accessGroup: nil,
+      backend: SimulatedIPCKeychainBackend(ipcMicros: 10)
+    )
+
+    let stateLock = NSLock()
+    nonisolated(unsafe) var wanLatencyEnabled = false
+    nonisolated(unsafe) var mintedCounter = 0
+    nonisolated(unsafe) var seenBearerTokens = Set<String>()
+    nonisolated(unsafe) var seenSendTokens = Set<String>()
+    nonisolated(unsafe) var replayViolations = 0
+
+    let transport = PetrelPlatformTransport(
+      boundAccountDid: accountDid,
+      homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
+      homeDsDid: NativeArchiveMockNetwork.dsDid,
+      ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)),
+      actorDeviceId: deviceId,
+      boundedSession: boundedSession,
+      httpOverride: { req in
+        let isDs = req.url.hasPrefix(NativeArchiveMockNetwork.dsEndpoint) && req.url.contains("/xrpc/blue.catbird.")
+        let simulateWan = stateLock.withLock { wanLatencyEnabled }
+        if isDs {
+          let authHeader = req.headers.first {
+            $0.name.caseInsensitiveCompare("Authorization") == .orderedSame
+          }?.value ?? ""
+          guard authHeader.hasPrefix("Bearer jti-") else {
+            return PlatformHttpResponse(
+              status: 401,
+              headers: [PlatformHttpHeader(name: "content-type", value: "application/json")],
+              body: Data(#"{"error":"MissingServiceAuth","message":"expected single-use Bearer token"}"#.utf8)
+            )
+          }
+          let token = String(authHeader.dropFirst("Bearer ".count))
+          let isReplay: Bool = stateLock.withLock {
+            if !seenBearerTokens.insert(token).inserted {
+              replayViolations += 1
+              return true
+            }
+            if req.url.hasSuffix("/xrpc/blue.catbird.chat.sendMessage") {
+              seenSendTokens.insert(token)
+            }
+            return false
+          }
+          if isReplay {
+            return PlatformHttpResponse(
+              status: 401,
+              headers: [PlatformHttpHeader(name: "content-type", value: "application/json")],
+              body: Data(#"{"error":"ReplayDetected","message":"ENFORCE_JTI single-use violation"}"#.utf8)
+            )
+          }
+          if simulateWan {
+            // 25ms WAN RTT to mls-ds
+            usleep(25_000)
+          }
+        }
+        return NativeArchiveMockNetwork.shared.handle(req)
+      },
+      serviceAuthMinter: { aud, lxm in
+        let simulateWan = stateLock.withLock { wanLatencyEnabled }
+        if simulateWan {
+          // 25ms WAN RTT to nest -> own PDS for com.atproto.server.getServiceAuth
+          try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let id = stateLock.withLock { () -> Int in
+          mintedCounter += 1
+          return mintedCounter
+        }
+        return (accountDid: accountDid, token: "jti-\(id)-\(aud)-\(lxm)")
+      }
+    )
+
+    let config = CatbirdMlsClientConfig(
+      storageRoot: tempRoot.path,
+      accountDid: accountDid,
+      deviceId: deviceId,
+      homeDsDid: NativeArchiveMockNetwork.dsDid,
+      homeDsEndpoint: NativeArchiveMockNetwork.dsEndpoint,
+      pdsEndpoint: NativeArchiveMockNetwork.pdsEndpoint(for: accountDid)
+    )
+
+    let coordinator = try await MLSClientCoordinator.open(
+      config: config,
+      keystore: keystore,
+      transport: transport
+    )
+    _ = try await coordinator.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    _ = try await coordinator.createGroup(
+      conversationId: conversationId,
+      sequencerDid: NativeArchiveMockNetwork.dsDid,
+      title: "WP-4 Prewarm Bench",
+      description: nil
+    )
+
+    stateLock.withLock {
+      wanLatencyEnabled = true
+      seenSendTokens.removeAll()
+      replayViolations = 0
+    }
+
+    // 1. Measure 8 cold un-warmed sends (2 sequential 25ms WAN RTTs: getServiceAuth + sendMessage)
+    var coldSamplesMs: [Double] = []
+    for i in 1...8 {
+      transport.invalidatePrewarmedServiceAuth()
+      let msgId = String(format: "9b1f2c3e-4b5d-4e6f-8a7b-c01d%08x", i)
+      let t0 = ContinuousClock.now
+      _ = try await coordinator.sendMessage(
+        conversationId: conversationId,
+        messageId: msgId,
+        text: "Cold 2-RTT message \(i)"
+      )
+      coldSamplesMs.append(Self.micros(t0.duration(to: ContinuousClock.now)) / 1000.0)
+    }
+    transport.invalidatePrewarmedServiceAuth()
+
+    // 2. Measure 8 WP-4 pre-warmed sends (composer focus warms first slot; post-send replenishment warms subsequent slots)
+    coordinator.warmSendServiceAuthIfNeeded(conversationId: conversationId)
+    let warmedInitial = await coordinator.warmSendServiceAuthNow(conversationId: conversationId)
+    XCTAssertTrue(warmedInitial)
+
+    var warmSamplesMs: [Double] = []
+    for i in 1...8 {
+      let msgId = String(format: "9b1f2c3e-4b5d-4e6f-8a7b-face%08x", i)
+      let t0 = ContinuousClock.now
+      _ = try await coordinator.sendMessage(
+        conversationId: conversationId,
+        messageId: msgId,
+        text: "Warm 1-RTT message \(i)"
+      )
+      warmSamplesMs.append(Self.micros(t0.duration(to: ContinuousClock.now)) / 1000.0)
+      if i < 8 {
+        // Simulate human typing cadence (>25ms) so background post-send replenishment completes
+        _ = await coordinator.warmSendServiceAuthNow(conversationId: conversationId)
+      }
+    }
+
+    let coldStats = Self.stats(coldSamplesMs)
+    let warmStats = Self.stats(warmSamplesMs)
+    let speedup = coldStats.p50 / max(warmStats.p50, 0.1)
+    let (uniqueSendTokens, replays) = stateLock.withLock { (seenSendTokens.count, replayViolations) }
+
+    XCTAssertEqual(replays, 0, "ENFORCE_JTI: pre-warmed service-auth tokens must NEVER be reused")
+    XCTAssertEqual(uniqueSendTokens, 16, "All 16 sends must carry distinct single-use jti tokens")
+    XCTAssertLessThan(warmStats.p50, coldStats.p50 * 0.78, "1-RTT warm send must eliminate the 25ms getServiceAuth WAN RTT")
+
+    print(
+      String(
+        format: "[BENCH-6] coldSend2RTT(p50=%.1fms p95=%.1fms) warmSend1RTT(p50=%.1fms p95=%.1fms speedup=%.2fx) sendJtiUnique=%d/16 replayViolations=%d",
+        coldStats.p50, coldStats.p95, warmStats.p50, warmStats.p95, speedup, uniqueSendTokens, replays
+      )
+    )
+
+    // Verify prepareForBackground immediately evicts any pre-warmed token
+    _ = await coordinator.warmSendServiceAuthNow(conversationId: conversationId)
+    XCTAssertTrue(transport.hasFreshPrewarmedSendServiceAuth)
+    _ = try await coordinator.prepareForBackground()
+    XCTAssertFalse(transport.hasFreshPrewarmedSendServiceAuth)
+
+    await coordinator.close()
+  }
+
+  func testBench7_WP4PrewarmConcurrencyExpiryAccountSwitchAndLxmIsolation() async throws {
+    let boundedSession = MLSBoundedURLSession(protocolClasses: [NativeArchiveMockURLProtocol.self])
+    defer { boundedSession.invalidateAndCancel() }
+
+    let aliceDid = "did:plc:alicewpfourboundaaaaaaaa"
+    let bobDid = "did:plc:bobwpfourboundbbbbbbbbbb"
+    let homeUrl = URL(string: "https://chat.catbird.blue")!
+    let homeDid = "did:web:chat.catbird.blue"
+
+    let lock = NSLock()
+    nonisolated(unsafe) var simulatedNowNs: UInt64 = 1_000_000_000
+    nonisolated(unsafe) var activeDid = aliceDid
+    nonisolated(unsafe) var mintCount = 0
+    nonisolated(unsafe) var observedTokens: [String] = []
+    nonisolated(unsafe) var seenSet = Set<String>()
+    nonisolated(unsafe) var replayCount = 0
+
+    let transport = PetrelPlatformTransport(
+      boundAccountDid: aliceDid,
+      homeDsEndpoint: homeUrl,
+      homeDsDid: homeDid,
+      boundedSession: boundedSession,
+      httpOverride: { req in
+        let auth = req.headers.first { $0.name.caseInsensitiveCompare("Authorization") == .orderedSame }?.value ?? ""
+        lock.withLock {
+          observedTokens.append(auth)
+          if !seenSet.insert(auth).inserted {
+            replayCount += 1
+          }
+        }
+        return PlatformHttpResponse(status: 200, headers: [], body: Data("{}".utf8))
+      },
+      serviceAuthMinter: { aud, lxm in
+        try await Task.sleep(nanoseconds: 5_000_000)
+        let (did, seq) = lock.withLock { () -> (String, Int) in
+          mintCount += 1
+          return (activeDid, mintCount)
+        }
+        return (accountDid: did, token: "tok-\(seq)-\(lxm)-\(aud)")
+      },
+      activeAccountDidProvider: {
+        lock.withLock { activeDid }
+      },
+      uptimeNanosecondsProvider: {
+        lock.withLock { simulatedNowNs }
+      }
+    )
+
+    // 1. 10 concurrent warmSendServiceAuthIfNeeded() calls coalesce into 1 single mint
+    await withTaskGroup(of: Bool.self) { group in
+      for _ in 0..<10 {
+        group.addTask { await transport.warmSendServiceAuthNow() }
+      }
+      for await ok in group {
+        XCTAssertTrue(ok)
+      }
+    }
+    // Calling again while fresh (<38s) does zero additional mints
+    let alreadyWarm = await transport.warmSendServiceAuthNow()
+    XCTAssertTrue(alreadyWarm)
+    XCTAssertEqual(lock.withLock { mintCount }, 1)
+
+    // 2. Non-sendMessage DS endpoint (getEntries) MUST NOT consume the sendMessage prewarm slot
+    let getEntriesResp = try await Task.detached {
+      try transport.executeHttp(
+        request: PlatformHttpRequest(
+          method: "GET",
+          url: "https://chat.catbird.blue/xrpc/blue.catbird.chat.getEntries?conversationId=abc",
+          headers: [],
+          body: nil
+        )
+      )
+    }.value
+    XCTAssertEqual(getEntriesResp.status, 200)
+    XCTAssertTrue(transport.hasFreshPrewarmedSendServiceAuth, "getEntries must not pop sendMessage slot")
+    XCTAssertEqual(lock.withLock { mintCount }, 2)
+
+    // 3. 12 concurrent sendMessage requests race on 1 warm slot -> 1 pops, 11 mint fresh, ZERO duplicates
+    try await withThrowingTaskGroup(of: UInt16.self) { group in
+      for _ in 0..<12 {
+        group.addTask {
+          try transport.executeHttp(
+            request: PlatformHttpRequest(
+              method: "POST",
+              url: "https://chat.catbird.blue/xrpc/blue.catbird.chat.sendMessage",
+              headers: [],
+              body: Data("{}".utf8)
+            )
+          ).status
+        }
+      }
+      for try await status in group {
+        XCTAssertEqual(status, 200)
+      }
+    }
+    XCTAssertEqual(lock.withLock { replayCount }, 0, "Zero JTI reuse under 12-way send concurrency")
+
+    // 4. Expiry strictly <40s (39s elapsed >= 38s cutoff) evicts stale token and mints fresh
+    transport.invalidatePrewarmedServiceAuth()
+    _ = await transport.warmSendServiceAuthNow()
+    let mintsBeforeExpiry = lock.withLock { mintCount }
+    lock.withLock { simulatedNowNs += 39_000_000_000 } // +39s
+    XCTAssertFalse(transport.hasFreshPrewarmedSendServiceAuth)
+    let postExpiryResp = try await Task.detached {
+      try transport.executeHttp(
+        request: PlatformHttpRequest(
+          method: "POST",
+          url: "https://chat.catbird.blue/xrpc/blue.catbird.chat.sendMessage",
+          headers: [],
+          body: Data("{}".utf8)
+        )
+      )
+    }.value
+    XCTAssertEqual(postExpiryResp.status, 200)
+    XCTAssertGreaterThan(lock.withLock { mintCount }, mintsBeforeExpiry, "Expired (<40s) prewarm slot must re-mint")
+
+    // 5. Account switch after pre-warm refuses with 401 and evicts pre-warmed slot
+    transport.invalidatePrewarmedServiceAuth()
+    _ = await transport.warmSendServiceAuthNow()
+    XCTAssertTrue(transport.hasFreshPrewarmedSendServiceAuth)
+    lock.withLock { activeDid = bobDid }
+    let wrongAccountResp = try await Task.detached {
+      try transport.executeHttp(
+        request: PlatformHttpRequest(
+          method: "POST",
+          url: "https://chat.catbird.blue/xrpc/blue.catbird.chat.sendMessage",
+          headers: [],
+          body: Data("{}".utf8)
+        )
+      )
+    }.value
+    XCTAssertEqual(wrongAccountResp.status, 401)
+    XCTAssertFalse(transport.hasFreshPrewarmedSendServiceAuth)
+    XCTAssertEqual(lock.withLock { replayCount }, 0)
+  }
 }

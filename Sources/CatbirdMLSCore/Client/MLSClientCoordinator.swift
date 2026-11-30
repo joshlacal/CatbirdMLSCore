@@ -687,6 +687,7 @@ public final class MLSClientCoordinator {
   public private(set) var isClosedForSession: Bool = false
 
   @ObservationIgnored private let client: CatbirdMlsClient
+  @ObservationIgnored private let petrelTransport: PetrelPlatformTransport?
   @ObservationIgnored private let observerBridge: CoordinatorObserverBridge
   @ObservationIgnored private let outboxDrainCoalescer = OutboxDrainCoalescer()
   @ObservationIgnored private var darwinToken: DarwinNotificationToken?
@@ -742,9 +743,11 @@ public final class MLSClientCoordinator {
       }
     }
 
+    let petrelTransport = transport as? PetrelPlatformTransport
     return await MainActor.run {
       let coordinator = MLSClientCoordinator(
         openedClient: openedClient,
+        petrelTransport: petrelTransport,
         storageRootURL: storageRootURL,
         preCutoverWipeReport: PreCutoverWipeReport(removedFiles: combinedRemoved),
         observerBridge: bridge
@@ -756,6 +759,7 @@ public final class MLSClientCoordinator {
 
   private init(
     openedClient: CatbirdMlsClient,
+    petrelTransport: PetrelPlatformTransport?,
     storageRootURL: URL,
     preCutoverWipeReport: PreCutoverWipeReport,
     observerBridge: CoordinatorObserverBridge
@@ -765,6 +769,7 @@ public final class MLSClientCoordinator {
     self.storageRootURL = storageRootURL
     self.preCutoverWipeReport = preCutoverWipeReport
     self.client = openedClient
+    self.petrelTransport = petrelTransport
     self.observerBridge = observerBridge
 
     let box = WeakCoordinatorBox(coordinator: self)
@@ -808,6 +813,7 @@ public final class MLSClientCoordinator {
 
     self.init(
       openedClient: openedClient,
+      petrelTransport: transport as? PetrelPlatformTransport,
       storageRootURL: storageRootURL,
       preCutoverWipeReport: PreCutoverWipeReport(removedFiles: combinedRemoved),
       observerBridge: bridge
@@ -1027,6 +1033,26 @@ public final class MLSClientCoordinator {
     return try await runOffMain {
       try c.listRequests(consentFilter: consentFilter)
     }
+  }
+
+  /// Pre-warms a single-use (`<40s`, atomic `pop()`, zero reuse) `com.atproto.server.getServiceAuth`
+  /// token for `blue.catbird.chat.sendMessage` in the background (`WP-4`).
+  ///
+  /// Fire-and-forget safe from `@MainActor` UI entry points (thread appear, composer focus).
+  /// Under `D1`, all live sends route through the home DS (`homeDsDid`), so `conversationId` is
+  /// accepted for call-site clarity without requiring an SQLite hop.
+  nonisolated public func warmSendServiceAuthIfNeeded(conversationId: String? = nil) {
+    _ = conversationId
+    guard !client.isHandleClosed() else { return }
+    petrelTransport?.warmSendServiceAuthIfNeeded()
+  }
+
+  /// Awaits completion of a single-use (`<40s`) `sendMessage` service-auth pre-warm when needed.
+  @discardableResult
+  nonisolated public func warmSendServiceAuthNow(conversationId: String? = nil) async -> Bool {
+    _ = conversationId
+    guard !client.isHandleClosed(), let petrelTransport else { return false }
+    return await petrelTransport.warmSendServiceAuthNow()
   }
 
   public func sendMessage(
@@ -1300,12 +1326,21 @@ public final class MLSClientCoordinator {
   public func flushLabyrinthQueue() async throws -> UInt32 {
     let c = client
     let coalescer = outboxDrainCoalescer
+    let account = accountDid
+    coalescer.cancelPendingScheduledDrain()
     return try await runOffMain {
-      let flushed = try c.flushLabyrinthQueue()
-      if flushed > 0 {
-        coalescer.incrementFlushEpoch()
+      let failures = MLSBackupFlushFailureLog.shared
+      do {
+        let flushed = try c.flushLabyrinthQueue()
+        if flushed > 0 {
+          coalescer.incrementFlushEpoch()
+        }
+        failures.write(failures.succeeded(account: account))
+        return flushed
+      } catch {
+        failures.write(failures.failed(error, account: account))
+        throw error
       }
-      return flushed
     }
   }
 
@@ -1452,6 +1487,7 @@ public final class MLSClientCoordinator {
 
   public func deleteAccountData() async throws {
     outboxDrainCoalescer.setSuspended(true)
+    petrelTransport?.invalidatePrewarmedServiceAuth()
     invalidateLocalCoordinatorCaches()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
@@ -1663,6 +1699,7 @@ public final class MLSClientCoordinator {
   @discardableResult
   public func prepareForBackground() async throws -> BackgroundCheckpointReport {
     outboxDrainCoalescer.setSuspended(true)
+    petrelTransport?.invalidatePrewarmedServiceAuth()
     invalidateLocalCoordinatorCaches()
     let c = client
     return try await runOffMain {
@@ -1687,6 +1724,7 @@ public final class MLSClientCoordinator {
 
   public func signOutAndWipe() async throws {
     outboxDrainCoalescer.setSuspended(true)
+    petrelTransport?.invalidatePrewarmedServiceAuth()
     invalidateLocalCoordinatorCaches()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
@@ -1699,6 +1737,7 @@ public final class MLSClientCoordinator {
 
   public func close() async {
     outboxDrainCoalescer.setSuspended(true)
+    petrelTransport?.invalidatePrewarmedServiceAuth()
     invalidateLocalCoordinatorCaches()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
@@ -1815,6 +1854,14 @@ final class OutboxDrainCoalescer: @unchecked Sendable {
   func incrementFlushEpoch() {
     lock.lock()
     flushEpoch &+= 1
+    lock.unlock()
+  }
+
+  func cancelPendingScheduledDrain() {
+    lock.lock()
+    pendingWorkItem?.cancel()
+    pendingWorkItem = nil
+    windowFirstRequestedUptimeNs = nil
     lock.unlock()
   }
 
