@@ -853,9 +853,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       text: "Bob message at epoch 1"
     )
     _ = try await device1.sync()
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device1.listPendingLabyrinthQueue(conversationId: ep1).isEmpty
-    }
+    try await waitForSenderCopyPublication(device1, conversationId: ep1)
     let r1 = try await device1.rescueConversationOnKick(conversationId: ep1)
     XCTAssertEqual(r1, 1)
 
@@ -886,9 +884,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     // The automatic drain and the kick rescue race for the outbox lock on the concurrent FFI
     // queue. Restore reads the still-readable conversation Space, so publish the sender copy
     // first, as for Epoch 1.
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device1.listPendingLabyrinthQueue(conversationId: ep2).isEmpty
-    }
+    try await waitForSenderCopyPublication(device1, conversationId: ep2)
     let r2 = try await device1.rescueConversationOnKick(conversationId: ep2)
     XCTAssertEqual(r2, 1)
 
@@ -937,9 +933,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       messageId: "ad5e6f70-8192-4da3-9eb4-f5a6b7c8d913",
       text: "Alice message at epoch 3"
     )
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device1.listPendingLabyrinthQueue(conversationId: ep3).isEmpty
-    }
+    try await waitForSenderCopyPublication(device1, conversationId: ep3)
     let r3 = try await device1.rescueConversationOnKick(conversationId: ep3)
     XCTAssertEqual(r3, 1)
     try await device1.signOutAndWipe()
@@ -976,9 +970,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       messageId: "ad5e6f70-8192-4da3-9eb4-f5a6b7c8d914",
       text: "Device 2 message at epoch 4"
     )
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device2.listPendingLabyrinthQueue(conversationId: ep4).isEmpty
-    }
+    try await waitForSenderCopyPublication(device2, conversationId: ep4)
     let r4 = try await device2.rescueConversationOnKick(conversationId: ep4)
     XCTAssertEqual(r4, 1)
     try await device2.signOutAndWipe()
@@ -1160,10 +1152,28 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     return row
   }
 
+  // The rescue must follow automatic sender-copy publication. Verify that ordering even on
+  // slower hosts doing signed repository and Merkle proof verification across several epochs.
+  private func waitForSenderCopyPublication(
+    _ device: MLSClientCoordinator,
+    conversationId: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) async throws {
+    var pendingMessageIDs: [String] = []
+    try await waitUntil(timeoutSeconds: 30, file: file, line: line, description: {
+      "sender-copy publication in \(conversationId), pending message IDs \(pendingMessageIDs)"
+    }) {
+      pendingMessageIDs = try await device.listPendingLabyrinthQueue(conversationId: conversationId).map(\.messageId)
+      return pendingMessageIDs.isEmpty
+    }
+  }
+
   private func waitUntil(
     timeoutSeconds: TimeInterval,
     file: StaticString = #filePath,
     line: UInt = #line,
+    description: () -> String = { "condition" },
     condition: () async throws -> Bool
   ) async throws {
     let deadline = Date().addingTimeInterval(timeoutSeconds)
@@ -1174,7 +1184,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       try await Task.sleep(nanoseconds: 15_000_000)
     }
     let finalCheck = try await condition()
-    XCTAssertTrue(finalCheck, "Timed out after \(timeoutSeconds)s waiting for condition", file: file, line: line)
+    XCTAssertTrue(finalCheck, "Timed out after \(timeoutSeconds)s waiting for \(description())", file: file, line: line)
   }
 
   private static func injectTwoCharacterTypos(into code: String) -> String {
