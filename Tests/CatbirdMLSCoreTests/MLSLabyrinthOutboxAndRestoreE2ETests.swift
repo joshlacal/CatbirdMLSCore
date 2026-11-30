@@ -1162,6 +1162,8 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
 
   private func waitUntil(
     timeoutSeconds: TimeInterval,
+    file: StaticString = #filePath,
+    line: UInt = #line,
     condition: () async throws -> Bool
   ) async throws {
     let deadline = Date().addingTimeInterval(timeoutSeconds)
@@ -1172,7 +1174,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       try await Task.sleep(nanoseconds: 15_000_000)
     }
     let finalCheck = try await condition()
-    XCTAssertTrue(finalCheck, "Timed out after \(timeoutSeconds)s waiting for condition")
+    XCTAssertTrue(finalCheck, "Timed out after \(timeoutSeconds)s waiting for condition", file: file, line: line)
   }
 
   private static func injectTwoCharacterTypos(into code: String) -> String {
