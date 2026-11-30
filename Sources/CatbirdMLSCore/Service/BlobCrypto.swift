@@ -27,7 +27,7 @@ public enum BlobCrypto {
     ciphertextAndTag.append(contentsOf: sealedBox.tag)
 
     let hash = SHA256.hash(data: ciphertextAndTag)
-    let sha256Hex = hash.map { String(format: "%02x", $0) }.joined()
+    let sha256Hex = hash.hexEncodedString()
 
     return EncryptedBlob(
       ciphertext: ciphertextAndTag,
@@ -52,7 +52,7 @@ public enum BlobCrypto {
   ) throws -> Data {
     // Verify ciphertext integrity before decryption
     let hash = SHA256.hash(data: ciphertext)
-    let actualSHA256 = hash.map { String(format: "%02x", $0) }.joined()
+    let actualSHA256 = hash.hexEncodedString()
 
     guard actualSHA256 == expectedSHA256 else {
       throw BlobCryptoError.integrityCheckFailed

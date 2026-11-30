@@ -85,10 +85,17 @@ public actor MLSChatCapabilityResolver {
     let storedAt: Date
   }
 
+  private struct InFlightLookup {
+    let id: UUID
+    let task: Task<MLSChatCapability, Never>
+  }
+
   private let source: any MLSChatCapabilitySource
   private let ttl: TimeInterval
   private let now: @Sendable () -> Date
   private var cache: [String: Entry] = [:]
+  private var inFlight: [String: InFlightLookup] = [:]
+  private var invalidationEpoch: UInt64 = 0
 
   public init(
     source: any MLSChatCapabilitySource,
@@ -103,10 +110,34 @@ public actor MLSChatCapabilityResolver {
   /// The capability of `did`. `forceRefresh` reads again even if a fresh answer is cached.
   public func capability(for did: String, forceRefresh: Bool = false) async -> MLSChatCapability {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !forceRefresh, let entry = cache[key], now().timeIntervalSince(entry.storedAt) < ttl {
-      return entry.capability
+    if !forceRefresh {
+      if let entry = cache[key], now().timeIntervalSince(entry.storedAt) < ttl {
+        return entry.capability
+      }
+      if let active = inFlight[key] {
+        return await active.task.value
+      }
     }
-    let result = await lookUp(did: key)
+
+    let startEpoch = invalidationEpoch
+    let lookupID = UUID()
+    let source = self.source
+    let task = Task<MLSChatCapability, Never> {
+      await Self.performLookUp(did: key, source: source)
+    }
+    if !forceRefresh {
+      inFlight[key] = InFlightLookup(id: lookupID, task: task)
+    }
+
+    let result = await task.value
+    if !forceRefresh, inFlight[key]?.id == lookupID {
+      inFlight.removeValue(forKey: key)
+    }
+
+    // Do not overwrite cache if `invalidate` was called while this lookup was suspended.
+    guard forceRefresh || invalidationEpoch == startEpoch else {
+      return result
+    }
     switch result {
     case .capable, .incapable:
       cache[key] = Entry(capability: result, storedAt: now())
@@ -140,15 +171,23 @@ public actor MLSChatCapabilityResolver {
 
   /// Drops the cached answer for `did`.
   public func invalidate(did: String) {
-    cache.removeValue(forKey: did.trimmingCharacters(in: .whitespacesAndNewlines))
+    let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
+    invalidationEpoch &+= 1
+    cache.removeValue(forKey: key)
+    inFlight.removeValue(forKey: key)
   }
 
   /// Drops every cached answer, for example after an account switch.
   public func invalidateAll() {
+    invalidationEpoch &+= 1
     cache.removeAll()
+    inFlight.removeAll()
   }
 
-  private func lookUp(did: String) async -> MLSChatCapability {
+  private static func performLookUp(
+    did: String,
+    source: any MLSChatCapabilitySource
+  ) async -> MLSChatCapability {
     guard !did.isEmpty, !did.contains("#"), (try? DID(didString: did)) != nil else {
       return .incapable(.invalidDIDDocument)
     }
@@ -156,29 +195,33 @@ public actor MLSChatCapabilityResolver {
     do {
       document = try await source.didDocument(for: did)
     } catch {
-      return .unknown(Self.failure(for: error))
+      return .unknown(failure(for: error))
     }
     let pds: URL
-    switch Self.evaluate(document: document, did: did) {
+    switch evaluate(document: document, did: did) {
     case .failure(let reason): return .incapable(reason)
     case .success(let endpoint): pds = endpoint
     }
+    // Issue both independent read-only PDS queries in parallel while preserving exact
+    // declaration-before-devices evaluation precedence.
+    async let declTask = source.declarationState(for: did, pds: pds)
+    async let devTask = source.deviceRecordCount(for: did, pds: pds)
     do {
-      switch try await source.declarationState(for: did, pds: pds) {
+      switch try await declTask {
       case .valid: break
       case .missing: return .incapable(.missingDeclaration)
       case .invalid: return .incapable(.invalidDeclaration)
       }
     } catch {
-      return .unknown(Self.failure(for: error))
+      return .unknown(failure(for: error))
     }
     do {
-      let count = try await source.deviceRecordCount(for: did, pds: pds)
+      let count = try await devTask
       return count > 0 ? .capable : .incapable(.noDevices)
     } catch is MLSChatIncompleteDeviceListing {
       return .unknown(.incompleteDeviceListing)
     } catch {
-      return .unknown(Self.failure(for: error))
+      return .unknown(failure(for: error))
     }
   }
 

@@ -184,6 +184,7 @@ extension MLSPublicPDSReader {
     }
     var seen = Set<String>()
     let prefix = "at://\(did)/\(deviceCollection)/"
+    let decoder = MLSPayloadJSONCodec.decoder()
     let records = try rows.map { row -> AuthorizedDeviceRecord in
       guard let uri = row["uri"] as? String, uri.hasPrefix(prefix),
             !uri.dropFirst(prefix.count).isEmpty,
@@ -201,7 +202,7 @@ extension MLSPublicPDSReader {
       // Generated decoding validates createdAt as an AT Protocol date.
       var normalizedValue = value
       normalizedValue["mlsSignaturePublicKey"] = ["$bytes": key.base64EncodedString()]
-      _ = try JSONDecoder().decode(BlueCatbirdChatDevice.self,
+      _ = try decoder.decode(BlueCatbirdChatDevice.self,
         from: JSONSerialization.data(withJSONObject: normalizedValue))
       return AuthorizedDeviceRecord(uri: uri, publicKey: key)
     }

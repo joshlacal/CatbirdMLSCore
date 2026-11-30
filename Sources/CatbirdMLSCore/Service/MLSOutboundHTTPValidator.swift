@@ -151,9 +151,33 @@ enum MLSOutboundHTTPValidator {
     return repo
   }
 
+  private static let cacheLock = NSLock()
+  nonisolated(unsafe) private static var validatedPublicHosts: Set<String> = []
+  nonisolated(unsafe) private static var validatedStandardNSIDs: [String: NSID] = [:]
+
+  static func cachedOrParsedNSID(_ nsid: String) throws -> NSID {
+    cacheLock.lock()
+    if let cached = validatedStandardNSIDs[nsid] {
+      cacheLock.unlock()
+      return cached
+    }
+    cacheLock.unlock()
+    let parsed = try NSID(nsidString: nsid)
+    cacheLock.lock()
+    if validatedStandardNSIDs.count >= 256 {
+      validatedStandardNSIDs.removeAll(keepingCapacity: true)
+    }
+    validatedStandardNSIDs[nsid] = parsed
+    cacheLock.unlock()
+    return parsed
+  }
+
   /// Validates a DID-derived `#catbird_labyrinth` or `#atproto_pds` service endpoint against SSRF,
   /// scheme downgrade, non-default ports, fragments, userinfo, and local/private IP ranges.
-  static func validatePublicHTTPSServiceEndpoint(_ url: URL) throws {
+  static func validatePublicHTTPSServiceEndpoint(
+    _ url: URL,
+    preparsedComponents: URLComponents? = nil
+  ) throws {
     #if DEBUG && canImport(Network) && canImport(Security)
     if let fixture = DebugFixtureTransport.current {
       guard fixture.permits(url) else { throw ValidationError.disallowedHost(url.host ?? "") }
@@ -169,7 +193,7 @@ enum MLSOutboundHTTPValidator {
       throw ValidationError.malformedEndpoint
     }
 
-    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+    guard let components = preparsedComponents ?? URLComponents(url: url, resolvingAgainstBaseURL: false) else {
       throw ValidationError.malformedEndpoint
     }
     guard components.scheme?.lowercased() == "https" else {
@@ -189,22 +213,34 @@ enum MLSOutboundHTTPValidator {
       throw ValidationError.disallowedPort(port)
     }
 
-    let lowerEncodedPath = components.percentEncodedPath.lowercased()
-    if lowerEncodedPath.contains("%2e")
-      || lowerEncodedPath.contains("%2f")
-      || lowerEncodedPath.contains("%5c")
-      || lowerEncodedPath.contains("%00")
-      || lowerEncodedPath.contains("%23")
-    {
-      throw ValidationError.malformedEndpoint
+    let encodedPath = components.percentEncodedPath
+    if encodedPath.utf8.contains(UInt8(ascii: "%")) {
+      let lowerEncodedPath = encodedPath.lowercased()
+      if lowerEncodedPath.contains("%2e")
+        || lowerEncodedPath.contains("%2f")
+        || lowerEncodedPath.contains("%5c")
+        || lowerEncodedPath.contains("%00")
+        || lowerEncodedPath.contains("%23")
+      {
+        throw ValidationError.malformedEndpoint
+      }
     }
-    let pathSegments = components.path.split(separator: "/", omittingEmptySubsequences: true)
-    if pathSegments.contains(where: { $0 == "." || $0 == ".." }) {
-      throw ValidationError.malformedEndpoint
+    if components.path.contains("/.") || components.path == "." || components.path == ".." {
+      let pathSegments = components.path.split(separator: "/", omittingEmptySubsequences: true)
+      if pathSegments.contains(where: { $0 == "." || $0 == ".." }) {
+        throw ValidationError.malformedEndpoint
+      }
     }
 
     guard let rawHost = components.host, !rawHost.isEmpty else {
       throw ValidationError.missingHost
+    }
+
+    cacheLock.lock()
+    let alreadyValidatedHost = validatedPublicHosts.contains(rawHost)
+    cacheLock.unlock()
+    if alreadyValidatedHost {
+      return
     }
 
     var host = rawHost.lowercased()
@@ -287,6 +323,13 @@ enum MLSOutboundHTTPValidator {
         throw ValidationError.disallowedHost(rawHost)
       }
     }
+
+    cacheLock.lock()
+    if validatedPublicHosts.count >= 256 {
+      validatedPublicHosts.removeAll(keepingCapacity: true)
+    }
+    validatedPublicHosts.insert(rawHost)
+    cacheLock.unlock()
   }
 
   static func isValidPublicHTTPSServiceEndpoint(_ url: URL) -> Bool {
@@ -354,6 +397,15 @@ enum MLSOutboundHTTPValidator {
   }
 
   private static func validatePreparedRequestNSID(_ nsid: String, permittingOwnPDSOnly: Bool) throws {
+    if !permittingOwnPDSOnly {
+      cacheLock.lock()
+      let alreadyValidated = validatedStandardNSIDs[nsid] != nil
+      cacheLock.unlock()
+      if alreadyValidated {
+        return
+      }
+    }
+
     guard !nsid.isEmpty,
           nsid.count <= 317,
           !nsid.contains(".."),
@@ -402,9 +454,18 @@ enum MLSOutboundHTTPValidator {
               || ($0 >= 0x61 && $0 <= 0x7A)
               || ($0 >= 0x30 && $0 <= 0x39)
           }),
-          (try? NSID(nsidString: nsid)) != nil
+          let parsedNSID = try? NSID(nsidString: nsid)
     else {
       throw ValidationError.disallowedNSID(nsid)
+    }
+
+    if !permittingOwnPDSOnly {
+      cacheLock.lock()
+      if validatedStandardNSIDs.count >= 256 {
+        validatedStandardNSIDs.removeAll(keepingCapacity: true)
+      }
+      validatedStandardNSIDs[nsid] = parsedNSID
+      cacheLock.unlock()
     }
   }
 
@@ -515,6 +576,7 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     configuration.urlCredentialStorage = nil
     configuration.httpShouldSetCookies = false
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    configuration.networkServiceType = .responsiveData
     self.sessionDelegate = delegate
     self.delegateQueue = queue
     self.underlyingSession = URLSession(
@@ -723,6 +785,28 @@ final class MLSBoundedURLSession: @unchecked Sendable {
       var response: URLResponse?
       var buffer: Data = Data()
       var exceededLimit: Int?
+
+      mutating func recordResponse(_ incoming: URLResponse) -> Bool {
+        response = incoming
+        let expected = incoming.expectedContentLength
+        if expected > Int64(maxBytes) {
+          exceededLimit = maxBytes
+          return true
+        }
+        if expected > 0 {
+          buffer.reserveCapacity(min(Int(expected), min(maxBytes, 4 * 1024 * 1024)))
+        }
+        return false
+      }
+
+      mutating func appendChunk(_ chunk: Data) -> Bool {
+        if buffer.count + chunk.count > maxBytes {
+          exceededLimit = maxBytes
+          return true
+        }
+        buffer.append(chunk)
+        return false
+      }
     }
 
     private let lock = NSLock()
@@ -752,10 +836,7 @@ final class MLSBoundedURLSession: @unchecked Sendable {
       completionHandler: @escaping (URLRequest?) -> Void
     ) {
       lock.lock()
-      if var state = tasks[task.taskIdentifier] {
-        state.response = response
-        tasks[task.taskIdentifier] = state
-      }
+      tasks[task.taskIdentifier]?.response = response
       lock.unlock()
       completionHandler(nil)
     }
@@ -766,16 +847,8 @@ final class MLSBoundedURLSession: @unchecked Sendable {
       didReceive response: URLResponse,
       completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-      var shouldCancel = false
       lock.lock()
-      if var state = tasks[dataTask.taskIdentifier] {
-        state.response = response
-        if response.expectedContentLength > Int64(state.maxBytes) {
-          state.exceededLimit = state.maxBytes
-          shouldCancel = true
-        }
-        tasks[dataTask.taskIdentifier] = state
-      }
+      let shouldCancel = tasks[dataTask.taskIdentifier]?.recordResponse(response) ?? false
       lock.unlock()
 
       if shouldCancel {
@@ -791,17 +864,10 @@ final class MLSBoundedURLSession: @unchecked Sendable {
       dataTask: URLSessionDataTask,
       didReceive data: Data
     ) {
-      var shouldCancel = false
       lock.lock()
-      if var state = tasks[dataTask.taskIdentifier] {
-        if state.buffer.count + data.count > state.maxBytes {
-          state.exceededLimit = state.maxBytes
-          shouldCancel = true
-        } else {
-          state.buffer.append(data)
-        }
-        tasks[dataTask.taskIdentifier] = state
-      }
+      // Mutate in-place through Dictionary's `_modify` subscript so `state.buffer` remains
+      // uniquely referenced (refcount == 1) and avoids O(N^2) Copy-on-Write reallocations per chunk.
+      let shouldCancel = tasks[dataTask.taskIdentifier]?.appendChunk(data) ?? false
       lock.unlock()
 
       if shouldCancel {

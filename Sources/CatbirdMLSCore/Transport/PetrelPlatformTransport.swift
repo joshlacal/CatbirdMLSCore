@@ -30,6 +30,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   private let lock = NSLock()
   private var webSocketTask: URLSessionWebSocketTask?
   private var webSocketSession: URLSession?
+  private var cachedClientBaseURL: URL?
 
   public init(
     atProtoClient: ATProtoClient? = nil,
@@ -121,20 +122,31 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       headers: [PlatformHttpHeader(name: "content-type", value: "application/json")], body: body)
   }
 
+  private enum AuthenticatedExecutionPlan: Sendable {
+    case performSync(URLRequest)
+    case completed(PlatformHttpResponse)
+    case unhandled
+  }
+
   func executeHttpRaw(request: PlatformHttpRequest) throws -> PlatformHttpResponse {
     precondition(!Thread.isMainThread, "PetrelPlatformTransport.executeHttp must never block the main thread")
     if let httpOverride {
       return try httpOverride(request)
     }
 
-    guard let url = URL(string: request.url) else {
+    guard let url = URL(string: request.url),
+          let parsedComponents = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else {
       throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid request URL: \(request.url)")
     }
-    let mailboxKeysDeletionRepo: String? = try Self.extractXrpcNsid(url) == MLSOutboundHTTPValidator.deleteRecordNSID
-      ? MLSOutboundHTTPValidator.mailboxKeysDeletionRepo(method: request.method, body: request.body)
+    let extractedNsid = Self.extractXrpcNsid(from: parsedComponents)
+    let mailboxKeysDeletionRepo: String? = extractedNsid == MLSOutboundHTTPValidator.deleteRecordNSID
+      ? try MLSOutboundHTTPValidator.mailboxKeysDeletionRepo(method: request.method, body: request.body)
       : nil
     try validateOutboundURLAndNSID(
       url,
+      components: parsedComponents,
+      extractedNsid: extractedNsid,
       method: request.method,
       permittingMailboxKeysDeletion: mailboxKeysDeletionRepo != nil
     )
@@ -157,35 +169,40 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
        authorization.hasPrefix("Atproto-Space-Credential ") {
       let immutable = urlRequest
       let boundAccountDid = self.boundAccountDid
-      return try Self.runAsyncAuthBridge(timeoutSeconds: 25) {
+      let direct = try Self.runAsyncAuthBridge(timeoutSeconds: 25) { () -> URLRequest in
         let did = try await client.getDid()
         try Self.requireBoundAccount(active: did, bound: boundAccountDid)
         let sessionOrigin = await client.networkService.baseURL
         let pds = try await client.resolveDIDToPDSURL(did: did)
-        var direct = immutable
-        direct.url = try Self.personalSpaceReadURL(for: immutable, accountDID: did, sessionOrigin: sessionOrigin, pds: pds)
-        let (data, http) = try await self.boundedSession.data(for: direct, maxBytes: Self.maxHttpResponseBytes)
-        return Self.makePlatformHttpResponse(data: data, http: http)
+        var rewritten = immutable
+        rewritten.url = try Self.personalSpaceReadURL(for: immutable, accountDID: did, sessionOrigin: sessionOrigin, pds: pds)
+        return rewritten
       }.get()
+      let (data, http) = try self.boundedSession.performSync(
+        for: direct,
+        maxBytes: Self.maxHttpResponseBytes,
+        timeoutSeconds: 25.0
+      )
+      return Self.makePlatformHttpResponse(data: data, http: http)
     }
 
     if !hasAuthorizationHeader, let atProtoClient = self.atProtoClient {
       let immutableRequest = urlRequest
-      let configuredHomeDs = self.homeDsEndpoint
+      let dsNsid = Self.deliveryServiceMethod(for: url, extractedNsid: extractedNsid, home: self.homeDsEndpoint)
       let configuredHomeDsDid = self.homeDsDid
       let boundAccountDid = self.boundAccountDid
-      let bridged = Self.runAsyncAuthBridge(timeoutSeconds: 25.0) { () -> PlatformHttpResponse? in
+      let plan = try Self.runAsyncAuthBridge(timeoutSeconds: 25.0) { () -> AuthenticatedExecutionPlan in
         // Before a service token is minted or the account session is used.
         if boundAccountDid != nil {
           try Self.requireBoundAccount(active: try await atProtoClient.getDid(), bound: boundAccountDid)
         }
-        if let nsid = Self.deliveryServiceMethod(for: url, home: configuredHomeDs)
-        {
+        if let nsid = dsNsid {
+          let parsedNsid = try MLSOutboundHTTPValidator.cachedOrParsedNSID(nsid)
           let (code, authOut) = try await atProtoClient.com.atproto.server.getServiceAuth(
             input: .init(
               aud: configuredHomeDsDid,
               exp: nil,
-              lxm: try NSID(nsidString: nsid)
+              lxm: parsedNsid
             )
           )
           guard (200..<300).contains(code), let token = authOut?.token, !token.isEmpty else {
@@ -196,11 +213,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
           }
           var authedRequest = immutableRequest
           authedRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-          let (data, http) = try await self.boundedSession.data(
-            for: authedRequest,
-            maxBytes: Self.maxHttpResponseBytes
-          )
-          return Self.makePlatformHttpResponse(data: data, http: http)
+          return .performSync(authedRequest)
         }
         let clientBaseURL = await atProtoClient.networkService.baseURL
         if Self.sameOrigin(url, clientBaseURL) {
@@ -211,12 +224,23 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
             immutableRequest,
             skipTokenRefresh: false
           )
-          return Self.makePlatformHttpResponse(data: data, http: http)
+          return .completed(Self.makePlatformHttpResponse(data: data, http: http))
         }
-        return nil
-      }
-      if let directResponse = try bridged.get() {
+        return .unhandled
+      }.get()
+
+      switch plan {
+      case let .performSync(authedRequest):
+        let (data, http) = try self.boundedSession.performSync(
+          for: authedRequest,
+          maxBytes: Self.maxHttpResponseBytes,
+          timeoutSeconds: 25.0
+        )
+        return Self.makePlatformHttpResponse(data: data, http: http)
+      case let .completed(directResponse):
         return directResponse
+      case .unhandled:
+        break
       }
     }
     // A mailboxKeys deletion only runs against the signed-in account's own PDS session.
@@ -555,11 +579,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     if let direct = Data(base64Encoded: trimmed) {
       return direct
     }
-    let standard = trimmed
-      .replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
-    let padded = standard + String(repeating: "=", count: (4 - standard.utf8.count % 4) % 4)
-    return Data(base64Encoded: padded)
+    return Data(base64urlEncoded: trimmed)
   }
 
   private static func parseInt64(_ value: Any?) -> Int64? {
@@ -610,16 +630,25 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   }
 
   static func deliveryServiceMethod(for url: URL, home: URL?) -> String? {
-    guard let home, sameOrigin(url, home), let nsid = extractXrpcNsid(url),
+    deliveryServiceMethod(for: url, extractedNsid: extractXrpcNsid(url), home: home)
+  }
+
+  private static func deliveryServiceMethod(for url: URL, extractedNsid: String?, home: URL?) -> String? {
+    guard let home, sameOrigin(url, home), let nsid = extractedNsid,
           nsid.hasPrefix("blue.catbird.chat.") || nsid.hasPrefix("blue.catbird.labyrinth.")
     else { return nil }
     return nsid
   }
 
   private static func extractXrpcNsid(_ url: URL) -> String? {
-    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-          components.path.hasPrefix("/xrpc/")
-    else {
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+      return nil
+    }
+    return extractXrpcNsid(from: components)
+  }
+
+  private static func extractXrpcNsid(from components: URLComponents) -> String? {
+    guard components.path.hasPrefix("/xrpc/") else {
       return nil
     }
     let nsid = String(components.path.dropFirst("/xrpc/".count))
@@ -666,33 +695,42 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
 
   private func validateOutboundURLAndNSID(
     _ url: URL,
+    components: URLComponents,
+    extractedNsid: String?,
     method: String,
     permittingMailboxKeysDeletion: Bool
   ) throws {
     if !allowLoopbackForTesting {
-      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(url)
+      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(
+        url,
+        preparsedComponents: components
+      )
     }
-    if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-      if let rawQuery = components.percentEncodedQuery, !rawQuery.isEmpty {
-        _ = try MLSOutboundHTTPValidator.parsePercentEncodedQueryItems(rawQuery)
+    if let rawQuery = components.percentEncodedQuery, !rawQuery.isEmpty {
+      _ = try MLSOutboundHTTPValidator.parsePercentEncodedQueryItems(rawQuery)
+    }
+    if let nsid = extractedNsid {
+      if (nsid == "com.atproto.sync.getBlocks" || nsid == "com.atproto.sync.getLatestCommit" || nsid == "com.atproto.sync.getRepo"),
+         method != "GET" && method.uppercased() != "GET" {
+        throw MLSOutboundHTTPValidator.ValidationError.disallowedNSID(nsid)
       }
-      if components.path.hasPrefix("/xrpc/") {
-        let nsid = String(components.path.dropFirst("/xrpc/".count))
-        if ["com.atproto.sync.getBlocks", "com.atproto.sync.getLatestCommit", "com.atproto.sync.getRepo"].contains(nsid),
-           method.uppercased() != "GET" {
-          throw MLSOutboundHTTPValidator.ValidationError.disallowedNSID(nsid)
-        }
-        if !(permittingMailboxKeysDeletion && nsid == MLSOutboundHTTPValidator.deleteRecordNSID) {
-          if MLSOutboundHTTPValidator.ownPDSOnlyExactNSIDs.contains(nsid) {
-            try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
-              nsid,
-              method: method,
-              requestURL: url,
-              ownPDSOrigins: allowedOwnPDSOrigins()
-            )
+      if !(permittingMailboxKeysDeletion && nsid == MLSOutboundHTTPValidator.deleteRecordNSID) {
+        if MLSOutboundHTTPValidator.ownPDSOnlyExactNSIDs.contains(nsid) {
+          // Fast path: check configured `ownPdsEndpoint` before bridging into `ATProtoClient` actor.
+          let origins: [URL]
+          if let ownPdsEndpoint, MLSOutboundHTTPValidator.isSameOrigin(url, ownPdsEndpoint) {
+            origins = [ownPdsEndpoint]
           } else {
-            try MLSOutboundHTTPValidator.validatePreparedRequestNSID(nsid)
+            origins = allowedOwnPDSOrigins()
           }
+          try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
+            nsid,
+            method: method,
+            requestURL: url,
+            ownPDSOrigins: origins
+          )
+        } else {
+          try MLSOutboundHTTPValidator.validatePreparedRequestNSID(nsid)
         }
       }
     }
@@ -716,10 +754,23 @@ extension PetrelPlatformTransport {
 
   fileprivate func ownPDSOrigin() -> URL? {
     guard let atProtoClient else { return nil }
+    lock.lock()
+    if let cached = cachedClientBaseURL {
+      lock.unlock()
+      return cached
+    }
+    lock.unlock()
+
     let result = Self.runAsyncAuthBridge(timeoutSeconds: 5.0) { () -> URL in
       await atProtoClient.networkService.baseURL
     }
-    return try? result.get()
+    if let resolved = try? result.get() {
+      lock.lock()
+      cachedClientBaseURL = resolved
+      lock.unlock()
+      return resolved
+    }
+    return nil
   }
 }
 
