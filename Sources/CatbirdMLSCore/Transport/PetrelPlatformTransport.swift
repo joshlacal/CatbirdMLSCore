@@ -65,7 +65,6 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   private let lock = NSLock()
   private var webSocketTask: URLSessionWebSocketTask?
   private var webSocketSession: URLSession?
-  private var cachedClientBaseURL: URL?
   private var prewarmedSendServiceAuth: PrewarmedServiceAuthSlot?
   private var inFlightSendWarmTask: Task<Bool, Never>?
   private var prewarmGeneration: UInt64 = 0
@@ -222,10 +221,14 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     return false
   }
 
-  private func ensureSendServiceAuthWarmTask() -> Task<Bool, Never>? {
+  private func ensureSendServiceAuthWarmTask(ifGeneration expectedGeneration: UInt64? = nil) -> Task<Bool, Never>? {
     guard atProtoClient != nil || serviceAuthMinter != nil else { return nil }
     let nowNs = uptimeNanosecondsProvider()
     lock.lock()
+    if let expectedGeneration, expectedGeneration != prewarmGeneration {
+      lock.unlock()
+      return nil
+    }
     if let existing = prewarmedSendServiceAuth {
       if nowNs >= existing.mintedAtUptimeNs,
          (nowNs - existing.mintedAtUptimeNs) < Self.maxPrewarmedServiceAuthAgeNanoseconds
@@ -246,16 +249,19 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       do {
         let minted = try await self.mintServiceAuthToken(aud: configuredAud, nsid: Self.sendMessageNSID)
         guard !Task.isCancelled else { return false }
-        let mintedAtNs = self.uptimeNanosecondsProvider()
+        let receivedAtNs = self.uptimeNanosecondsProvider()
         return self.lock.withLock {
           if self.inFlightSendWarmTask != nil, self.prewarmGeneration == capturedGeneration {
             self.inFlightSendWarmTask = nil
+            guard receivedAtNs >= nowNs,
+                  receivedAtNs - nowNs < Self.maxPrewarmedServiceAuthAgeNanoseconds
+            else { return false }
             if self.prewarmedSendServiceAuth == nil {
               self.prewarmedSendServiceAuth = PrewarmedServiceAuthSlot(
                 token: minted.token,
                 accountDid: minted.accountDid,
                 aud: configuredAud,
-                mintedAtUptimeNs: mintedAtNs
+                mintedAtUptimeNs: nowNs
               )
             }
             return true
@@ -348,26 +354,21 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     did: String
   ) async throws -> (sessionOrigin: URL, pds: URL) {
     let nowNs = uptimeNanosecondsProvider()
-    let cachedHit: (URL, URL)? = lock.withLock {
-      if let cached = cachedPersonalSpaceRoute,
-         cached.accountDid.caseInsensitiveCompare(did) == .orderedSame,
-         nowNs >= cached.cachedAtUptimeNs,
-         (nowNs - cached.cachedAtUptimeNs) < Self.personalSpaceRouteTTLNanoseconds
-      {
-        return (cached.sessionOrigin, cached.pds)
-      }
-      return nil
-    }
-    if let cachedHit {
-      return cachedHit
+    let (generation, cachedRoute) = lock.withLock { (prewarmGeneration, cachedPersonalSpaceRoute) }
+    if let cached = cachedRoute,
+       cached.accountDid.caseInsensitiveCompare(did) == .orderedSame,
+       nowNs >= cached.cachedAtUptimeNs,
+       (nowNs - cached.cachedAtUptimeNs) < Self.personalSpaceRouteTTLNanoseconds
+    {
+      return (cached.sessionOrigin, cached.pds)
     }
 
     let sessionOrigin = await client.networkService.baseURL
     let pds = try await client.resolveDIDToPDSURL(did: did)
     try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(pds)
 
-    lock.withLock {
-      cachedClientBaseURL = sessionOrigin
+    try lock.withLock {
+      guard prewarmGeneration == generation else { throw AuthError.noActiveAccount }
       cachedPersonalSpaceRoute = CachedPersonalSpaceRoute(
         accountDid: did,
         sessionOrigin: sessionOrigin,
@@ -451,6 +452,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       let immutableRequest = urlRequest
       let rawRequest = request
       let dsNsid = Self.deliveryServiceMethod(for: url, extractedNsid: extractedNsid, home: self.homeDsEndpoint)
+      let generation = lock.withLock { prewarmGeneration }
       let configuredHomeDsDid = self.homeDsDid
       let boundAccountDid = self.boundAccountDid
       let useHttpOverride = self.httpOverride != nil
@@ -543,14 +545,14 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
           timeoutSeconds: 25.0
         )
         if replenishSendWarmup, http.statusCode < 400 {
-          self.warmSendServiceAuthIfNeeded()
+          _ = self.ensureSendServiceAuthWarmTask(ifGeneration: generation)
         }
         return Self.makePlatformHttpResponse(data: data, http: http)
       case let .performOverride(authedRawRequest, replenishSendWarmup):
         guard let httpOverride = self.httpOverride else { break }
         let response = try httpOverride(authedRawRequest)
         if replenishSendWarmup, response.status < 400 {
-          self.warmSendServiceAuthIfNeeded()
+          _ = self.ensureSendServiceAuthWarmTask(ifGeneration: generation)
         }
         return response
       case let .completed(directResponse):
@@ -1097,23 +1099,10 @@ extension PetrelPlatformTransport {
 
   fileprivate func ownPDSOrigin() -> URL? {
     guard let atProtoClient else { return nil }
-    lock.lock()
-    if let cached = cachedClientBaseURL {
-      lock.unlock()
-      return cached
-    }
-    lock.unlock()
-
     let result = Self.runAsyncAuthBridge(timeoutSeconds: 5.0) { () -> URL in
       await atProtoClient.networkService.baseURL
     }
-    if let resolved = try? result.get() {
-      lock.lock()
-      cachedClientBaseURL = resolved
-      lock.unlock()
-      return resolved
-    }
-    return nil
+    return try? result.get()
   }
 }
 
