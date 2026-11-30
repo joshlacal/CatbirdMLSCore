@@ -169,6 +169,20 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     await coordinator.close()
   }
 
+  func testProtectionPassRepairsExistingFileAfterItsBackupAttributeChanges() throws {
+    let file = tempRoot.appendingPathComponent("existing.db")
+    try Data([0]).write(to: file)
+    try MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: tempRoot)
+
+    var changedFile = URL(fileURLWithPath: file.path)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = false
+    try changedFile.setResourceValues(values)
+    try MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: tempRoot)
+    let actual = try URL(fileURLWithPath: file.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+    XCTAssertEqual(actual.isExcludedFromBackup, true)
+  }
+
   func testI8KeychainPlatformKeyStoreUsesAfterFirstUnlockThisDeviceOnlyAndDidHash() throws {
     let backend = RecordingKeychainBackend()
     let keystore = KeychainPlatformKeyStore(

@@ -169,42 +169,7 @@ public enum MLSAppGroupStorage {
   #endif
   private static let protectionResourceKeySet = Set(protectionResourceKeys)
 
-  private struct DirProtectionStamp: Equatable {
-    let dev: dev_t
-    let ino: ino_t
-    let mtimeSec: Int
-    let mtimeNsec: Int
-    let ctimeSec: Int
-    let ctimeNsec: Int
-
-    static func read(path: String) -> DirProtectionStamp? {
-      var st = stat()
-      guard stat(path, &st) == 0 else { return nil }
-      return DirProtectionStamp(
-        dev: st.st_dev,
-        ino: st.st_ino,
-        mtimeSec: st.st_mtimespec.tv_sec,
-        mtimeNsec: st.st_mtimespec.tv_nsec,
-        ctimeSec: st.st_ctimespec.tv_sec,
-        ctimeNsec: st.st_ctimespec.tv_nsec
-      )
-    }
-  }
-
-  private static let protectionStampLock = NSLock()
-  nonisolated(unsafe) private static var verifiedDirStamps: [String: DirProtectionStamp] = [:]
-
   public static func applyProtectionAttributes(toDirectoryAndContents mlsDir: URL) throws {
-    let dirPath = mlsDir.path
-    if let currentStamp = DirProtectionStamp.read(path: dirPath) {
-      protectionStampLock.lock()
-      let unchanged = verifiedDirStamps[dirPath] == currentStamp
-      protectionStampLock.unlock()
-      if unchanged {
-        return
-      }
-    }
-
     try ensureExcludedFromBackupAndCompleteUntilFirstAuth(at: mlsDir)
     guard let entries = try? FileManager.default.contentsOfDirectory(
       at: mlsDir,
@@ -214,15 +179,6 @@ public enum MLSAppGroupStorage {
     }
     for entry in entries {
       try? ensureExcludedFromBackupAndCompleteUntilFirstAuth(at: entry)
-    }
-
-    if let postStamp = DirProtectionStamp.read(path: dirPath) {
-      protectionStampLock.lock()
-      if verifiedDirStamps.count >= 64 {
-        verifiedDirStamps.removeAll(keepingCapacity: true)
-      }
-      verifiedDirStamps[dirPath] = postStamp
-      protectionStampLock.unlock()
     }
   }
 
@@ -672,6 +628,41 @@ private final class DarwinNotificationToken: @unchecked Sendable {
   }
 }
 
+/// Requests in the first 25 ms share a pass. Later requests queue one pass behind it.
+@MainActor
+final class MLSSyncPassQueue {
+  private final class Pass {
+    var startedAt: ContinuousClock.Instant?
+  }
+
+  private let now: () -> ContinuousClock.Instant
+  private var tail: (pass: Pass, task: Task<UInt32, Error>)?
+
+  init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    self.now = now
+  }
+
+  func schedule(_ sync: @escaping @MainActor () async throws -> UInt32) -> Task<UInt32, Error> {
+    if let tail {
+      guard let startedAt = tail.pass.startedAt else { return tail.task }
+      if startedAt.duration(to: now()) < .milliseconds(25) { return tail.task }
+    }
+
+    let previous = tail?.task
+    let pass = Pass()
+    let task = Task { @MainActor in
+      if let previous { _ = await previous.result }
+      pass.startedAt = self.now()
+      defer {
+        if self.tail?.pass === pass { self.tail = nil }
+      }
+      return try await sync()
+    }
+    tail = (pass, task)
+    return task
+  }
+}
+
 /// `@MainActor` `@Observable` coordinator wrapping the single Rust `CatbirdMlsClient` (`Spec §4`, `§6.3`, `I8`, `I9`, `I11`, `I15`).
 @MainActor
 @Observable
@@ -691,10 +682,7 @@ public final class MLSClientCoordinator {
   @ObservationIgnored private let observerBridge: CoordinatorObserverBridge
   @ObservationIgnored private let outboxDrainCoalescer = OutboxDrainCoalescer()
   @ObservationIgnored private var darwinToken: DarwinNotificationToken?
-  @ObservationIgnored private var activeSyncEntry: (startedAt: ContinuousClock.Instant, task: Task<UInt32, Error>)?
-  @ObservationIgnored private var followUpSyncTask: Task<UInt32, Error>?
-  @ObservationIgnored private var confirmedReadStates: [String: MailboxReadStateRecord] = [:]
-  @ObservationIgnored private var confirmedAckedSeqs: [String: (seq: Int64, flushEpoch: UInt64)] = [:]
+  @ObservationIgnored private let syncPassQueue = MLSSyncPassQueue()
   @ObservationIgnored public var onChangeCallback: (@MainActor (PlatformChangeEvent) -> Void)?
 
   public var isHandleClosed: Bool {
@@ -957,46 +945,24 @@ public final class MLSClientCoordinator {
   /// lock contention.
   @discardableResult
   public func sync() async throws -> UInt32 {
-    if let active = activeSyncEntry {
-      if active.startedAt.duration(to: ContinuousClock.now) < .milliseconds(25) {
-        return try await active.task.value
-      }
-      if let followUp = followUpSyncTask {
-        return try await followUp.value
-      }
-      let nextTask = Task<UInt32, Error> { @MainActor in
-        _ = try? await active.task.value
-        self.followUpSyncTask = nil
-        return try await self.performSingleSyncPass()
-      }
-      followUpSyncTask = nextTask
-      return try await nextTask.value
-    }
-
-    let task = Task<UInt32, Error> { @MainActor in
-      defer { self.activeSyncEntry = nil }
-      return try await self.performSingleSyncPass()
-    }
-    activeSyncEntry = (startedAt: ContinuousClock.now, task: task)
-    return try await task.value
+    try await syncPassQueue.schedule {
+      try await self.performSingleSyncPass()
+    }.value
   }
 
   private func performSingleSyncPass() async throws -> UInt32 {
     let c = client
     let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
-    let coalescer = outboxDrainCoalescer
     let synced: UInt32
     do {
       synced = try await runOffMain {
         let count = try c.sync()
         if count > 0 {
-          coalescer.incrementFlushEpoch()
           try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
         }
         return count
       }
     } catch CatbirdMLS.MlsError.SyncIncomplete(let message) {
-      coalescer.incrementFlushEpoch()
       try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir) }
       scheduleBackgroundOutboxDrain()
       throw CatbirdMLS.MlsError.SyncIncomplete(message: message)
@@ -1113,23 +1079,10 @@ public final class MLSClientCoordinator {
   }
 
   public func acknowledgeEntriesUpTo(conversationId: String, upToSeq: Int64) async throws {
-    let normalizedConvo = conversationId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let epochSnapshot = outboxDrainCoalescer.currentFlushEpoch
-    if !isHandleClosed,
-       upToSeq >= 1,
-       let previous = confirmedAckedSeqs[normalizedConvo],
-       upToSeq <= previous.seq,
-       previous.flushEpoch == epochSnapshot
-    {
-      return
-    }
     let c = client
     try await runOffMain {
       try c.acknowledgeEntriesUpTo(conversationId: conversationId, upToSeq: upToSeq)
     }
-    let postEpoch = outboxDrainCoalescer.currentFlushEpoch
-    let bestSeq = max(confirmedAckedSeqs[normalizedConvo]?.seq ?? 0, upToSeq)
-    confirmedAckedSeqs[normalizedConvo] = (seq: bestSeq, flushEpoch: postEpoch)
   }
 
   public func buildSignedPushGatewayRegistration(
@@ -1244,7 +1197,6 @@ public final class MLSClientCoordinator {
     let status = try await runOffMain {
       try c.restoreWithRecoveryCode(recoveryCodeInput: code)
     }
-    invalidateLocalCoordinatorCaches()
     scheduleBackgroundOutboxDrain()
     return status
   }
@@ -1270,7 +1222,6 @@ public final class MLSClientCoordinator {
     let completion = try await runOffMain {
       try c.completeOtcPairing(sixDigitCode: sixDigitCode)
     }
-    invalidateLocalCoordinatorCaches()
     scheduleBackgroundOutboxDrain()
     return completion
   }
@@ -1332,9 +1283,6 @@ public final class MLSClientCoordinator {
       let failures = MLSBackupFlushFailureLog.shared
       do {
         let flushed = try c.flushLabyrinthQueue()
-        if flushed > 0 {
-          coalescer.incrementFlushEpoch()
-        }
         failures.write(failures.succeeded(account: account))
         return flushed
       } catch {
@@ -1376,7 +1324,6 @@ public final class MLSClientCoordinator {
       try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
       return result
     }
-    invalidateConversationCaches(conversationId: conversationId)
     scheduleBackgroundOutboxDrain()
     return outcome
   }
@@ -1394,7 +1341,6 @@ public final class MLSClientCoordinator {
     try await runOffMain {
       try c.closeConversation(conversationId: conversationId)
     }
-    invalidateConversationCaches(conversationId: conversationId)
   }
 
   public func uploadConversationAttachment(
@@ -1425,7 +1371,6 @@ public final class MLSClientCoordinator {
       try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
       return restored
     }
-    invalidateLocalCoordinatorCaches()
     scheduleBackgroundOutboxDrain()
     return status
   }
@@ -1488,7 +1433,6 @@ public final class MLSClientCoordinator {
   public func deleteAccountData() async throws {
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
-    invalidateLocalCoordinatorCaches()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
     let c = client
@@ -1551,13 +1495,9 @@ public final class MLSClientCoordinator {
 
   public func getReadState(conversationId: String) async throws -> MailboxReadStateRecord? {
     let c = client
-    let record = try await runOffMain {
+    return try await runOffMain {
       try c.getReadState(conversationId: conversationId)
     }
-    if let record {
-      confirmedReadStates[conversationId] = record
-    }
-    return record
   }
 
   @discardableResult
@@ -1565,31 +1505,17 @@ public final class MLSClientCoordinator {
     conversationId: String,
     candidateSeq: UInt64
   ) async throws -> MailboxReadStateRecord {
-    if !isHandleClosed,
-       !conversationId.isEmpty,
-       conversationId.utf8.count <= 256,
-       let cached = confirmedReadStates[conversationId],
-       cached.readThroughSeq >= candidateSeq
-    {
-      return cached
-    }
     let c = client
-    let record = try await runOffMain {
+    return try await runOffMain {
       try c.advanceReadState(conversationId: conversationId, candidateSeq: candidateSeq)
     }
-    confirmedReadStates[conversationId] = record
-    return record
   }
 
   public func listReadStates() async throws -> [MailboxReadStateRecord] {
     let c = client
-    let records = try await runOffMain {
+    return try await runOffMain {
       try c.listReadStates()
     }
-    for record in records {
-      confirmedReadStates[record.conversationId] = record
-    }
-    return records
   }
 
   public func getCircleOwnerState(circleId: String) async throws -> CircleOwnerStateDto? {
@@ -1700,7 +1626,6 @@ public final class MLSClientCoordinator {
   public func prepareForBackground() async throws -> BackgroundCheckpointReport {
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
-    invalidateLocalCoordinatorCaches()
     let c = client
     return try await runOffMain {
       try c.prepareForBackground()
@@ -1708,13 +1633,10 @@ public final class MLSClientCoordinator {
   }
 
   public func resumeFromBackground() async throws {
-    invalidateLocalCoordinatorCaches()
     let c = client
     let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
-    let coalescer = outboxDrainCoalescer
     try await runOffMain {
       try c.resumeFromBackground()
-      coalescer.incrementFlushEpoch()
       try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
     }
     isClosedForSession = false
@@ -1725,7 +1647,6 @@ public final class MLSClientCoordinator {
   public func signOutAndWipe() async throws {
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
-    invalidateLocalCoordinatorCaches()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
     let c = client
@@ -1738,7 +1659,6 @@ public final class MLSClientCoordinator {
   public func close() async {
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
-    invalidateLocalCoordinatorCaches()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
     let c = client
@@ -1768,18 +1688,6 @@ public final class MLSClientCoordinator {
     MLSBackupFlushFailureLog.shared.lastOutcome(account: accountDid)
   }
 
-  private func invalidateLocalCoordinatorCaches() {
-    confirmedReadStates.removeAll(keepingCapacity: true)
-    confirmedAckedSeqs.removeAll(keepingCapacity: true)
-    outboxDrainCoalescer.incrementFlushEpoch()
-  }
-
-  private func invalidateConversationCaches(conversationId: String) {
-    confirmedReadStates.removeValue(forKey: conversationId)
-    let normalized = conversationId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    confirmedAckedSeqs.removeValue(forKey: normalized)
-  }
-
   private func scheduleBackgroundOutboxDrain() {
     guard !isHandleClosed else { return }
     let coalescer = outboxDrainCoalescer
@@ -1793,10 +1701,7 @@ public final class MLSClientCoordinator {
     ) {
       let failures = MLSBackupFlushFailureLog.shared
       do {
-        let flushed = try c.flushLabyrinthQueue()
-        if flushed > 0 {
-          coalescer.incrementFlushEpoch()
-        }
+        _ = try c.flushLabyrinthQueue()
         failures.write(failures.succeeded(account: account))
       } catch {
         failures.write(failures.failed(error, account: account))
@@ -1815,13 +1720,10 @@ public final class MLSClientCoordinator {
 
   fileprivate func handleDarwinNotification() {
     darwinWakeupCount += 1
-    invalidateLocalCoordinatorCaches()
     guard !isHandleClosed else { return }
     let c = client
-    let coalescer = outboxDrainCoalescer
     Self.backgroundMaintenanceQueue.async {
       try? c.handleDarwinPushWakeup()
-      coalescer.incrementFlushEpoch()
     }
   }
 
@@ -1843,19 +1745,6 @@ final class OutboxDrainCoalescer: @unchecked Sendable {
   private var isSuspended = false
   private var pendingWorkItem: DispatchWorkItem?
   private var windowFirstRequestedUptimeNs: UInt64?
-  private var flushEpoch: UInt64 = 0
-
-  var currentFlushEpoch: UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return flushEpoch
-  }
-
-  func incrementFlushEpoch() {
-    lock.lock()
-    flushEpoch &+= 1
-    lock.unlock()
-  }
 
   func cancelPendingScheduledDrain() {
     lock.lock()

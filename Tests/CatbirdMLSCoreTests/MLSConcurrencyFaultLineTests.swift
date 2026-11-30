@@ -198,6 +198,40 @@ final class MLSConcurrencyFaultLineTests: XCTestCase {
     try super.tearDownWithError()
   }
 
+  @MainActor
+  func testSyncArrivingDuringFollowUpSharesOrQueuesBehindIt() async throws {
+    var now = ContinuousClock.now
+    let queue = MLSSyncPassQueue(now: { now })
+    let (started, sender) = AsyncStream<CheckedContinuation<UInt32, Never>>.makeStream()
+    var passes = started.makeAsyncIterator()
+    func schedule() -> Task<UInt32, Error> {
+      queue.schedule {
+        await withCheckedContinuation { continuation in
+          sender.yield(continuation)
+        }
+      }
+    }
+
+    let first = schedule()
+    guard let firstGate = await passes.next() else { return XCTFail("First pass did not start") }
+    now = now.advanced(by: .milliseconds(30))
+    let second = schedule()
+    XCTAssertEqual(second, schedule())
+    firstGate.resume(returning: 1)
+    guard let secondGate = await passes.next() else { return XCTFail("Second pass did not start") }
+    XCTAssertEqual(second, schedule(), "A caller during a newly started follow-up joins it")
+    now = now.advanced(by: .milliseconds(30))
+    let third = schedule()
+    XCTAssertNotEqual(second, third)
+    XCTAssertEqual(third, schedule())
+    secondGate.resume(returning: 2)
+    guard let thirdGate = await passes.next() else { return XCTFail("Third pass did not start") }
+    thirdGate.resume(returning: 3)
+    let values = try await [first.value, second.value, third.value]
+    XCTAssertEqual(values, [1, 2, 3])
+    sender.finish()
+  }
+
   /// Regression test for Fault Line 4:
   /// Drives 64 simultaneous synchronous `PetrelPlatformTransport` FFI callbacks (`executeHttp`,
   /// `fetchMissingEntries`, and `getAuthorizedDeviceKeys`) across a concurrent GCD FFI queue
