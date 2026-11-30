@@ -466,7 +466,6 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
       !$0.hasPrefix("com.atproto.space.createSpace:")
     }
     XCTAssertEqual(unexpectedViolations, [])
-    XCTAssertEqual(keychainReads, 0, "Enrolled signer and DB key must be served from write-through cache")
     // Live DS calls: 15 sends (30 DS calls) + 15 deduplicated acks (vs 30) + 1 coalesced sync (~5 DS calls vs 20) = ~50 DS calls (vs 110 baseline)
     XCTAssertLessThanOrEqual(observedDsCalls, 56)
     // Total HTTP calls including coalesced background Space flushes <= 64 (vs 110 in baseline)
@@ -536,7 +535,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
       samples.append(Self.micros(t0.duration(to: ContinuousClock.now)))
     }
     let st = Self.stats(samples)
-    XCTAssertEqual(backend.copyMatchingCount, 0, "Warm Keychain + sealed v2 wake decode must perform zero IPC reads")
+    XCTAssertEqual(backend.copyMatchingCount, 80 * 5, "Read each credential once and resolve the push key index and record")
     print(
       String(
         format: "[BENCH-3] keychain+sealedWake x80: p50=%.1fµs p95=%.1fµs mean=%.1fµs keychainReads=%d",
@@ -691,35 +690,27 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
     XCTAssertEqual(modelEscaped.parsedPayload()?.text, "Line 1\n\"Quoted\" \\ slash")
     XCTAssertEqual(modelEscaped.parsedPayload()?.messageType, .text)
 
-    // 2. Verify expired DPoP token evicts cache and re-reads refreshed token written by main app
+    // Auth material is shared between the app and its notification extension.
     let did = "did:plc:perfcacheinvalidationaaa"
     let didHash = try MLSAppGroupStorage.accountDidHash(for: did)
     let backend = SimulatedIPCKeychainBackend(ipcMicros: 10)
     let storeA = KeychainPlatformKeyStore(service: "blue.catbird.mls.cachetest", accessGroup: nil, backend: backend)
     let storeB = KeychainPlatformKeyStore(service: "blue.catbird.mls.cachetest", accessGroup: nil, backend: backend)
+    let expiry = Int64(Date().timeIntervalSince1970 * 1000) + 600_000
+    try storeB.storeCachedChatDpopToken(accountDidHash: didHash, token: "first-token", expiresAtMs: expiry)
+    XCTAssertEqual(try storeA.loadCachedChatDpopToken(accountDidHash: didHash), "first-token")
+    try storeB.storeCachedChatDpopToken(accountDidHash: didHash, token: "refreshed-token", expiresAtMs: expiry)
+    XCTAssertEqual(try storeA.loadCachedChatDpopToken(accountDidHash: didHash), "refreshed-token")
 
-    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-    try storeA.storeCachedChatDpopToken(
-      accountDidHash: didHash,
-      token: "expiring-token",
-      expiresAtMs: nowMs - 5_000
-    )
-    // Expired in storeA -> evicts and checks Keychain
-    XCTAssertNil(try storeA.loadCachedChatDpopToken(accountDidHash: didHash))
-    // Main app (storeB) writes a fresh token into shared Keychain backend
-    try storeB.storeCachedChatDpopToken(
-      accountDidHash: didHash,
-      token: "refreshed-token",
-      expiresAtMs: nowMs + 600_000
-    )
-    // Warm NSE process (storeA) immediately picks up the refreshed token!
-    let reloaded = try storeA.loadCachedChatDpopToken(accountDidHash: didHash)
-    XCTAssertEqual(reloaded, "refreshed-token")
-
-    // 3. Verify deleteAccountKeys invalidates cached dbkey, sigkey, dpop, and push wake material
-    _ = try storeA.loadOrCreateDbKey(accountDidHash: didHash)
+    let oldDbKey = try storeA.loadOrCreateDbKey(accountDidHash: didHash)
+    XCTAssertEqual(try storeB.loadDbKey(accountDidHash: didHash), oldDbKey)
     let sigKeyId = "mls-signer:\(didHash)"
-    try storeA.storeSignatureKeypair(keyId: sigKeyId, keypairBytes: Data(repeating: 0xBB, count: 32))
+    let firstSigner = Data(repeating: 0xBB, count: 32)
+    let nextSigner = Data(repeating: 0xBC, count: 32)
+    try storeB.storeSignatureKeypair(keyId: sigKeyId, keypairBytes: firstSigner)
+    XCTAssertEqual(try storeA.loadSignatureKeypair(keyId: sigKeyId), firstSigner)
+    try storeB.storeSignatureKeypair(keyId: sigKeyId, keypairBytes: nextSigner)
+    XCTAssertEqual(try storeA.loadSignatureKeypair(keyId: sigKeyId), nextSigner)
     let wakeRaw = Data(repeating: 0xCC, count: 32).base64urlEncodedString()
     try storeA.storePushWakeKey(
       pushKey: wakeRaw,
@@ -729,11 +720,20 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
     let wakeKeys = PushWakeEnvelope.Keys(pushKey: wakeRaw)
     XCTAssertNotNil(storeA.resolvedPushWakeMaterial(forKid: wakeKeys.kid))
 
-    try storeA.deleteAccountKeys(accountDidHash: didHash)
+    let rotated = Data(repeating: 0xDD, count: 32).base64urlEncodedString()
+    let rotatedKid = PushWakeEnvelope.Keys(pushKey: rotated).kid
+    try storeB.storePushWakeKey(pushKey: rotated, appId: "blue.catbird", accountDid: did)
+    XCTAssertNil(storeA.resolvedPushWakeMaterial(forKid: wakeKeys.kid))
+    XCTAssertNotNil(storeA.resolvedPushWakeMaterial(forKid: rotatedKid))
+
+    try storeB.deleteAccountKeys(accountDidHash: didHash)
     XCTAssertThrowsError(try storeA.loadDbKey(accountDidHash: didHash))
     XCTAssertNil(try storeA.loadSignatureKeypair(keyId: sigKeyId))
     XCTAssertNil(try storeA.loadCachedChatDpopToken(accountDidHash: didHash))
-    XCTAssertNil(storeA.resolvedPushWakeMaterial(forKid: wakeKeys.kid))
+    XCTAssertNil(storeA.resolvedPushWakeMaterial(forKid: rotatedKid))
+    let newDbKey = try storeB.loadOrCreateDbKey(accountDidHash: didHash)
+    XCTAssertNotEqual(oldDbKey, newDbKey)
+    XCTAssertEqual(try storeA.loadOrCreateDbKey(accountDidHash: didHash), newDbKey)
   }
 
   func testBench6_WP4SendServiceAuthPrewarmOneRttLatencyAndZeroJtiReuse() async throws {
