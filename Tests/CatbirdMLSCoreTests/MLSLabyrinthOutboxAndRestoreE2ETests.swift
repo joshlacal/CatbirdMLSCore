@@ -918,7 +918,10 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       "Revoking with an enrolled recovery code must return its one replacement copy"
     )
     XCTAssertNotEqual(recoveryCode, preRevocationCode)
-    let acknowledgedStatus = try await device1.acknowledgeRecoveryAttention()
+    XCTAssertGreaterThan(revocation.status.recoveryGeneration, 0)
+    let acknowledgedStatus = try await device1.acknowledgeRecoveryGeneration(
+      expectedGeneration: revocation.status.recoveryGeneration
+    )
     XCTAssertFalse(acknowledgedStatus.recoveryNeedsAttention)
     let postAcknowledgementStatus = try await device1.labyrinthStatus()
     XCTAssertFalse(postAcknowledgementStatus.recoveryNeedsAttention)
