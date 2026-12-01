@@ -1,3 +1,4 @@
+import CatbirdMLS
 import Foundation
 import OSLog
 
@@ -55,6 +56,25 @@ final class MLSBackupFlushFailureLog: @unchecked Sendable {
     outcomes[account] = MLSBackupFlushOutcome(failure: nil, date: date)
     guard lastFailure.removeValue(forKey: account) != nil else { return nil }
     return .recovered
+  }
+
+  /// Records an honest flush report. Only `.flushed` records a completion timestamp;
+  /// `.idleFresh`, `.notEstablished`, and `.disabled` leave prior state untouched.
+  func recordFlushReport(
+    _ report: LabyrinthFlushReport,
+    account: String = "",
+    at date: Date = Date()
+  ) -> Entry? {
+    guard report.state == .flushed else { return nil }
+    return succeeded(account: account, at: date)
+  }
+
+  /// Clears stored outcome and failure state for one account (used by tests).
+  func clear(account: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    outcomes.removeValue(forKey: account)
+    lastFailure.removeValue(forKey: account)
   }
 
   /// How this account's most recent flush ended; nil when none has run in this process.

@@ -257,6 +257,7 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
       let normalized = accountDidHash.lowercased()
       deleteAccountItem(account: Self.dbKeyAccount(for: normalized))
       deleteAccountItem(account: Self.chatDpopAccount(for: normalized))
+      deleteAccountItem(account: Self.deviceIdAccount(for: normalized))
       deletePushWakeKey(normalizedDidHash: normalized)
       // Deterministic cleanup across cold app restarts where in-memory tracking is empty (`I8`).
       deleteAccountItem(account: Self.sigKeyAccount(for: "mls-signer:\(normalized)"))
@@ -269,6 +270,48 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
       for sigKeyId in trackedSigKeys {
         deleteAccountItem(account: Self.sigKeyAccount(for: sigKeyId))
       }
+    }
+  }
+
+  /// Keychain account identifier for an account's device-scoped installation `device_id`.
+  public static func deviceIdAccount(for normalizedDidHash: String) -> String {
+    "device-id:\(normalizedDidHash)"
+  }
+
+  /// Loads this installation's Keychain-bound canonical lowercase UUIDv4 `device_id`.
+  ///
+  /// Returns `nil` ONLY when Keychain reports `errSecItemNotFound`. Any other `OSStatus`
+  /// (such as `errSecInteractionNotAllowed` before first unlock) throws `MlsError.StorageError`
+  /// so callers never mint a replacement ID while Keychain is locked.
+  public func loadDeviceId(accountDidHash: String) throws -> String? {
+    try Self.mapCallbackError {
+      try Self.validateDidHash(accountDidHash)
+      let account = Self.deviceIdAccount(for: accountDidHash)
+      guard let data = try readData(account: account) else {
+        return nil
+      }
+      guard let raw = String(data: data, encoding: .utf8),
+            let canonical = Self.canonicalUUIDv4(raw)
+      else {
+        throw CatbirdMLS.MlsError.StorageError(
+          message: "Corrupt device ID stored in Keychain for account hash \(accountDidHash.prefix(12))"
+        )
+      }
+      return canonical
+    }
+  }
+
+  /// Persists this installation's canonical lowercase UUIDv4 `device_id` in device-only Keychain
+  /// (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, non-synchronizable).
+  public func storeDeviceId(_ deviceId: String, accountDidHash: String) throws {
+    try Self.mapCallbackError {
+      try Self.validateDidHash(accountDidHash)
+      guard let canonical = Self.canonicalUUIDv4(deviceId) else {
+        throw CatbirdMLS.MlsError.InvalidInput(
+          message: "Device ID must be a canonical RFC 4122 UUIDv4"
+        )
+      }
+      try upsertData(account: Self.deviceIdAccount(for: accountDidHash), data: Data(canonical.utf8))
     }
   }
 
@@ -388,6 +431,32 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
         message: "Account key must be 64-char lowercase hex sha256(normalized_did)"
       )
     }
+  }
+
+  /// Validates an RFC 4122 UUIDv4 (`xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`) and returns
+  /// its canonical lowercase representation, or `nil` if malformed.
+  private static func canonicalUUIDv4(_ raw: String) -> String? {
+    let lowered = raw.lowercased()
+    let bytes = Array(lowered.utf8)
+    guard bytes.count == 36 else { return nil }
+    for idx in 0..<36 {
+      let byte = bytes[idx]
+      switch idx {
+      case 8, 13, 18, 23:
+        guard byte == 0x2D else { return nil } // '-'
+      case 14:
+        guard byte == 0x34 else { return nil } // '4' (UUIDv4 version nibble)
+      case 19:
+        guard byte == 0x38 || byte == 0x39 || byte == 0x61 || byte == 0x62 else {
+          return nil // '8', '9', 'a', 'b' (RFC 4122 variant nibble)
+        }
+      default:
+        let isDigit = byte >= 0x30 && byte <= 0x39
+        let isLowerHex = byte >= 0x61 && byte <= 0x66
+        guard isDigit || isLowerHex else { return nil }
+      }
+    }
+    return lowered
   }
 
   private static func dbKeyAccount(for didHash: String) -> String {

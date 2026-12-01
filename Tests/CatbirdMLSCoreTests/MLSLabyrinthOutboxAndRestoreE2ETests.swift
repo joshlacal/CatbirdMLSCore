@@ -1163,6 +1163,252 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     XCTAssertEqual(network.contractViolations, [])
   }
 
+  func testHonestFlushReportAndPrepareLabyrinthArchiveOutcomeTracking() async throws {
+    let aliceDid = "did:plc:alicehonestflushaaaaaaaa"
+    let conversationId = "e1f2a3b4-5c6d-4e7f-8a9b-0c1d2e3f4a01"
+    let messageId = "e1f2a3b4-5c6d-4e7f-8a9b-0c1d2e3f4a11"
+    let convoSpaceURI = conversationSpace(conversationId)
+    let device1 = try await open(try device(did: aliceDid, deviceId: "a11ce010-0000-4000-8000-000000000001", label: "Dev1"))
+
+    // 1. Freshly enrolled device without an established archive: flush returns .notEstablished
+    //    and MUST NOT record a fake "Completed" timestamp (including from enrollDevice's background drain).
+    _ = try await device1.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    try await Task.sleep(nanoseconds: 250_000_000)
+    let preEstablishReport = try await device1.flushLabyrinthQueueReport()
+    XCTAssertEqual(preEstablishReport.state, .notEstablished)
+    XCTAssertEqual(preEstablishReport.flushedCount, 0)
+    let outcomeBeforeEstablish = await MainActor.run { device1.lastBackupFlushOutcome }
+    XCTAssertNil(outcomeBeforeEstablish, ".notEstablished flush must never fabricate a Completed outcome")
+
+    // 2. prepareLabyrinthArchive() establishes archive -> returns Some(status) and records succeeded outcome.
+    let prepared = try await device1.prepareLabyrinthArchive()
+    let establishedStatus = try XCTUnwrap(prepared)
+    XCTAssertTrue(establishedStatus.archiveEstablished)
+    let rawOutcomeAfterPrepare = await MainActor.run { device1.lastBackupFlushOutcome }
+    let outcomeAfterPrepare = try XCTUnwrap(rawOutcomeAfterPrepare)
+    XCTAssertNil(outcomeAfterPrepare.failure)
+
+    let presence = try await device1.labyrinthRecoveryPresence()
+    XCTAssertTrue(presence.localState)
+    XCTAssertFalse(presence.requiresRecovery)
+
+    // 3. Queue a message while conversation Space is 503 (recording failure), then restore 200 and
+    //    call flushLabyrinthQueueReport() -> returns .flushed and records recovery timestamp.
+    _ = try await device1.createGroup(
+      conversationId: conversationId,
+      sequencerDid: dsDid,
+      title: "Honest Flush Group",
+      description: nil
+    )
+    network.setStatusOverride(503, forSpace: convoSpaceURI)
+    _ = try await device1.sendMessage(
+      conversationId: conversationId,
+      messageId: messageId,
+      text: "honest flush message"
+    )
+    try await waitUntil(timeoutSeconds: 3.0) { network.overrideRejections(forSpace: convoSpaceURI) > 0 }
+    try await waitUntil(timeoutSeconds: 3.0) {
+      await MainActor.run { device1.lastBackupFlushOutcome?.failure != nil }
+    }
+
+    network.setStatusOverride(nil, forSpace: convoSpaceURI)
+    let flushedReport = try await device1.flushLabyrinthQueueReport()
+    XCTAssertEqual(flushedReport.state, .flushed)
+    XCTAssertGreaterThanOrEqual(flushedReport.flushedCount, 1)
+    let rawOutcomeAfterFlush = await MainActor.run { device1.lastBackupFlushOutcome }
+    let outcomeAfterFlush = try XCTUnwrap(rawOutcomeAfterFlush)
+    XCTAssertNil(outcomeAfterFlush.failure)
+    XCTAssertGreaterThanOrEqual(outcomeAfterFlush.date, outcomeAfterPrepare.date)
+
+    // 4. Immediate repeat flush returns .idleFresh and preserves the earlier completion timestamp unchanged.
+    try await Task.sleep(nanoseconds: 50_000_000)
+    let idleReport = try await device1.flushLabyrinthQueueReport()
+    XCTAssertEqual(idleReport.state, .idleFresh)
+    XCTAssertEqual(idleReport.flushedCount, 0)
+    let outcomeAfterIdle = await MainActor.run { device1.lastBackupFlushOutcome }
+    XCTAssertEqual(outcomeAfterIdle, outcomeAfterFlush)
+
+    _ = try await device1.setupRecoveryCode()
+
+    // 5. Device 2 on the same account (remote archive already exists): prepareLabyrinthArchive returns nil
+    //    and MUST NOT record a succeeded outcome.
+    MLSBackupFlushFailureLog.shared.clear(account: aliceDid)
+    let device2 = try await open(try device(did: aliceDid, deviceId: "a11ce010-0000-4000-8000-000000000002", label: "Dev2"))
+    _ = try await device2.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    try await Task.sleep(nanoseconds: 250_000_000)
+    let beforeDevice2Prepare = await MainActor.run { device2.lastBackupFlushOutcome }
+    XCTAssertNil(beforeDevice2Prepare)
+    let device2Prepared = try await device2.prepareLabyrinthArchive()
+    XCTAssertNil(device2Prepared, "Device 2 must receive nil when remote archive already requires recovery")
+    let afterDevice2Prepare = await MainActor.run { device2.lastBackupFlushOutcome }
+    XCTAssertNil(afterDevice2Prepare, "prepareLabyrinthArchive returning nil must not record succeeded")
+
+    // 6. When Spaces is unreachable (503), prepareLabyrinthArchive throws and records a failed outcome.
+    let failingDid = "did:plc:alicepreparefailaaaaaaaa"
+    let failingMailbox = "at:space/\(failingDid)/blue.catbird.labyrinth.mailbox/self"
+    let failingDevice = try await open(try device(did: failingDid, deviceId: "a11ce011-0000-4000-8000-000000000001", label: "FailDev"))
+    _ = try await failingDevice.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    network.setStatusOverride(503, forSpace: failingMailbox)
+    do {
+      _ = try await failingDevice.prepareLabyrinthArchive()
+      XCTFail("Expected prepareLabyrinthArchive to throw when mailbox Space returns 503")
+    } catch {
+      // Expected.
+    }
+    let rawFailedOutcome = await MainActor.run { failingDevice.lastBackupFlushOutcome }
+    let failedOutcome = try XCTUnwrap(rawFailedOutcome)
+    XCTAssertNotNil(failedOutcome.failure)
+
+    await failingDevice.close()
+    await device2.close()
+    await device1.close()
+    XCTAssertEqual(network.contractViolations, [])
+  }
+
+  func testRestoreAllArchivedHistoryUnionsActiveAndArchivedThreadsAndAggregatesPartialErrors() async throws {
+    // Part A: Deterministic union, partial error aggregation, and incompleteSequencerDids forwarding.
+    enum StubRestoreError: Error, CustomStringConvertible {
+      case blocked
+      var description: String { "blocked-thread" }
+    }
+    var visitedOrder: [String] = []
+    let aggregated = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+      activeConversationIds: ["c-active-1", "c-shared", "c-active-1"],
+      archivedThreads: ArchivedThreadList(
+        threads: [
+          ArchivedThreadSummary(conversationId: "c-shared", senderHistory: true, ownerArchive: true),
+          ArchivedThreadSummary(conversationId: "c-archived-ok", senderHistory: false, ownerArchive: true),
+          ArchivedThreadSummary(conversationId: "c-archived-fail", senderHistory: false, ownerArchive: true),
+        ],
+        incompleteSequencerDids: ["did:web:unreachable.example"]
+      )
+    ) { cid in
+      visitedOrder.append(cid)
+      switch cid {
+      case "c-active-1": return 0
+      case "c-shared": return 2
+      case "c-archived-ok": return 3
+      case "c-archived-fail": throw StubRestoreError.blocked
+      default: return 0
+      }
+    }
+    XCTAssertEqual(visitedOrder, ["c-active-1", "c-shared", "c-archived-ok", "c-archived-fail"])
+    XCTAssertEqual(
+      aggregated,
+      RestoreAllHistoryReport(
+        restoredConversations: 2,
+        restoredMessages: 5,
+        failedConversations: ["c-archived-fail": "blocked-thread"],
+        incompleteSequencerDids: ["did:web:unreachable.example"]
+      )
+    )
+
+    // Part B: End-to-end against NativeArchiveMockNetwork + real Rust listArchivedThreads & restoreAllArchivedHistory.
+    let aliceDid = "did:plc:alicerestoreallaaaaaaaaa"
+    let bobDid = "did:plc:bobrestoreallbbbbbbbbbbb"
+    let healthyConvo = "f1a2b3c4-5d6e-4f70-8a91-b2c3d4e5f601"
+    let blockedConvo = "f1a2b3c4-5d6e-4f70-8a91-b2c3d4e5f602"
+    let activeConvo = "f1a2b3c4-5d6e-4f70-8a91-b2c3d4e5f603"
+
+    let bob = try await open(try device(did: bobDid, deviceId: "b0b00012-0000-4000-8000-000000000001", label: "Bob"))
+    _ = try await bob.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    let device1 = try await open(try device(did: aliceDid, deviceId: "a11ce012-0000-4000-8000-000000000001", label: "Dev1"))
+    _ = try await device1.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    let recoveryCode = try await device1.setupRecoveryCode()
+
+    _ = try await createGroup(healthyConvo, title: "Healthy Archived", owner: device1, peer: bob, peerDid: bobDid)
+    _ = try await createGroup(blockedConvo, title: "Blocked Archived", owner: device1, peer: bob, peerDid: bobDid)
+
+    _ = try await device1.sendMessage(
+      conversationId: healthyConvo,
+      messageId: "f1a2b3c4-5d6e-4f70-8a91-b2c3d4e5f611",
+      text: "healthy archived message"
+    )
+    _ = try await device1.sendMessage(
+      conversationId: blockedConvo,
+      messageId: "f1a2b3c4-5d6e-4f70-8a91-b2c3d4e5f612",
+      text: "blocked archived message"
+    )
+    try await waitForSenderCopyPublication(device1, conversationId: healthyConvo)
+    try await waitForSenderCopyPublication(device1, conversationId: blockedConvo)
+    _ = try await device1.rescueConversationOnKick(conversationId: healthyConvo)
+    _ = try await device1.rescueConversationOnKick(conversationId: blockedConvo)
+    try await device1.signOutAndWipe()
+
+    let device2 = try await open(try device(did: aliceDid, deviceId: "a11ce012-0000-4000-8000-000000000002", label: "Dev2"))
+    _ = try await device2.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    _ = try await device2.restoreWithRecoveryCode(recoveryCode)
+
+    // Create an active-only conversation on Device 2 and simulate 403 removal on blockedConvo.
+    _ = try await device2.createGroup(
+      conversationId: activeConvo,
+      sequencerDid: dsDid,
+      title: "Active Only",
+      description: nil
+    )
+    let archived = try await device2.listArchivedThreads()
+    let archivedIds = Set(archived.threads.map(\.conversationId))
+    XCTAssertTrue(archivedIds.contains(healthyConvo))
+    XCTAssertTrue(archivedIds.contains(blockedConvo))
+
+    network.setStatusOverride(403, forSpace: conversationSpace(blockedConvo))
+    let report = try await device2.restoreAllArchivedHistory()
+    XCTAssertEqual(report.restoredConversations, 1)
+    XCTAssertEqual(report.restoredMessages, 1)
+    XCTAssertEqual(Array(report.failedConversations.keys), [blockedConvo])
+    XCTAssertTrue(
+      report.failedConversations[blockedConvo]?.contains("ArchiveDeletionInventoryUnavailable") == true,
+      "Unexpected failure description: \(report.failedConversations)"
+    )
+    XCTAssertEqual(report.incompleteSequencerDids, [])
+
+    let restoredMsgs = try await device2.listMessages(conversationId: healthyConvo, limit: 10)
+    XCTAssertEqual(restoredMsgs.count, 1)
+    XCTAssertTrue(restoredMsgs.first?.plaintextJson.contains("healthy archived message") == true)
+
+    await device2.close()
+    await bob.close()
+    XCTAssertEqual(network.contractViolations, [])
+  }
+
+  func testZeroHexOtcPairingDiscoveryAndNonDestructivePollThroughCoordinator() async throws {
+    let aliceDid = "did:plc:aliceotcwrapperaaaaaaaaa"
+    let device1 = try await open(try device(did: aliceDid, deviceId: "a11ce013-0000-4000-8000-000000000001", label: "Dev1"))
+    _ = try await device1.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    let device2 = try await open(try device(did: aliceDid, deviceId: "a11ce013-0000-4000-8000-000000000002", label: "Dev2"))
+    _ = try await device2.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+
+    // Device 2 starts pairing with generated code and polls before approval -> .waitingForApproval (non-destructive).
+    let initiated = try await device2.startOtcPairingWithGeneratedCode()
+    XCTAssertEqual(initiated.sixDigitCode.count, 6)
+    XCTAssertEqual(initiated.formattedCode.count, 7)
+
+    let firstPoll = try await device2.pollOtcPairing(sixDigitCode: initiated.sixDigitCode)
+    XCTAssertEqual(firstPoll, .waitingForApproval)
+
+    // Device 2 excludes its own pending session; Device 1 discovers it automatically.
+    let selfSessions = try await device2.listPendingOtcSessions()
+    XCTAssertTrue(selfSessions.isEmpty)
+
+    let discovered = try await device1.listPendingOtcSessions()
+    XCTAssertEqual(discovered.map(\.sessionIdHex), [initiated.sessionIdHex])
+
+    // Device 1 approves directly (auto-bootstrapping archive without legacy initiateOtcPairing).
+    try await device1.cancelOtcPairing()
+    try await device1.respondOtcPairing(sessionIdHex: initiated.sessionIdHex, sixDigitCode: initiated.sixDigitCode)
+
+    // Device 2 polls again with the same code -> completes cleanly!
+    let completedPoll = try await device2.pollOtcPairing(sixDigitCode: initiated.sixDigitCode)
+    guard case .completed(let completion) = completedPoll else {
+      return XCTFail("Expected .completed after responder approval, got \(completedPoll)")
+    }
+    XCTAssertGreaterThanOrEqual(completion.newEpochSeq, 1)
+
+    await device2.close()
+    await device1.close()
+    XCTAssertEqual(network.contractViolations, [])
+  }
+
   // MARK: - Helpers
 
   private func conversationSpace(_ conversationId: String) -> String {

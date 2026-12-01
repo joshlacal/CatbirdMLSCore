@@ -600,6 +600,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func buildSignedPushGatewayRegistration(gatewayUrl: String, appId: String, pushKey: String, enabled: Bool) throws -> SignedPushGatewayRegistration
 
+    func cancelOtcPairing() throws
+
     func cancelPendingGroupCreation(conversationId: String) throws -> Bool
 
     func checkSpacesEligibility(grantedOauthScopes: [String]) throws -> SpacesEligibilityStatus
@@ -642,6 +644,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func flushLabyrinthQueue() throws -> UInt32
 
+    func flushLabyrinthQueueReport() throws -> LabyrinthFlushReport
+
     func fulfillPendingGroupLeaves() throws -> UInt32
 
     func getCircleOwnerState(circleId: String) throws -> CircleOwnerStateDto?
@@ -668,6 +672,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func leaveConversation(conversationId: String) throws -> LeaveConversationOutcome
 
+    func listArchivedThreads() throws -> ArchivedThreadList
+
     func listCircleOwnerStates() throws -> [CircleOwnerStateDto]
 
     func listConversations(beforeUpdatedMs: Int64?, limit: UInt32) throws -> [ConversationRow]
@@ -679,6 +685,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func listMessages(conversationId: String, beforeSeq: Int64?, limit: UInt32) throws -> [MessageRow]
 
     func listPendingLabyrinthQueue(conversationId: String?, limit: UInt32) throws -> [QueuedLabyrinthArchivePayload]
+
+    func listPendingOtcSessions() throws -> [PendingOtcSessionInfo]
 
     func listReadStates() throws -> [MailboxReadStateRecord]
 
@@ -692,9 +700,13 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func pendingGroupCreationStatus(conversationId: String) throws -> PendingGroupCreationStatus?
 
+    func pollOtcPairing(sixDigitCode: String) throws -> OtcPairingPollOutcome
+
     func preCutoverWipeReport() -> PreCutoverWipeReport
 
     func prepareForBackground() throws -> BackgroundCheckpointReport
+
+    func prepareLabyrinthArchive() throws -> LabyrinthBackupStatus?
 
     func processPushWake(wake: PushWakePayload) throws -> NotificationPreview
 
@@ -743,6 +755,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func signOutAndWipe() throws
 
     func startOtcPairing(sixDigitCode: String) throws -> OtcInitiatedSession
+
+    func startOtcPairingWithGeneratedCode() throws -> OtcInitiatedPairing
 
     func sync() throws -> UInt32
 
@@ -900,6 +914,12 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func cancelOtcPairing() throws {
+        try rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_cancel_otc_pairing(self.uniffiClonePointer(), $0)
+        }
+    }
+
     open func cancelPendingGroupCreation(conversationId: String) throws -> Bool {
         return try FfiConverterBool.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_cancel_pending_group_creation(self.uniffiClonePointer(),
@@ -1044,6 +1064,12 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func flushLabyrinthQueueReport() throws -> LabyrinthFlushReport {
+        return try FfiConverterTypeLabyrinthFlushReport.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_flush_labyrinth_queue_report(self.uniffiClonePointer(), $0)
+        })
+    }
+
     open func fulfillPendingGroupLeaves() throws -> UInt32 {
         return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_fulfill_pending_group_leaves(self.uniffiClonePointer(), $0)
@@ -1129,6 +1155,12 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func listArchivedThreads() throws -> ArchivedThreadList {
+        return try FfiConverterTypeArchivedThreadList.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_archived_threads(self.uniffiClonePointer(), $0)
+        })
+    }
+
     open func listCircleOwnerStates() throws -> [CircleOwnerStateDto] {
         return try FfiConverterSequenceTypeCircleOwnerStateDto.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_list_circle_owner_states(self.uniffiClonePointer(), $0)
@@ -1173,6 +1205,12 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func listPendingOtcSessions() throws -> [PendingOtcSessionInfo] {
+        return try FfiConverterSequenceTypePendingOtcSessionInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_pending_otc_sessions(self.uniffiClonePointer(), $0)
+        })
+    }
+
     open func listReadStates() throws -> [MailboxReadStateRecord] {
         return try FfiConverterSequenceTypeMailboxReadStateRecord.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_list_read_states(self.uniffiClonePointer(), $0)
@@ -1214,6 +1252,13 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func pollOtcPairing(sixDigitCode: String) throws -> OtcPairingPollOutcome {
+        return try FfiConverterTypeOtcPairingPollOutcome.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_poll_otc_pairing(self.uniffiClonePointer(),
+                                                                           FfiConverterString.lower(sixDigitCode), $0)
+        })
+    }
+
     open func preCutoverWipeReport() -> PreCutoverWipeReport {
         return try! FfiConverterTypePreCutoverWipeReport.lift(try! rustCall {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_pre_cutover_wipe_report(self.uniffiClonePointer(), $0)
@@ -1223,6 +1268,12 @@ open class CatbirdMlsClient:
     open func prepareForBackground() throws -> BackgroundCheckpointReport {
         return try FfiConverterTypeBackgroundCheckpointReport.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_prepare_for_background(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func prepareLabyrinthArchive() throws -> LabyrinthBackupStatus? {
+        return try FfiConverterOptionTypeLabyrinthBackupStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_prepare_labyrinth_archive(self.uniffiClonePointer(), $0)
         })
     }
 
@@ -1396,6 +1447,12 @@ open class CatbirdMlsClient:
         return try FfiConverterTypeOtcInitiatedSession.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_start_otc_pairing(self.uniffiClonePointer(),
                                                                             FfiConverterString.lower(sixDigitCode), $0)
+        })
+    }
+
+    open func startOtcPairingWithGeneratedCode() throws -> OtcInitiatedPairing {
+        return try FfiConverterTypeOtcInitiatedPairing.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_start_otc_pairing_with_generated_code(self.uniffiClonePointer(), $0)
         })
     }
 
@@ -2893,6 +2950,142 @@ public func FfiConverterTypeAddProposalInfo_lift(_ buf: RustBuffer) throws -> Ad
 #endif
 public func FfiConverterTypeAddProposalInfo_lower(_ value: AddProposalInfo) -> RustBuffer {
     return FfiConverterTypeAddProposalInfo.lower(value)
+}
+
+/**
+ * List of archived conversations (including left conversations) plus any unreachable sequencers.
+ */
+public struct ArchivedThreadList {
+    public var threads: [ArchivedThreadSummary]
+    public var incompleteSequencerDids: [String]
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(threads: [ArchivedThreadSummary], incompleteSequencerDids: [String]) {
+        self.threads = threads
+        self.incompleteSequencerDids = incompleteSequencerDids
+    }
+}
+
+extension ArchivedThreadList: Equatable, Hashable {
+    public static func == (lhs: ArchivedThreadList, rhs: ArchivedThreadList) -> Bool {
+        if lhs.threads != rhs.threads {
+            return false
+        }
+        if lhs.incompleteSequencerDids != rhs.incompleteSequencerDids {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(threads)
+        hasher.combine(incompleteSequencerDids)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeArchivedThreadList: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ArchivedThreadList {
+        return
+            try ArchivedThreadList(
+                threads: FfiConverterSequenceTypeArchivedThreadSummary.read(from: &buf),
+                incompleteSequencerDids: FfiConverterSequenceString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ArchivedThreadList, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeArchivedThreadSummary.write(value.threads, into: &buf)
+        FfiConverterSequenceString.write(value.incompleteSequencerDids, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchivedThreadList_lift(_ buf: RustBuffer) throws -> ArchivedThreadList {
+    return try FfiConverterTypeArchivedThreadList.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchivedThreadList_lower(_ value: ArchivedThreadList) -> RustBuffer {
+    return FfiConverterTypeArchivedThreadList.lower(value)
+}
+
+/**
+ * Summary of an archived conversation discovered in `OwnerMailbox` or conversation Spaces.
+ */
+public struct ArchivedThreadSummary {
+    public var conversationId: String
+    public var senderHistory: Bool
+    public var ownerArchive: Bool
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(conversationId: String, senderHistory: Bool, ownerArchive: Bool) {
+        self.conversationId = conversationId
+        self.senderHistory = senderHistory
+        self.ownerArchive = ownerArchive
+    }
+}
+
+extension ArchivedThreadSummary: Equatable, Hashable {
+    public static func == (lhs: ArchivedThreadSummary, rhs: ArchivedThreadSummary) -> Bool {
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.senderHistory != rhs.senderHistory {
+            return false
+        }
+        if lhs.ownerArchive != rhs.ownerArchive {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(conversationId)
+        hasher.combine(senderHistory)
+        hasher.combine(ownerArchive)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeArchivedThreadSummary: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ArchivedThreadSummary {
+        return
+            try ArchivedThreadSummary(
+                conversationId: FfiConverterString.read(from: &buf),
+                senderHistory: FfiConverterBool.read(from: &buf),
+                ownerArchive: FfiConverterBool.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ArchivedThreadSummary, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterBool.write(value.senderHistory, into: &buf)
+        FfiConverterBool.write(value.ownerArchive, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchivedThreadSummary_lift(_ buf: RustBuffer) throws -> ArchivedThreadSummary {
+    return try FfiConverterTypeArchivedThreadSummary.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeArchivedThreadSummary_lower(_ value: ArchivedThreadSummary) -> RustBuffer {
+    return FfiConverterTypeArchivedThreadSummary.lower(value)
 }
 
 /**
@@ -6998,6 +7191,70 @@ public func FfiConverterTypeLabyrinthBackupStatus_lower(_ value: LabyrinthBackup
 }
 
 /**
+ * Result of `flush_labyrinth_queue_report`, distinguishing real server writes from no-op skips.
+ */
+public struct LabyrinthFlushReport {
+    public var state: LabyrinthFlushState
+    public var flushedCount: UInt32
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(state: LabyrinthFlushState, flushedCount: UInt32) {
+        self.state = state
+        self.flushedCount = flushedCount
+    }
+}
+
+extension LabyrinthFlushReport: Equatable, Hashable {
+    public static func == (lhs: LabyrinthFlushReport, rhs: LabyrinthFlushReport) -> Bool {
+        if lhs.state != rhs.state {
+            return false
+        }
+        if lhs.flushedCount != rhs.flushedCount {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(state)
+        hasher.combine(flushedCount)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLabyrinthFlushReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LabyrinthFlushReport {
+        return
+            try LabyrinthFlushReport(
+                state: FfiConverterTypeLabyrinthFlushState.read(from: &buf),
+                flushedCount: FfiConverterUInt32.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: LabyrinthFlushReport, into buf: inout [UInt8]) {
+        FfiConverterTypeLabyrinthFlushState.write(value.state, into: &buf)
+        FfiConverterUInt32.write(value.flushedCount, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLabyrinthFlushReport_lift(_ buf: RustBuffer) throws -> LabyrinthFlushReport {
+    return try FfiConverterTypeLabyrinthFlushReport.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLabyrinthFlushReport_lower(_ value: LabyrinthFlushReport) -> RustBuffer {
+    return FfiConverterTypeLabyrinthFlushReport.lower(value)
+}
+
+/**
  * One verified virtual recovery method in the account's current epoch.
  */
 public struct LabyrinthRecoveryMethodInfo {
@@ -7899,6 +8156,94 @@ public func FfiConverterTypeNotificationPreview_lower(_ value: NotificationPrevi
 }
 
 /**
+ * Initiated live 2-device OTC pairing with a freshly generated 6-digit code (`I16`).
+ */
+public struct OtcInitiatedPairing {
+    public var sessionIdHex: String
+    public var sixDigitCode: String
+    public var formattedCode: String
+    public var expiresAtMs: Int64
+    public var initiatorMlkem768EkLen: UInt32
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(sessionIdHex: String, sixDigitCode: String, formattedCode: String, expiresAtMs: Int64, initiatorMlkem768EkLen: UInt32) {
+        self.sessionIdHex = sessionIdHex
+        self.sixDigitCode = sixDigitCode
+        self.formattedCode = formattedCode
+        self.expiresAtMs = expiresAtMs
+        self.initiatorMlkem768EkLen = initiatorMlkem768EkLen
+    }
+}
+
+extension OtcInitiatedPairing: Equatable, Hashable {
+    public static func == (lhs: OtcInitiatedPairing, rhs: OtcInitiatedPairing) -> Bool {
+        if lhs.sessionIdHex != rhs.sessionIdHex {
+            return false
+        }
+        if lhs.sixDigitCode != rhs.sixDigitCode {
+            return false
+        }
+        if lhs.formattedCode != rhs.formattedCode {
+            return false
+        }
+        if lhs.expiresAtMs != rhs.expiresAtMs {
+            return false
+        }
+        if lhs.initiatorMlkem768EkLen != rhs.initiatorMlkem768EkLen {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sessionIdHex)
+        hasher.combine(sixDigitCode)
+        hasher.combine(formattedCode)
+        hasher.combine(expiresAtMs)
+        hasher.combine(initiatorMlkem768EkLen)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOtcInitiatedPairing: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OtcInitiatedPairing {
+        return
+            try OtcInitiatedPairing(
+                sessionIdHex: FfiConverterString.read(from: &buf),
+                sixDigitCode: FfiConverterString.read(from: &buf),
+                formattedCode: FfiConverterString.read(from: &buf),
+                expiresAtMs: FfiConverterInt64.read(from: &buf),
+                initiatorMlkem768EkLen: FfiConverterUInt32.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: OtcInitiatedPairing, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.sessionIdHex, into: &buf)
+        FfiConverterString.write(value.sixDigitCode, into: &buf)
+        FfiConverterString.write(value.formattedCode, into: &buf)
+        FfiConverterInt64.write(value.expiresAtMs, into: &buf)
+        FfiConverterUInt32.write(value.initiatorMlkem768EkLen, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOtcInitiatedPairing_lift(_ buf: RustBuffer) throws -> OtcInitiatedPairing {
+    return try FfiConverterTypeOtcInitiatedPairing.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOtcInitiatedPairing_lower(_ value: OtcInitiatedPairing) -> RustBuffer {
+    return FfiConverterTypeOtcInitiatedPairing.lower(value)
+}
+
+/**
  * Initiator session handle returned when a new device writes an `otcSession` offer into `OwnerMailbox`.
  */
 public struct OtcInitiatedSession {
@@ -8304,6 +8649,86 @@ public func FfiConverterTypePendingGroupCreationStatus_lift(_ buf: RustBuffer) t
 #endif
 public func FfiConverterTypePendingGroupCreationStatus_lower(_ value: PendingGroupCreationStatus) -> RustBuffer {
     return FfiConverterTypePendingGroupCreationStatus.lower(value)
+}
+
+/**
+ * Pending (unanswered, unexpired) remote OTC pairing request discovered in `OwnerMailbox`.
+ */
+public struct PendingOtcSessionInfo {
+    public var sessionIdHex: String
+    public var initiatorDeviceKeyPubkey: Data
+    public var createdAtMs: Int64
+    public var expiresAtMs: Int64
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(sessionIdHex: String, initiatorDeviceKeyPubkey: Data, createdAtMs: Int64, expiresAtMs: Int64) {
+        self.sessionIdHex = sessionIdHex
+        self.initiatorDeviceKeyPubkey = initiatorDeviceKeyPubkey
+        self.createdAtMs = createdAtMs
+        self.expiresAtMs = expiresAtMs
+    }
+}
+
+extension PendingOtcSessionInfo: Equatable, Hashable {
+    public static func == (lhs: PendingOtcSessionInfo, rhs: PendingOtcSessionInfo) -> Bool {
+        if lhs.sessionIdHex != rhs.sessionIdHex {
+            return false
+        }
+        if lhs.initiatorDeviceKeyPubkey != rhs.initiatorDeviceKeyPubkey {
+            return false
+        }
+        if lhs.createdAtMs != rhs.createdAtMs {
+            return false
+        }
+        if lhs.expiresAtMs != rhs.expiresAtMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sessionIdHex)
+        hasher.combine(initiatorDeviceKeyPubkey)
+        hasher.combine(createdAtMs)
+        hasher.combine(expiresAtMs)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePendingOtcSessionInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PendingOtcSessionInfo {
+        return
+            try PendingOtcSessionInfo(
+                sessionIdHex: FfiConverterString.read(from: &buf),
+                initiatorDeviceKeyPubkey: FfiConverterData.read(from: &buf),
+                createdAtMs: FfiConverterInt64.read(from: &buf),
+                expiresAtMs: FfiConverterInt64.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: PendingOtcSessionInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.sessionIdHex, into: &buf)
+        FfiConverterData.write(value.initiatorDeviceKeyPubkey, into: &buf)
+        FfiConverterInt64.write(value.createdAtMs, into: &buf)
+        FfiConverterInt64.write(value.expiresAtMs, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePendingOtcSessionInfo_lift(_ buf: RustBuffer) throws -> PendingOtcSessionInfo {
+    return try FfiConverterTypePendingOtcSessionInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePendingOtcSessionInfo_lower(_ value: PendingOtcSessionInfo) -> RustBuffer {
+    return FfiConverterTypePendingOtcSessionInfo.lower(value)
 }
 
 public struct PendingProposalDetail {
@@ -12145,6 +12570,85 @@ public func FfiConverterTypeDirectRequestOutcome_lower(_ value: DirectRequestOut
 
 extension DirectRequestOutcome: Equatable, Hashable {}
 
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/* 
+ * Honest outcome of a Labyrinth outbox flush attempt.
+ */
+
+public enum LabyrinthFlushState {
+    /**
+     * At least one archive mutation or refresh actually synchronized with the server.
+     */
+    case flushed
+    /**
+     * Archive is already established and fresh; no network write was needed.
+     */
+    case idleFresh
+    /**
+     * Backup is enabled, but no remote archive session exists yet and the outbox is empty.
+     */
+    case notEstablished
+    /**
+     * Backup is turned off for this account.
+     */
+    case disabled
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLabyrinthFlushState: FfiConverterRustBuffer {
+    typealias SwiftType = LabyrinthFlushState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LabyrinthFlushState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .flushed
+
+        case 2: return .idleFresh
+
+        case 3: return .notEstablished
+
+        case 4: return .disabled
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LabyrinthFlushState, into buf: inout [UInt8]) {
+        switch value {
+        case .flushed:
+            writeInt(&buf, Int32(1))
+
+        case .idleFresh:
+            writeInt(&buf, Int32(2))
+
+        case .notEstablished:
+            writeInt(&buf, Int32(3))
+
+        case .disabled:
+            writeInt(&buf, Int32(4))
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLabyrinthFlushState_lift(_ buf: RustBuffer) throws -> LabyrinthFlushState {
+    return try FfiConverterTypeLabyrinthFlushState.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLabyrinthFlushState_lower(_ value: LabyrinthFlushState) -> RustBuffer {
+    return FfiConverterTypeLabyrinthFlushState.lower(value)
+}
+
+extension LabyrinthFlushState: Equatable, Hashable {}
+
 /**
  * Dedicated error type for the sender-side three-phase commit surface on
  * [`crate::api::MLSContext`] (`stage_commit`, `confirm_commit`,
@@ -12887,6 +13391,68 @@ public func FfiConverterTypeOperationType_lower(_ value: OperationType) -> RustB
 }
 
 extension OperationType: Equatable, Hashable {}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/* 
+ * Non-destructive poll outcome while waiting for an existing device to approve OTC pairing.
+ */
+
+public enum OtcPairingPollOutcome {
+    case waitingForApproval
+    case expired
+    case completed(completion: OtcPairingCompletion)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOtcPairingPollOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = OtcPairingPollOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OtcPairingPollOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .waitingForApproval
+
+        case 2: return .expired
+
+        case 3: return try .completed(completion: FfiConverterTypeOtcPairingCompletion.read(from: &buf))
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OtcPairingPollOutcome, into buf: inout [UInt8]) {
+        switch value {
+        case .waitingForApproval:
+            writeInt(&buf, Int32(1))
+
+        case .expired:
+            writeInt(&buf, Int32(2))
+
+        case let .completed(completion):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeOtcPairingCompletion.write(completion, into: &buf)
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOtcPairingPollOutcome_lift(_ buf: RustBuffer) throws -> OtcPairingPollOutcome {
+    return try FfiConverterTypeOtcPairingPollOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOtcPairingPollOutcome_lower(_ value: OtcPairingPollOutcome) -> RustBuffer {
+    return FfiConverterTypeOtcPairingPollOutcome.lower(value)
+}
+
+extension OtcPairingPollOutcome: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
@@ -14631,6 +15197,30 @@ private struct FfiConverterOptionTypeGroupMetadataRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterOptionTypeLabyrinthBackupStatus: FfiConverterRustBuffer {
+    typealias SwiftType = LabyrinthBackupStatus?
+
+    static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLabyrinthBackupStatus.write(value, into: &buf)
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLabyrinthBackupStatus.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterOptionTypeMailboxReadStateRecord: FfiConverterRustBuffer {
     typealias SwiftType = MailboxReadStateRecord?
 
@@ -14867,6 +15457,31 @@ private struct FfiConverterSequenceTypeAddProposalInfo: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             try seq.append(FfiConverterTypeAddProposalInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypeArchivedThreadSummary: FfiConverterRustBuffer {
+    typealias SwiftType = [ArchivedThreadSummary]
+
+    static func write(_ value: [ArchivedThreadSummary], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeArchivedThreadSummary.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ArchivedThreadSummary] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ArchivedThreadSummary]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeArchivedThreadSummary.read(from: &buf))
         }
         return seq
     }
@@ -15142,6 +15757,31 @@ private struct FfiConverterSequenceTypeMessageRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             try seq.append(FfiConverterTypeMessageRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypePendingOtcSessionInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [PendingOtcSessionInfo]
+
+    static func write(_ value: [PendingOtcSessionInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePendingOtcSessionInfo.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PendingOtcSessionInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PendingOtcSessionInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypePendingOtcSessionInfo.read(from: &buf))
         }
         return seq
     }
@@ -15742,6 +16382,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_build_signed_push_gateway_registration() != 29444 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_cancel_otc_pairing() != 25307 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_cancel_pending_group_creation() != 51162 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -15799,6 +16442,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_flush_labyrinth_queue() != 4710 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_flush_labyrinth_queue_report() != 34243 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_fulfill_pending_group_leaves() != 2303 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -15838,6 +16484,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_leave_conversation() != 37965 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_archived_threads() != 27360 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_circle_owner_states() != 56965 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -15854,6 +16503,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_pending_labyrinth_queue() != 20194 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_pending_otc_sessions() != 51308 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_read_states() != 57127 {
@@ -15874,10 +16526,16 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_pending_group_creation_status() != 59446 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_poll_otc_pairing() != 57599 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_pre_cutover_wipe_report() != 62956 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_prepare_for_background() != 8843 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_prepare_labyrinth_archive() != 16705 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_process_push_wake() != 33180 {
@@ -15950,6 +16608,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_start_otc_pairing() != 43591 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_start_otc_pairing_with_generated_code() != 19032 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_sync() != 27939 {
