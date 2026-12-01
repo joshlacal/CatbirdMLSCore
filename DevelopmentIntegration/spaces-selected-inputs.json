@@ -4,8 +4,8 @@
     {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "87e902fd1ae0f24e89dfee96b47f660e1199c20f",
-      "source_jj_commit": "87e902fd1ae0f24e89dfee96b47f660e1199c20f"
+      "source_git_head": "79b99673a074fe98c963f2709e8b51fb35063376",
+      "source_jj_commit": "79b99673a074fe98c963f2709e8b51fb35063376"
     },
     {
       "path": "Petrel",
@@ -28,8 +28,8 @@
     {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "e413ad287bce20eab478592526c75c8e67155e24",
-      "source_jj_commit": "e413ad287bce20eab478592526c75c8e67155e24"
+      "source_git_head": "5a30dbef07ee5f75a0642073839c25349757dd4e",
+      "source_jj_commit": "5a30dbef07ee5f75a0642073839c25349757dd4e"
     },
     {
       "path": "labyrinth",
