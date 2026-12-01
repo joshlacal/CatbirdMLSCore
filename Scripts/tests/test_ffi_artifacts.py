@@ -109,11 +109,18 @@ class ArtifactGuards(unittest.TestCase):
         manifest = '\n'.join([f'.package(url: "https://github.com/joshlacal/{name}.git", revision: "{self.expected["sources"][name]}")' for name in ('Petrel', 'PetrelCatbird')])
         manifest += '\n.binaryTarget(name: "CatbirdMLSFFI", url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.18/CatbirdMLSFFI.xcframework.zip", checksum: "' + receipt['archive_sha256'] + '")'
         (root / 'Package.swift').write_text(manifest)
+        checksum = root / 'CatbirdMLSFFI.xcframework.zip.sha256'
+        verified_checksum = (self.workspace / 'metadata' / checksum.name).read_bytes()
+        checksum.write_bytes(verified_checksum)
         self.expected.update(generated_swift_sha256=receipt['metadata_files_sha256']['CatbirdMLS.swift'], archive_sha256=receipt['archive_sha256'])
         final = 'a' * 40
         tag = {'ref': 'refs/tags/v1.5.18', 'object': {'type': 'commit', 'sha': final}}
         with patch.object(a.ffi, 'run', side_effect=[final, '']):
             a.publication(root, self.expected, receipt, final, tag)
+        checksum.write_text('0' * 64 + '  CatbirdMLSFFI.xcframework.zip\n')
+        with patch.object(a.ffi, 'run', side_effect=[final, '']), self.assertRaisesRegex(ValueError, 'Final archive checksum file'):
+            a.publication(root, self.expected, receipt, final, tag)
+        checksum.write_bytes(verified_checksum)
         with self.assertRaisesRegex(ValueError, 'does not name final commit'):
             a.publication(root, self.expected, receipt, final, {**tag, 'object': {'type': 'commit', 'sha': 'b' * 40}})
         (root / 'Package.swift').write_text(manifest.replace(receipt['archive_sha256'], 'e' * 64))

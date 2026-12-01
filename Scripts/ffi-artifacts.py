@@ -126,9 +126,13 @@ def publication(root, expected, receipt, final_sha, tag):
     # but the source and tests must remain exactly those compiled by the source run.
     ffi.run('git', 'diff', '--exit-code', expected['sources']['CatbirdMLSCore'], final_sha, '--', 'Sources', 'Tests', cwd=root)
     manifest = (root / 'Package.swift').read_text()
-    url = f"https://github.com/joshlacal/CatbirdMLSCore/releases/download/{expected['release_tag']}/CatbirdMLSFFI.xcframework.zip"
+    archive_name = 'CatbirdMLSFFI.xcframework.zip'
+    url = f"https://github.com/joshlacal/CatbirdMLSCore/releases/download/{expected['release_tag']}/{archive_name}"
     pattern = r'\.binaryTarget\(\s*name: "CatbirdMLSFFI",\s*url: "([^"]+)",\s*checksum: "([0-9a-f]{64})"\s*\)'
     ffi.require(re.findall(pattern, manifest) == [(url, receipt['archive_sha256'])], 'Final public binary target does not match artifact')
+    checksum = root / (archive_name + '.sha256')
+    checksum_line = f"{receipt['archive_sha256']}  {archive_name}\n".encode('ascii')
+    ffi.require(checksum.is_file() and checksum.read_bytes() == checksum_line, 'Final archive checksum file does not match artifact')
     for name in ('Petrel', 'PetrelCatbird'):
         ffi.require(ffi.dependency_pin(manifest, name) == expected['sources'][name], 'Final SDK dependency mismatch')
     ffi.require(ffi.sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift') == receipt['metadata_files_sha256']['CatbirdMLS.swift'], 'Final Swift binding mismatch')
