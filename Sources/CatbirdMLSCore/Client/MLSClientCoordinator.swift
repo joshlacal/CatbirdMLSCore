@@ -1744,6 +1744,7 @@ final class OutboxDrainCoalescer: @unchecked Sendable {
   private var needsAnotherPass = false
   private var isSuspended = false
   private var pendingWorkItem: DispatchWorkItem?
+  private var scheduleGeneration: UInt64 = 0
   private var windowFirstRequestedUptimeNs: UInt64?
 
   func cancelPendingScheduledDrain() {
@@ -1770,6 +1771,7 @@ final class OutboxDrainCoalescer: @unchecked Sendable {
     on queue: DispatchQueue,
     debounceNanoseconds: UInt64,
     maxWaitNanoseconds: UInt64,
+    makeWorkItem: (@escaping @Sendable () -> Void) -> DispatchWorkItem = { DispatchWorkItem(block: $0) },
     isHandleClosed: @escaping @Sendable () -> Bool,
     perform: @escaping @Sendable () -> Void
   ) {
@@ -1792,9 +1794,11 @@ final class OutboxDrainCoalescer: @unchecked Sendable {
     let effectiveDelayNs = min(debounceNanoseconds, remainingMaxNs)
 
     pendingWorkItem?.cancel()
-    let item = DispatchWorkItem { [weak self] in
+    scheduleGeneration &+= 1
+    let generation = scheduleGeneration
+    let item = makeWorkItem { [weak self] in
       guard let self else { return }
-      guard self.claimScheduledIteration(isHandleClosed: isHandleClosed) else {
+      guard self.claimScheduledIteration(generation: generation, isHandleClosed: isHandleClosed) else {
         return
       }
       repeat {
@@ -1808,14 +1812,16 @@ final class OutboxDrainCoalescer: @unchecked Sendable {
     queue.asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: effectiveDelayNs)), execute: item)
   }
 
-  private func claimScheduledIteration(isHandleClosed: () -> Bool) -> Bool {
+  private func claimScheduledIteration(generation: UInt64, isHandleClosed: () -> Bool) -> Bool {
     lock.lock()
     defer { lock.unlock() }
+    // Dispatch cancellation does not stop a callback that has already started.
+    guard pendingWorkItem != nil, generation == scheduleGeneration else { return false }
     pendingWorkItem = nil
     windowFirstRequestedUptimeNs = nil
-    if isSuspended || isHandleClosed() {
-      isDraining = false
-      needsAnotherPass = false
+    guard !isSuspended, !isHandleClosed() else { return false }
+    if isDraining {
+      needsAnotherPass = true
       return false
     }
     isDraining = true

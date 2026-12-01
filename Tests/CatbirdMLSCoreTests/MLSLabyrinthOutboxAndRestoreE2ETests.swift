@@ -757,6 +757,39 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     XCTAssertEqual(network.contractViolations, [])
   }
 
+  func testOutboxDrainIgnoresStartedCallbackAfterRescheduling() {
+    let coalescer = OutboxDrainCoalescer()
+    let queue = DispatchQueue(label: "test.outbox.reschedule")
+    let oldStarted = DispatchSemaphore(value: 0)
+    let resumeOld = DispatchSemaphore(value: 0)
+    let replacementRan = expectation(description: "Only the replacement drains")
+
+    // Hold the dispatch item just before it claims the drain. It has already started,
+    // so cancelling it during rescheduling cannot prevent its callback from running.
+    coalescer.scheduleDrain(
+      on: queue, debounceNanoseconds: 0, maxWaitNanoseconds: 0,
+      makeWorkItem: { callback in
+        DispatchWorkItem {
+          oldStarted.signal()
+          resumeOld.wait()
+          callback()
+        }
+      },
+      isHandleClosed: { false }
+    ) { XCTFail("A superseded work item started a drain") }
+    guard oldStarted.wait(timeout: .now() + 5) == .success else {
+      resumeOld.signal()
+      return XCTFail("The initial dispatch item did not start")
+    }
+
+    coalescer.scheduleDrain(
+      on: queue, debounceNanoseconds: 0, maxWaitNanoseconds: 0,
+      isHandleClosed: { false }
+    ) { replacementRan.fulfill() }
+    resumeOld.signal()
+    wait(for: [replacementRan], timeout: 5)
+  }
+
   func testOutboxDrainCoalescerPreservesPostResumeWakeupUnderPreBackgroundRace() {
     let coalescer = OutboxDrainCoalescer()
     var handleClosed = false
