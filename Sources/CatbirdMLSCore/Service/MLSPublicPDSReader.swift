@@ -64,7 +64,7 @@ enum MLSPublicPDSReader {
   /// Decode device signature public keys from a `com.atproto.repo.listRecords` JSON response.
   /// Lenient: records whose `value` is not a well-formed device record are skipped.
   static func decodeDeviceSignatureKeys(fromListRecordsJSON data: Data) -> [Data] {
-    guard let envelope = try? JSONDecoder().decode(ListRecordsEnvelope.self, from: data) else {
+    guard let envelope = try? MLSPayloadJSONCodec.decoder().decode(ListRecordsEnvelope.self, from: data) else {
       return []
     }
     return envelope.records.compactMap { $0.value?.mlsSignaturePublicKey.data }
@@ -130,7 +130,7 @@ enum MLSPublicPDSReader {
     struct GetRecordEnvelope: Decodable {
       let value: BlueCatbirdChatDeclaration
     }
-    return try JSONDecoder().decode(GetRecordEnvelope.self, from: data).value
+    return try MLSPayloadJSONCodec.decoder().decode(GetRecordEnvelope.self, from: data).value
   }
 
   /// Resolve the DID's hosting PDS and fetch its public chat declaration, unauthenticated.
@@ -150,11 +150,34 @@ enum MLSPublicPDSReader {
     let (data, http) = try await SpaceHostResolver.fetchBoundedPublicJSON(
       from: url, limits: limits, fixtureSession: session)
     if (200...299).contains(http.statusCode) {
-      guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            envelope["uri"] as? String == "at://\(did)/\(declarationCollection)/self",
-            let value = envelope["value"] as? [String: Any],
-            value["$type"] as? String == declarationCollection
+      struct StrictGetRecordEnvelope: Decodable {
+        struct TypeProbe: Decodable {
+          let recordType: String?
+          enum CodingKeys: String, CodingKey {
+            case recordType = "$type"
+          }
+        }
+        let uri: String?
+        let typeProbe: TypeProbe
+        let value: BlueCatbirdChatDeclaration
+        enum CodingKeys: String, CodingKey {
+          case uri
+          case value
+        }
+        init(from decoder: Decoder) throws {
+          let container = try decoder.container(keyedBy: CodingKeys.self)
+          self.uri = try container.decodeIfPresent(String.self, forKey: .uri)
+          self.typeProbe = try container.decode(TypeProbe.self, forKey: .value)
+          self.value = try container.decode(BlueCatbirdChatDeclaration.self, forKey: .value)
+        }
+      }
+      guard let decoded = try? MLSPayloadJSONCodec.decoder().decode(StrictGetRecordEnvelope.self, from: data),
+            decoded.uri == "at://\(did)/\(declarationCollection)/self",
+            decoded.typeProbe.recordType == declarationCollection,
+            supportedDeclarationProtocolVersions.contains(decoded.value.protocolVersion),
+            decoded.value.deliveryService.didString().hasPrefix("did:web:")
       else { throw ReaderError.invalidResponse }
+      return decoded.value
     }
     return try declaration(from: data, statusCode: http.statusCode)
   }
@@ -175,7 +198,7 @@ enum MLSPublicPDSReader {
       let error: String
     }
     if [400, 404].contains(statusCode),
-       let error = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
+       let error = try? MLSPayloadJSONCodec.decoder().decode(ErrorEnvelope.self, from: data),
        error.error == "RecordNotFound" {
       return nil
     }

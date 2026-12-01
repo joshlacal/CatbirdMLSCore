@@ -242,27 +242,45 @@ public enum PushWakeEnvelope {
   }
 
   private static func hexLower(_ bytes: UnsafeRawBufferPointer) -> String {
-    bytes.map { String(format: "%02x", $0) }.joined()
+    mlsFormatLowerHex(bytes)
   }
 
   /// Strict base64url without padding: the standard alphabet's `+`, `/` and `=`
   /// are rejected, as the gateway's decoder rejects them.
   static func decodeBase64URLNoPad(_ string: String) -> Data? {
-    guard string.utf8.allSatisfy({
-      ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39)
-        || $0 == 0x2D || $0 == 0x5F
-    }), string.utf8.count % 4 != 1
-    else { return nil }
-    let standard = string
-      .replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
-    return Data(base64Encoded: standard + String(repeating: "=", count: (4 - standard.utf8.count % 4) % 4))
+    let utf8Count = string.utf8.count
+    guard utf8Count % 4 != 1 else { return nil }
+    if utf8Count == 0 { return Data() }
+    let pad = (4 - (utf8Count & 3)) & 3
+    var copy = string
+    let translated: Data? = copy.withUTF8 { src in
+      var out = Data(count: src.count + pad)
+      let valid = out.withUnsafeMutableBytes { dst -> Bool in
+        guard let base = dst.bindMemory(to: UInt8.self).baseAddress else { return true }
+        for i in 0..<src.count {
+          let b = src[i]
+          if (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) {
+            base[i] = b
+          } else if b == 0x2D {
+            base[i] = 0x2B
+          } else if b == 0x5F {
+            base[i] = 0x2F
+          } else {
+            return false
+          }
+        }
+        for p in 0..<pad {
+          base[src.count + p] = 0x3D
+        }
+        return true
+      }
+      return valid ? out : nil
+    }
+    guard let translated else { return nil }
+    return Data(base64Encoded: translated)
   }
 
   static func encodeBase64URLNoPad(_ data: Data) -> String {
-    data.base64EncodedString()
-      .replacingOccurrences(of: "+", with: "-")
-      .replacingOccurrences(of: "/", with: "_")
-      .replacingOccurrences(of: "=", with: "")
+    data.base64urlEncodedString()
   }
 }

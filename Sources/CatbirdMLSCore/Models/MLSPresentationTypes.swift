@@ -470,8 +470,29 @@ public struct MLSMessageModel: Codable, Sendable, Hashable, Identifiable {
     )
   }
 
+  private static let messageTypeMarker = Data("\"messageType\"".utf8)
+
+  private struct DisplayTextEnvelope: Decodable {
+    let text: String?
+  }
+
   public func parsedPayload() -> MLSMessagePayload? {
-    try? MLSMessagePayload.decodeFromJSON(plaintextJSON)
+    guard !plaintextJSON.isEmpty else { return nil }
+    // Avoid throwing a `DecodingError` on outgoing display-JSON rows (`{"text":"..."}` without `messageType`).
+    if plaintextJSON.range(of: Self.messageTypeMarker) != nil {
+      return try? MLSMessagePayload.decodeFromJSON(plaintextJSON)
+    }
+    if let simple = try? MLSPayloadJSONCodec.decoder().decode(DisplayTextEnvelope.self, from: plaintextJSON),
+       let text = simple.text
+    {
+      if text.utf8.first == UInt8(ascii: "{"),
+         let nested = try? MLSMessagePayload.decodeFromJSON(Data(text.utf8))
+      {
+        return nested
+      }
+      return .text(text)
+    }
+    return nil
   }
 }
 

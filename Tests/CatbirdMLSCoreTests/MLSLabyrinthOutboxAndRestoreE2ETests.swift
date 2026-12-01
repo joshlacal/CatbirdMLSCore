@@ -757,6 +757,39 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     XCTAssertEqual(network.contractViolations, [])
   }
 
+  func testOutboxDrainIgnoresStartedCallbackAfterRescheduling() {
+    let coalescer = OutboxDrainCoalescer()
+    let queue = DispatchQueue(label: "test.outbox.reschedule")
+    let oldStarted = DispatchSemaphore(value: 0)
+    let resumeOld = DispatchSemaphore(value: 0)
+    let replacementRan = expectation(description: "Only the replacement drains")
+
+    // Hold the dispatch item just before it claims the drain. It has already started,
+    // so cancelling it during rescheduling cannot prevent its callback from running.
+    coalescer.scheduleDrain(
+      on: queue, debounceNanoseconds: 0, maxWaitNanoseconds: 0,
+      makeWorkItem: { callback in
+        DispatchWorkItem {
+          oldStarted.signal()
+          resumeOld.wait()
+          callback()
+        }
+      },
+      isHandleClosed: { false }
+    ) { XCTFail("A superseded work item started a drain") }
+    guard oldStarted.wait(timeout: .now() + 5) == .success else {
+      resumeOld.signal()
+      return XCTFail("The initial dispatch item did not start")
+    }
+
+    coalescer.scheduleDrain(
+      on: queue, debounceNanoseconds: 0, maxWaitNanoseconds: 0,
+      isHandleClosed: { false }
+    ) { replacementRan.fulfill() }
+    resumeOld.signal()
+    wait(for: [replacementRan], timeout: 5)
+  }
+
   func testOutboxDrainCoalescerPreservesPostResumeWakeupUnderPreBackgroundRace() {
     let coalescer = OutboxDrainCoalescer()
     var handleClosed = false
@@ -853,9 +886,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       text: "Bob message at epoch 1"
     )
     _ = try await device1.sync()
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device1.listPendingLabyrinthQueue(conversationId: ep1).isEmpty
-    }
+    try await waitForSenderCopyPublication(device1, conversationId: ep1)
     let r1 = try await device1.rescueConversationOnKick(conversationId: ep1)
     XCTAssertEqual(r1, 1)
 
@@ -886,9 +917,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     // The automatic drain and the kick rescue race for the outbox lock on the concurrent FFI
     // queue. Restore reads the still-readable conversation Space, so publish the sender copy
     // first, as for Epoch 1.
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device1.listPendingLabyrinthQueue(conversationId: ep2).isEmpty
-    }
+    try await waitForSenderCopyPublication(device1, conversationId: ep2)
     let r2 = try await device1.rescueConversationOnKick(conversationId: ep2)
     XCTAssertEqual(r2, 1)
 
@@ -918,7 +947,10 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       "Revoking with an enrolled recovery code must return its one replacement copy"
     )
     XCTAssertNotEqual(recoveryCode, preRevocationCode)
-    let acknowledgedStatus = try await device1.acknowledgeRecoveryAttention()
+    XCTAssertGreaterThan(revocation.status.recoveryGeneration, 0)
+    let acknowledgedStatus = try await device1.acknowledgeRecoveryGeneration(
+      expectedGeneration: revocation.status.recoveryGeneration
+    )
     XCTAssertFalse(acknowledgedStatus.recoveryNeedsAttention)
     let postAcknowledgementStatus = try await device1.labyrinthStatus()
     XCTAssertFalse(postAcknowledgementStatus.recoveryNeedsAttention)
@@ -934,9 +966,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       messageId: "ad5e6f70-8192-4da3-9eb4-f5a6b7c8d913",
       text: "Alice message at epoch 3"
     )
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device1.listPendingLabyrinthQueue(conversationId: ep3).isEmpty
-    }
+    try await waitForSenderCopyPublication(device1, conversationId: ep3)
     let r3 = try await device1.rescueConversationOnKick(conversationId: ep3)
     XCTAssertEqual(r3, 1)
     try await device1.signOutAndWipe()
@@ -973,9 +1003,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       messageId: "ad5e6f70-8192-4da3-9eb4-f5a6b7c8d914",
       text: "Device 2 message at epoch 4"
     )
-    try await waitUntil(timeoutSeconds: 3.0) {
-      try await device2.listPendingLabyrinthQueue(conversationId: ep4).isEmpty
-    }
+    try await waitForSenderCopyPublication(device2, conversationId: ep4)
     let r4 = try await device2.rescueConversationOnKick(conversationId: ep4)
     XCTAssertEqual(r4, 1)
     try await device2.signOutAndWipe()
@@ -1050,6 +1078,46 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     let recoveredIds = try await alice.listMessages(conversationId: forgedConvo, limit: 10).map(\.messageId)
     XCTAssertTrue(recoveredIds.contains(forgedMessageId), "the genuine entry must apply on the next sync")
 
+    await alice.close()
+    await bob.close()
+    XCTAssertEqual(network.contractViolations, [])
+  }
+
+  func testInventoryBackoffStillDeliversMessagesFromAnAuthorizedRoom() async throws {
+    let aliceDid = "did:plc:alicelimitedinventoryaaa"
+    let bobDid = "did:plc:boblimitedinventorybbbbb"
+    let aliceDeviceID = "a11ce009-0000-4000-8000-000000000001"
+    let roomID = "be6f7081-92a3-4eb4-8fc5-a6b7c8d9e009"
+    let alice = try await open(try device(did: aliceDid, deviceId: aliceDeviceID, label: "Alice"))
+    let bob = try await open(
+      try device(did: bobDid, deviceId: "b0b00009-0000-4000-8000-000000000001", label: "Bob")
+    )
+    _ = try await alice.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    _ = try await bob.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    _ = try await createGroup(roomID, title: "Known room", owner: alice, peer: bob, peerDid: bobDid)
+
+    network.rateLimitInventory(for: aliceDeviceID)
+    let messages = [
+      ("be6f7081-92a3-4eb4-8fc5-a6b7c8d9e091", "received alongside the first inventory denial"),
+      ("be6f7081-92a3-4eb4-8fc5-a6b7c8d9e092", "received during inventory backoff"),
+    ]
+    for (id, text) in messages {
+      _ = try await bob.sendMessage(conversationId: roomID, messageId: id, text: text)
+      do {
+        _ = try await alice.sync()
+        XCTFail("Inventory discovery must remain incomplete")
+      } catch let error as CatbirdMLS.MlsError {
+        guard case .SyncIncomplete(let message) = error else { return XCTFail("Unexpected error: \(error)") }
+        XCTAssertTrue(message.contains("<conversation-inventory>"), message)
+        XCTAssertEqual(error.syncIncompleteConversationIDs, [], message)
+      }
+      let rows = try await alice.listMessages(conversationId: roomID, limit: 10)
+      let matching = rows.filter { $0.messageId == id }
+      XCTAssertEqual(matching.count, 1)
+      XCTAssertEqual(matching.first?.senderDid, bobDid)
+      XCTAssertTrue(matching.first?.plaintextJson.contains(text) == true)
+      XCTAssertEqual(network.inventoryRateLimitResponseCount, 1, "Retry-After must suppress another inventory request")
+    }
     await alice.close()
     await bob.close()
     XCTAssertEqual(network.contractViolations, [])
@@ -1157,8 +1225,28 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     return row
   }
 
+  // The rescue must follow automatic sender-copy publication. Verify that ordering even on
+  // slower hosts doing signed repository and Merkle proof verification across several epochs.
+  private func waitForSenderCopyPublication(
+    _ device: MLSClientCoordinator,
+    conversationId: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) async throws {
+    var pendingMessageIDs: [String] = []
+    try await waitUntil(timeoutSeconds: 30, file: file, line: line, description: {
+      "sender-copy publication in \(conversationId), pending message IDs \(pendingMessageIDs)"
+    }) {
+      pendingMessageIDs = try await device.listPendingLabyrinthQueue(conversationId: conversationId).map(\.messageId)
+      return pendingMessageIDs.isEmpty
+    }
+  }
+
   private func waitUntil(
     timeoutSeconds: TimeInterval,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    description: () -> String = { "condition" },
     condition: () async throws -> Bool
   ) async throws {
     let deadline = Date().addingTimeInterval(timeoutSeconds)
@@ -1169,7 +1257,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       try await Task.sleep(nanoseconds: 15_000_000)
     }
     let finalCheck = try await condition()
-    XCTAssertTrue(finalCheck, "Timed out after \(timeoutSeconds)s waiting for condition")
+    XCTAssertTrue(finalCheck, "Timed out after \(timeoutSeconds)s waiting for \(description())", file: file, line: line)
   }
 
   private static func injectTwoCharacterTypos(into code: String) -> String {

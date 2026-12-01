@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum MLSMessagePayloadValidationError: Error, Equatable, Sendable {
@@ -144,16 +145,12 @@ public enum MLSEmbedData: Codable, Sendable, Hashable {
 
   /// Decode from JSON data
   public static func fromJSONData(_ data: Data) throws -> MLSEmbedData {
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-    return try decoder.decode(MLSEmbedData.self, from: data)
+    try MLSPayloadJSONCodec.decoder().decode(MLSEmbedData.self, from: data)
   }
 
   /// Encode to JSON data
   public func toJSONData() throws -> Data {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    return try encoder.encode(self)
+    try MLSPayloadJSONCodec.encoder().encode(self)
   }
 }
 
@@ -764,18 +761,296 @@ public struct MLSMessagePayload: Codable, Sendable {
 
 // MARK: - Payload Encoding/Decoding
 
-extension MLSMessagePayload {
-  /// Encode payload to JSON data for encryption
-  public func encodeToJSON() throws -> Data {
+internal enum MLSPayloadJSONCodec {
+  private static let encoderThreadKey = "blue.catbird.mls.payload.jsonEncoder"
+  private static let decoderThreadKey = "blue.catbird.mls.payload.jsonDecoder"
+
+  @inline(__always)
+  static func encoder() -> JSONEncoder {
+    let dict = Thread.current.threadDictionary
+    if let cached = dict[encoderThreadKey] as? JSONEncoder {
+      return cached
+    }
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
-    return try encoder.encode(self)
+    dict[encoderThreadKey] = encoder
+    return encoder
+  }
+
+  @inline(__always)
+  static func decoder() -> JSONDecoder {
+    let dict = Thread.current.threadDictionary
+    if let cached = dict[decoderThreadKey] as? JSONDecoder {
+      return cached
+    }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    dict[decoderThreadKey] = decoder
+    return decoder
+  }
+}
+
+extension MLSMessagePayload {
+  private enum CodingKeys: String, CodingKey {
+    case version
+    case messageType
+    case text
+    case embed
+    case reaction
+    case edit
+    case readReceipt
+    case typing
+    case adminRoster
+    case adminAction
+    case deliveryAck
+    case recoveryRequest
+    case recoveredMessageId
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.version = try container.decode(Int.self, forKey: .version)
+    let type = try container.decode(MLSMessageType.self, forKey: .messageType)
+    self.messageType = type
+
+    // Fast dispatch by `messageType`: avoids probing 10 unused optional control keys on every `.text` row.
+    switch type {
+    case .text:
+      self.text = try container.decodeIfPresent(String.self, forKey: .text)
+      self.embed = try container.decodeIfPresent(MLSEmbedData.self, forKey: .embed)
+      self.recoveredMessageId = try container.decodeIfPresent(String.self, forKey: .recoveredMessageId)
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+    case .system:
+      self.text = try container.decodeIfPresent(String.self, forKey: .text)
+      self.embed = nil
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .reaction:
+      self.reaction = try container.decodeIfPresent(MLSReactionPayload.self, forKey: .reaction)
+      self.text = try container.decodeIfPresent(String.self, forKey: .text)
+      self.embed = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .edit:
+      self.edit = try container.decodeIfPresent(MLSEditPayload.self, forKey: .edit)
+      self.text = try container.decodeIfPresent(String.self, forKey: .text)
+      self.embed = nil
+      self.reaction = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .readReceipt:
+      self.readReceipt = try container.decodeIfPresent(MLSReadReceiptPayload.self, forKey: .readReceipt)
+      self.text = nil
+      self.embed = nil
+      self.reaction = nil
+      self.edit = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .typing:
+      self.typing = try container.decodeIfPresent(MLSTypingPayload.self, forKey: .typing)
+      self.text = nil
+      self.embed = nil
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .adminRoster:
+      self.adminRoster = try container.decodeIfPresent(MLSAdminRosterPayload.self, forKey: .adminRoster)
+      self.text = nil
+      self.embed = nil
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .adminAction:
+      self.adminAction = try container.decodeIfPresent(MLSAdminActionPayload.self, forKey: .adminAction)
+      self.text = nil
+      self.embed = nil
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .deliveryAck:
+      self.deliveryAck = try container.decodeIfPresent(MLSDeliveryAckPayload.self, forKey: .deliveryAck)
+      self.text = nil
+      self.embed = nil
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = nil
+    case .recoveryRequest:
+      self.recoveryRequest = try container.decodeIfPresent(MLSMessageRecoveryRequestPayload.self, forKey: .recoveryRequest)
+      self.text = nil
+      self.embed = nil
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveredMessageId = nil
+    case .unknown:
+      self.text = try container.decodeIfPresent(String.self, forKey: .text)
+      self.embed = try container.decodeIfPresent(MLSEmbedData.self, forKey: .embed)
+      self.reaction = nil
+      self.edit = nil
+      self.readReceipt = nil
+      self.typing = nil
+      self.adminRoster = nil
+      self.adminAction = nil
+      self.deliveryAck = nil
+      self.recoveryRequest = nil
+      self.recoveredMessageId = try container.decodeIfPresent(String.self, forKey: .recoveredMessageId)
+    }
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(version, forKey: .version)
+    try container.encode(messageType, forKey: .messageType)
+    try container.encodeIfPresent(text, forKey: .text)
+    try container.encodeIfPresent(embed, forKey: .embed)
+    try container.encodeIfPresent(reaction, forKey: .reaction)
+    try container.encodeIfPresent(edit, forKey: .edit)
+    try container.encodeIfPresent(readReceipt, forKey: .readReceipt)
+    try container.encodeIfPresent(typing, forKey: .typing)
+    try container.encodeIfPresent(adminRoster, forKey: .adminRoster)
+    try container.encodeIfPresent(adminAction, forKey: .adminAction)
+    try container.encodeIfPresent(deliveryAck, forKey: .deliveryAck)
+    try container.encodeIfPresent(recoveryRequest, forKey: .recoveryRequest)
+    try container.encodeIfPresent(recoveredMessageId, forKey: .recoveredMessageId)
+  }
+
+  private static let fastTextPrefix = Data(#"{"version":1,"messageType":"text","text":""#.utf8)
+  private static let fastTextNoBody = Data(#"{"version":1,"messageType":"text"}"#.utf8)
+
+  @inline(__always)
+  private static func hasNoJSONSpecialOrControlBytes(_ utf8: UnsafeBufferPointer<UInt8>) -> Bool {
+    guard let base = utf8.baseAddress, utf8.count > 0 else { return true }
+    if memchr(base, 0x22, utf8.count) != nil || memchr(base, 0x5C, utf8.count) != nil {
+      return false
+    }
+    for i in 0..<utf8.count {
+      if base[i] < 0x20 { return false }
+    }
+    return true
+  }
+
+  /// Encode payload to JSON data for encryption
+  public func encodeToJSON() throws -> Data {
+    if version == 1,
+       messageType == .text,
+       embed == nil,
+       reaction == nil,
+       edit == nil,
+       readReceipt == nil,
+       typing == nil,
+       adminRoster == nil,
+       adminAction == nil,
+       deliveryAck == nil,
+       recoveryRequest == nil,
+       recoveredMessageId == nil
+    {
+      guard let text else { return Self.fastTextNoBody }
+      var copy = text
+      let fastEncoded: Data? = copy.withUTF8 { utf8 in
+        guard Self.hasNoJSONSpecialOrControlBytes(utf8) else { return nil }
+        let prefix = Self.fastTextPrefix
+        let total = prefix.count + utf8.count + 2
+        var out = Data(count: total)
+        out.withUnsafeMutableBytes { dst in
+          guard let dstBase = dst.bindMemory(to: UInt8.self).baseAddress else { return }
+          prefix.copyBytes(to: dstBase, count: prefix.count)
+          if let srcBase = utf8.baseAddress, utf8.count > 0 {
+            memcpy(dstBase.advanced(by: prefix.count), srcBase, utf8.count)
+          }
+          dstBase[prefix.count + utf8.count] = 0x22
+          dstBase[prefix.count + utf8.count + 1] = 0x7D
+        }
+        return out
+      }
+      if let fastEncoded {
+        return fastEncoded
+      }
+    }
+    return try MLSPayloadJSONCodec.encoder().encode(self)
   }
 
   /// Decode payload from JSON data after decryption
   public static func decodeFromJSON(_ data: Data) throws -> MLSMessagePayload {
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-    return try decoder.decode(MLSMessagePayload.self, from: data)
+    // Fast C-SIMD (`memcmp`/`memchr`) path for canonical unescaped simple `.text` wire payloads.
+    let prefix = Self.fastTextPrefix
+    let prefixLen = prefix.count
+    if data.count >= prefixLen + 2 {
+      let matched: MLSMessagePayload? = data.withUnsafeBytes { raw in
+        guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+        let count = raw.count
+        guard base[count - 2] == 0x22, base[count - 1] == 0x7D else { return nil }
+        let prefixMatches = prefix.withUnsafeBytes { pRaw -> Bool in
+          guard let pBase = pRaw.baseAddress else { return false }
+          return memcmp(base, pBase, prefixLen) == 0
+        }
+        guard prefixMatches else { return nil }
+        let bodyPtr = base.advanced(by: prefixLen)
+        let bodyLen = count - prefixLen - 2
+        let bodySlice = UnsafeBufferPointer(start: bodyPtr, count: bodyLen)
+        guard Self.hasNoJSONSpecialOrControlBytes(bodySlice),
+              let str = String(bytes: bodySlice, encoding: .utf8)
+        else {
+          return nil
+        }
+        return MLSMessagePayload(version: 1, messageType: .text, text: str)
+      }
+      if let matched {
+        return matched
+      }
+    }
+    return try MLSPayloadJSONCodec.decoder().decode(MLSMessagePayload.self, from: data)
   }
 }

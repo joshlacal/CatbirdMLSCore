@@ -58,6 +58,12 @@ public protocol PushWakeKeyLookup: Sendable {
   func pushWakeKey(forKid kid: String) -> PushWakeKeyRecord?
 }
 
+internal struct ResolvedPushWakeMaterial: Sendable {
+  let record: PushWakeKeyRecord
+  let keys: PushWakeEnvelope.Keys
+  let accountDidHash: String
+}
+
 /// Thin Keychain-backed implementation of `PlatformKeyStore` & `PushKeystore` (`Spec §6.3`, `I8`, `A-7`, `A-8`, `I10`).
 ///
 /// Security invariants:
@@ -152,6 +158,8 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
     self.backend = backend
   }
 
+  // The app and its notification extension share these items. Consult the keychain on
+  // every credential lookup so rotation and removal are visible to both processes.
   public func loadOrCreateDbKey(accountDidHash: String) throws -> Data {
     try Self.mapCallbackError {
       try Self.validateDidHash(accountDidHash)
@@ -230,12 +238,14 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
       }
       let account = Self.sigKeyAccount(for: keyId)
       try upsertData(account: account, data: keypairBytes)
+      lock.lock()
+      defer { lock.unlock() }
       for segment in keyId.split(separator: ":") {
         let candidate = String(segment).lowercased()
-        if candidate.count == 64 && candidate.allSatisfy(\.isHexDigit) {
-          lock.lock()
+        if candidate.count == 64 && candidate.utf8.allSatisfy({
+          ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66)
+        }) {
           knownSignatureKeyIdsByAccount[candidate, default: []].insert(keyId)
-          lock.unlock()
         }
       }
     }
@@ -267,7 +277,7 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
       try Self.validateDidHash(accountDidHash)
       let account = Self.chatDpopAccount(for: accountDidHash)
       guard let raw = try readData(account: account),
-            let decoded = try? JSONDecoder().decode(CachedChatDpopEnvelope.self, from: raw)
+            let decoded = try? MLSPayloadJSONCodec.decoder().decode(CachedChatDpopEnvelope.self, from: raw)
       else {
         return nil
       }
@@ -286,7 +296,7 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
   ) throws {
     try Self.mapCallbackError {
       try Self.validateDidHash(accountDidHash)
-      let encoded = try JSONEncoder().encode(
+      let encoded = try MLSPayloadJSONCodec.encoder().encode(
         CachedChatDpopEnvelope(token: token, expiresAtMs: expiresAtMs)
       )
       try upsertData(account: Self.chatDpopAccount(for: accountDidHash), data: encoded)
@@ -301,7 +311,7 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
     let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
     let record = PushWakeKeyRecord(pushKey: pushKey, appId: appId, accountDid: accountDid)
     let previous = try? loadPushWakeRecord(didHash: didHash)
-    try upsertData(account: Self.pushWakeAccount(for: didHash), data: JSONEncoder().encode(record))
+    try upsertData(account: Self.pushWakeAccount(for: didHash), data: MLSPayloadJSONCodec.encoder().encode(record))
     try upsertData(account: Self.pushWakeKidAccount(for: record.kid), data: Data(accountDid.utf8))
     if let previous, previous.kid != record.kid {
       deleteAccountItem(account: Self.pushWakeKidAccount(for: previous.kid))
@@ -320,20 +330,32 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
     deleteAccountItem(account: Self.pushWakeAccount(for: didHash))
   }
 
-  fileprivate func pushWakeRecord(forIndexedKid kid: String) -> PushWakeKeyRecord? {
+  internal func resolvedPushWakeMaterial(forKid kid: String) -> ResolvedPushWakeMaterial? {
+    guard kid.count == 16,
+          kid.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) })
+    else { return nil }
+
     guard let rawDid = try? readData(account: Self.pushWakeKidAccount(for: kid)),
           let accountDid = String(data: rawDid, encoding: .utf8),
           let didHash = try? MLSAppGroupStorage.accountDidHash(for: accountDid),
           let record = try? loadPushWakeRecord(didHash: didHash),
           record.kid == kid,
-          PushWakeEnvelope.Keys(pushKey: record.pushKey).kid == kid
+          record.accountDid == accountDid
     else { return nil }
-    return record
+
+    let derivedKeys = PushWakeEnvelope.Keys(pushKey: record.pushKey)
+    guard derivedKeys.kid == kid else { return nil }
+
+    return ResolvedPushWakeMaterial(
+      record: record,
+      keys: derivedKeys,
+      accountDidHash: didHash
+    )
   }
 
   private func loadPushWakeRecord(didHash: String) throws -> PushWakeKeyRecord? {
     guard let raw = try readData(account: Self.pushWakeAccount(for: didHash)) else { return nil }
-    return try? JSONDecoder().decode(PushWakeKeyRecord.self, from: raw)
+    return try? MLSPayloadJSONCodec.decoder().decode(PushWakeKeyRecord.self, from: raw)
   }
 
   private static func pushWakeAccount(for didHash: String) -> String {
@@ -439,9 +461,6 @@ extension KeychainPlatformKeyStore: PushWakeKeyLookup {
   /// `kid -> account DID -> pushKey`. Returns nil for an unknown `kid`, and for an
   /// index entry whose account no longer holds a key deriving that `kid`.
   public func pushWakeKey(forKid kid: String) -> PushWakeKeyRecord? {
-    guard kid.count == 16,
-          kid.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) })
-    else { return nil }
-    return pushWakeRecord(forIndexedKid: kid)
+    resolvedPushWakeMaterial(forKid: kid)?.record
   }
 }

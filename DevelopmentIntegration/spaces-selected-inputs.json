@@ -4,20 +4,20 @@
     {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "a31582cd88a49ad810774b134debf238ae109d1a",
-      "source_jj_commit": "a31582cd88a49ad810774b134debf238ae109d1a"
+      "source_git_head": "9dccf09c29dc9ceae394b0e49a357b245742e8f6",
+      "source_jj_commit": "9dccf09c29dc9ceae394b0e49a357b245742e8f6"
     },
     {
       "path": "Petrel",
       "repository": "Petrel",
-      "source_git_head": "d3d352a96c2f6111bd3cbd3166e54ac0105b5dca",
-      "source_jj_commit": "d3d352a96c2f6111bd3cbd3166e54ac0105b5dca"
+      "source_git_head": "0e6e0af40d13d0e5961434b94b120fba45bb3251",
+      "source_jj_commit": "0e6e0af40d13d0e5961434b94b120fba45bb3251"
     },
     {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "2d58e1cc6e1877cd6e4687eba5d77d814d2f4cf9",
-      "source_jj_commit": "2d58e1cc6e1877cd6e4687eba5d77d814d2f4cf9"
+      "source_git_head": "517014dc51bab44dc5e6db959269205ca1bf8612",
+      "source_jj_commit": "517014dc51bab44dc5e6db959269205ca1bf8612"
     },
     {
       "path": "catbird-atproto",
@@ -28,17 +28,17 @@
     {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "bd0d0413cff14759ec813c7cc914d9bfb086cf15",
-      "source_jj_commit": "bd0d0413cff14759ec813c7cc914d9bfb086cf15"
+      "source_git_head": "5a30dbef07ee5f75a0642073839c25349757dd4e",
+      "source_jj_commit": "5a30dbef07ee5f75a0642073839c25349757dd4e"
     },
     {
       "path": "labyrinth",
       "repository": "labyrinth",
-      "source_git_head": "bb2d1679dfcc3bf077c7e1e44ec8988e33314142",
-      "source_jj_commit": "bb2d1679dfcc3bf077c7e1e44ec8988e33314142"
+      "source_git_head": "c1885b97e26b6309ed33a8de3481c8a88d983c9c",
+      "source_jj_commit": "c1885b97e26b6309ed33a8de3481c8a88d983c9c"
     }
   ],
   "schema_version": 2,
-  "scope": "v1.5.25 FFI release source tuple; every selected commit is published. Petrel and PetrelCatbird name the Swift package revisions; the native Rust SDK crates were built from Petrel 74c72f7b03245552ca94782b8ac8bb0a5f1309d8 and PetrelCatbird 7658265cdc4eebd6cbb37b30fc1f385892168b19, which the artifact manifest records. The local framework built from it is not release-qualified.",
+  "scope": "The v1.5.26 Apple build uses these immutable Swift, native messaging, and Spaces sources. Petrel and PetrelCatbird each use the same revision for their Swift and Rust libraries.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }

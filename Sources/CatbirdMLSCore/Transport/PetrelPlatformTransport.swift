@@ -13,6 +13,38 @@ import PetrelCatbird
 /// blocks all `3xx` redirects, enforces SSRF/NSID checks, and never refreshes OAuth inside NSE (`I10`).
 public final class PetrelPlatformTransport: PlatformTransport, PushFetchTransport, @unchecked Sendable {
   public static let maxHttpResponseBytes = 16 * 1024 * 1024
+  public static let sendMessageNSID = "blue.catbird.chat.sendMessage"
+  /// Maximum age (`38s`, strictly `< 40s`) for a single-use pre-warmed `sendMessage` service-auth
+  /// token (`WP-4`). Leaves `>20s` clock-skew/transit margin inside a standard `60s` PDS `exp`.
+  public static let maxPrewarmedServiceAuthAgeNanoseconds: UInt64 = 38_000_000_000
+
+  private static let personalSpaceRouteTTLNanoseconds: UInt64 = 120_000_000_000
+  private static let personalSpaceReadNSIDs: Set<String> = [
+    "com.atproto.space.getRecord",
+    "com.atproto.space.listRecords",
+    "com.atproto.space.listRepoOps",
+    "com.atproto.space.getRepo",
+    "com.atproto.space.getLatestCommit",
+    "com.atproto.space.getBlob",
+    "com.atproto.space.getSpace",
+    "com.atproto.space.listWriters",
+  ]
+
+  internal typealias ServiceAuthMinter = @Sendable (_ aud: String, _ lxm: String) async throws -> (accountDid: String, token: String)
+
+  private struct PrewarmedServiceAuthSlot: Sendable {
+    let token: String
+    let accountDid: String
+    let aud: String
+    let mintedAtUptimeNs: UInt64
+  }
+
+  private struct CachedPersonalSpaceRoute: Sendable {
+    let accountDid: String
+    let sessionOrigin: URL
+    let pds: URL
+    let cachedAtUptimeNs: UInt64
+  }
 
   private let atProtoClient: ATProtoClient?
   /// The account whose engine this transport serves. The app has one `ATProtoClient` that
@@ -27,9 +59,16 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   private let boundedSession: MLSBoundedURLSession
   private let allowLoopbackForTesting: Bool
   private let httpOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)?
+  private let serviceAuthMinter: ServiceAuthMinter?
+  private let activeAccountDidProvider: (@Sendable () async throws -> String)?
+  private let uptimeNanosecondsProvider: @Sendable () -> UInt64
   private let lock = NSLock()
   private var webSocketTask: URLSessionWebSocketTask?
   private var webSocketSession: URLSession?
+  private var prewarmedSendServiceAuth: PrewarmedServiceAuthSlot?
+  private var inFlightSendWarmTask: Task<Bool, Never>?
+  private var prewarmGeneration: UInt64 = 0
+  private var cachedPersonalSpaceRoute: CachedPersonalSpaceRoute?
 
   public init(
     atProtoClient: ATProtoClient? = nil,
@@ -50,6 +89,9 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     self.boundedSession = .shared
     self.allowLoopbackForTesting = allowLoopbackForTesting
     self.httpOverride = httpOverride
+    self.serviceAuthMinter = nil
+    self.activeAccountDidProvider = nil
+    self.uptimeNanosecondsProvider = { DispatchTime.now().uptimeNanoseconds }
   }
 
   init(
@@ -61,7 +103,10 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     actorDeviceId: String? = nil,
     boundedSession: MLSBoundedURLSession,
     allowLoopbackForTesting: Bool = false,
-    httpOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)? = nil
+    httpOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)? = nil,
+    serviceAuthMinter: ServiceAuthMinter? = nil,
+    activeAccountDidProvider: (@Sendable () async throws -> String)? = nil,
+    uptimeNanosecondsProvider: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
   ) {
     self.atProtoClient = atProtoClient
     self.boundAccountDid = boundAccountDid
@@ -72,6 +117,9 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     self.boundedSession = boundedSession
     self.allowLoopbackForTesting = allowLoopbackForTesting
     self.httpOverride = httpOverride
+    self.serviceAuthMinter = serviceAuthMinter
+    self.activeAccountDidProvider = activeAccountDidProvider
+    self.uptimeNanosecondsProvider = uptimeNanosecondsProvider
   }
 
   public func executeHttp(request: PlatformHttpRequest) throws -> PlatformHttpResponse {
@@ -121,20 +169,235 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       headers: [PlatformHttpHeader(name: "content-type", value: "application/json")], body: body)
   }
 
+  private enum AuthenticatedExecutionPlan: Sendable {
+    case performSync(URLRequest, replenishSendWarmup: Bool)
+    case performOverride(PlatformHttpRequest, replenishSendWarmup: Bool)
+    case completed(PlatformHttpResponse)
+    case unhandled
+  }
+
+  /// Pre-warms a single-use (`<40s`, atomic `pop()`, zero reuse) `com.atproto.server.getServiceAuth`
+  /// token for `blue.catbird.chat.sendMessage` in the background (`WP-4`).
+  ///
+  /// Safe to call repeatedly on room entry and composer focus: no-op when no `ATProtoClient` is
+  /// attached, when a `<38s` token is already warm, or when a warm-up task is already in flight.
+  public func warmSendServiceAuthIfNeeded() {
+    _ = ensureSendServiceAuthWarmTask()
+  }
+
+  /// Awaits completion of a single-use (`<40s`) `sendMessage` service-auth pre-warm if needed.
+  @discardableResult
+  public func warmSendServiceAuthNow() async -> Bool {
+    guard let task = ensureSendServiceAuthWarmTask() else {
+      return hasFreshPrewarmedSendServiceAuth
+    }
+    return await task.value
+  }
+
+  /// Evicts any pre-warmed service-auth token, cancels in-flight warm-up tasks, and clears
+  /// cached Space PDS routing (called on background transition, sign-out, account switch, or close).
+  public func invalidatePrewarmedServiceAuth() {
+    lock.lock()
+    prewarmGeneration &+= 1
+    prewarmedSendServiceAuth = nil
+    cachedPersonalSpaceRoute = nil
+    let task = inFlightSendWarmTask
+    inFlightSendWarmTask = nil
+    lock.unlock()
+    task?.cancel()
+  }
+
+  internal var hasFreshPrewarmedSendServiceAuth: Bool {
+    let nowNs = uptimeNanosecondsProvider()
+    lock.lock()
+    defer { lock.unlock() }
+    guard let slot = prewarmedSendServiceAuth else { return false }
+    if nowNs >= slot.mintedAtUptimeNs,
+       (nowNs - slot.mintedAtUptimeNs) < Self.maxPrewarmedServiceAuthAgeNanoseconds
+    {
+      return true
+    }
+    prewarmedSendServiceAuth = nil
+    return false
+  }
+
+  private func ensureSendServiceAuthWarmTask(ifGeneration expectedGeneration: UInt64? = nil) -> Task<Bool, Never>? {
+    guard atProtoClient != nil || serviceAuthMinter != nil else { return nil }
+    let nowNs = uptimeNanosecondsProvider()
+    lock.lock()
+    if let expectedGeneration, expectedGeneration != prewarmGeneration {
+      lock.unlock()
+      return nil
+    }
+    if let existing = prewarmedSendServiceAuth {
+      if nowNs >= existing.mintedAtUptimeNs,
+         (nowNs - existing.mintedAtUptimeNs) < Self.maxPrewarmedServiceAuthAgeNanoseconds
+      {
+        lock.unlock()
+        return nil
+      }
+      prewarmedSendServiceAuth = nil
+    }
+    if let inFlight = inFlightSendWarmTask {
+      lock.unlock()
+      return inFlight
+    }
+    let capturedGeneration = prewarmGeneration
+    let configuredAud = homeDsDid
+    let task = Task.detached(priority: .userInitiated) { [weak self] () -> Bool in
+      guard let self, !Task.isCancelled else { return false }
+      do {
+        let minted = try await self.mintServiceAuthToken(aud: configuredAud, nsid: Self.sendMessageNSID)
+        guard !Task.isCancelled else { return false }
+        let receivedAtNs = self.uptimeNanosecondsProvider()
+        return self.lock.withLock {
+          if self.inFlightSendWarmTask != nil, self.prewarmGeneration == capturedGeneration {
+            self.inFlightSendWarmTask = nil
+            guard receivedAtNs >= nowNs,
+                  receivedAtNs - nowNs < Self.maxPrewarmedServiceAuthAgeNanoseconds
+            else { return false }
+            if self.prewarmedSendServiceAuth == nil {
+              self.prewarmedSendServiceAuth = PrewarmedServiceAuthSlot(
+                token: minted.token,
+                accountDid: minted.accountDid,
+                aud: configuredAud,
+                mintedAtUptimeNs: nowNs
+              )
+            }
+            return true
+          }
+          return false
+        }
+      } catch {
+        self.lock.withLock {
+          if self.prewarmGeneration == capturedGeneration {
+            self.inFlightSendWarmTask = nil
+          }
+        }
+        return false
+      }
+    }
+    inFlightSendWarmTask = task
+    lock.unlock()
+    return task
+  }
+
+  /// Atomically removes and validates the single pre-warmed `sendMessage` service-auth token.
+  /// Unconditionally clears the slot on first touch so a `jti` can NEVER be returned twice (`ENFORCE_JTI=true`).
+  private func popPrewarmedSendServiceAuthToken(
+    expectedAccountDid: String?,
+    expectedAud: String
+  ) -> String? {
+    let nowNs = uptimeNanosecondsProvider()
+    lock.lock()
+    guard let slot = prewarmedSendServiceAuth else {
+      lock.unlock()
+      return nil
+    }
+    prewarmedSendServiceAuth = nil
+    lock.unlock()
+
+    guard !slot.token.isEmpty,
+          slot.aud == expectedAud,
+          expectedAccountDid == nil || slot.accountDid.caseInsensitiveCompare(expectedAccountDid!) == .orderedSame,
+          nowNs >= slot.mintedAtUptimeNs,
+          (nowNs - slot.mintedAtUptimeNs) < Self.maxPrewarmedServiceAuthAgeNanoseconds
+    else {
+      return nil
+    }
+    return slot.token
+  }
+
+  private func mintServiceAuthToken(aud: String, nsid: String) async throws -> (accountDid: String, token: String) {
+    if let serviceAuthMinter {
+      let minted = try await serviceAuthMinter(aud, nsid)
+      do {
+        try Self.requireBoundAccount(active: minted.accountDid, bound: boundAccountDid)
+      } catch {
+        invalidatePrewarmedServiceAuth()
+        throw error
+      }
+      guard !minted.token.isEmpty else {
+        throw NetworkError.authenticationRequired
+      }
+      return minted
+    }
+    guard let atProtoClient else {
+      throw NetworkError.authenticationRequired
+    }
+    let activeDid = try await atProtoClient.getDid()
+    do {
+      try Self.requireBoundAccount(active: activeDid, bound: boundAccountDid)
+    } catch {
+      invalidatePrewarmedServiceAuth()
+      throw error
+    }
+    let parsedNsid = try MLSOutboundHTTPValidator.cachedOrParsedNSID(nsid)
+    let (code, authOut) = try await atProtoClient.com.atproto.server.getServiceAuth(
+      input: .init(
+        aud: aud,
+        exp: nil,
+        lxm: parsedNsid
+      )
+    )
+    guard (200..<300).contains(code), let token = authOut?.token, !token.isEmpty else {
+      if code == 403 { throw NetworkError.securityViolation }
+      if (400..<500).contains(code) && code != 429 { throw NetworkError.authenticationRequired }
+      if (200..<300).contains(code) { throw NetworkError.authenticationRequired }
+      throw NetworkError.requestFailed
+    }
+    return (accountDid: activeDid, token: token)
+  }
+
+  private func resolveCachedPersonalSpaceRoute(
+    client: ATProtoClient,
+    did: String
+  ) async throws -> (sessionOrigin: URL, pds: URL) {
+    let nowNs = uptimeNanosecondsProvider()
+    let (generation, cachedRoute) = lock.withLock { (prewarmGeneration, cachedPersonalSpaceRoute) }
+    if let cached = cachedRoute,
+       cached.accountDid.caseInsensitiveCompare(did) == .orderedSame,
+       nowNs >= cached.cachedAtUptimeNs,
+       (nowNs - cached.cachedAtUptimeNs) < Self.personalSpaceRouteTTLNanoseconds
+    {
+      return (cached.sessionOrigin, cached.pds)
+    }
+
+    let sessionOrigin = await client.networkService.baseURL
+    let pds = try await client.resolveDIDToPDSURL(did: did)
+    try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(pds)
+
+    try lock.withLock {
+      guard prewarmGeneration == generation else { throw AuthError.noActiveAccount }
+      cachedPersonalSpaceRoute = CachedPersonalSpaceRoute(
+        accountDid: did,
+        sessionOrigin: sessionOrigin,
+        pds: pds,
+        cachedAtUptimeNs: uptimeNanosecondsProvider()
+      )
+    }
+    return (sessionOrigin, pds)
+  }
+
   func executeHttpRaw(request: PlatformHttpRequest) throws -> PlatformHttpResponse {
     precondition(!Thread.isMainThread, "PetrelPlatformTransport.executeHttp must never block the main thread")
-    if let httpOverride {
+    if let httpOverride, serviceAuthMinter == nil {
       return try httpOverride(request)
     }
 
-    guard let url = URL(string: request.url) else {
+    guard let url = URL(string: request.url),
+          let parsedComponents = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else {
       throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid request URL: \(request.url)")
     }
-    let mailboxKeysDeletionRepo: String? = try Self.extractXrpcNsid(url) == MLSOutboundHTTPValidator.deleteRecordNSID
-      ? MLSOutboundHTTPValidator.mailboxKeysDeletionRepo(method: request.method, body: request.body)
+    let extractedNsid = Self.extractXrpcNsid(from: parsedComponents)
+    let mailboxKeysDeletionRepo: String? = extractedNsid == MLSOutboundHTTPValidator.deleteRecordNSID
+      ? try MLSOutboundHTTPValidator.mailboxKeysDeletionRepo(method: request.method, body: request.body)
       : nil
     try validateOutboundURLAndNSID(
       url,
+      components: parsedComponents,
+      extractedNsid: extractedNsid,
       method: request.method,
       permittingMailboxKeysDeletion: mailboxKeysDeletionRepo != nil
     )
@@ -157,50 +420,108 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
        authorization.hasPrefix("Atproto-Space-Credential ") {
       let immutable = urlRequest
       let boundAccountDid = self.boundAccountDid
-      return try Self.runAsyncAuthBridge(timeoutSeconds: 25) {
+      let direct = try Self.runAsyncAuthBridge(timeoutSeconds: 25) { () -> URLRequest in
         let did = try await client.getDid()
-        try Self.requireBoundAccount(active: did, bound: boundAccountDid)
-        let sessionOrigin = await client.networkService.baseURL
-        let pds = try await client.resolveDIDToPDSURL(did: did)
-        var direct = immutable
-        direct.url = try Self.personalSpaceReadURL(for: immutable, accountDID: did, sessionOrigin: sessionOrigin, pds: pds)
-        let (data, http) = try await self.boundedSession.data(for: direct, maxBytes: Self.maxHttpResponseBytes)
-        return Self.makePlatformHttpResponse(data: data, http: http)
+        do {
+          try Self.requireBoundAccount(active: did, bound: boundAccountDid)
+        } catch {
+          self.invalidatePrewarmedServiceAuth()
+          throw error
+        }
+        let route = try await self.resolveCachedPersonalSpaceRoute(client: client, did: did)
+        var rewritten = immutable
+        rewritten.url = try Self.personalSpaceReadURL(
+          for: immutable,
+          components: parsedComponents,
+          extractedNsid: extractedNsid,
+          accountDID: did,
+          sessionOrigin: route.sessionOrigin,
+          pds: route.pds
+        )
+        return rewritten
       }.get()
+      let (data, http) = try self.boundedSession.performSync(
+        for: direct,
+        maxBytes: Self.maxHttpResponseBytes,
+        timeoutSeconds: 25.0
+      )
+      return Self.makePlatformHttpResponse(data: data, http: http)
     }
 
-    if !hasAuthorizationHeader, let atProtoClient = self.atProtoClient {
+    if !hasAuthorizationHeader, (self.atProtoClient != nil || self.serviceAuthMinter != nil) {
       let immutableRequest = urlRequest
-      let configuredHomeDs = self.homeDsEndpoint
+      let rawRequest = request
+      let dsNsid = Self.deliveryServiceMethod(for: url, extractedNsid: extractedNsid, home: self.homeDsEndpoint)
+      let generation = lock.withLock { prewarmGeneration }
       let configuredHomeDsDid = self.homeDsDid
       let boundAccountDid = self.boundAccountDid
-      let bridged = Self.runAsyncAuthBridge(timeoutSeconds: 25.0) { () -> PlatformHttpResponse? in
-        // Before a service token is minted or the account session is used.
-        if boundAccountDid != nil {
-          try Self.requireBoundAccount(active: try await atProtoClient.getDid(), bound: boundAccountDid)
-        }
-        if let nsid = Self.deliveryServiceMethod(for: url, home: configuredHomeDs)
-        {
-          let (code, authOut) = try await atProtoClient.com.atproto.server.getServiceAuth(
-            input: .init(
-              aud: configuredHomeDsDid,
-              exp: nil,
-              lxm: try NSID(nsidString: nsid)
+      let useHttpOverride = self.httpOverride != nil
+      let plan = try Self.runAsyncAuthBridge(timeoutSeconds: 25.0) { () -> AuthenticatedExecutionPlan in
+        if let nsid = dsNsid {
+          let token: String
+          let isSendMessage = (nsid == Self.sendMessageNSID)
+          if isSendMessage {
+            let activeDid: String?
+            if let activeAccountDidProvider = self.activeAccountDidProvider {
+              let resolved = try await activeAccountDidProvider()
+              do {
+                try Self.requireBoundAccount(active: resolved, bound: boundAccountDid)
+              } catch {
+                self.invalidatePrewarmedServiceAuth()
+                throw error
+              }
+              activeDid = resolved
+            } else if let atProtoClient = self.atProtoClient, self.serviceAuthMinter == nil {
+              let resolved = try await atProtoClient.getDid()
+              do {
+                try Self.requireBoundAccount(active: resolved, bound: boundAccountDid)
+              } catch {
+                self.invalidatePrewarmedServiceAuth()
+                throw error
+              }
+              activeDid = resolved
+            } else {
+              activeDid = boundAccountDid
+            }
+            if let popped = self.popPrewarmedSendServiceAuthToken(
+              expectedAccountDid: activeDid,
+              expectedAud: configuredHomeDsDid
+            ) {
+              token = popped
+            } else {
+              token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
+            }
+          } else {
+            token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
+          }
+
+          if useHttpOverride {
+            var updatedHeaders = rawRequest.headers
+            updatedHeaders.append(PlatformHttpHeader(name: "Authorization", value: "Bearer \(token)"))
+            return .performOverride(
+              PlatformHttpRequest(
+                method: rawRequest.method,
+                url: rawRequest.url,
+                headers: updatedHeaders,
+                body: rawRequest.body
+              ),
+              replenishSendWarmup: isSendMessage
             )
-          )
-          guard (200..<300).contains(code), let token = authOut?.token, !token.isEmpty else {
-            if code == 403 { throw NetworkError.securityViolation }
-            if (400..<500).contains(code) && code != 429 { throw NetworkError.authenticationRequired }
-            if (200..<300).contains(code) { throw NetworkError.authenticationRequired }
-            throw NetworkError.requestFailed
           }
           var authedRequest = immutableRequest
           authedRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-          let (data, http) = try await self.boundedSession.data(
-            for: authedRequest,
-            maxBytes: Self.maxHttpResponseBytes
-          )
-          return Self.makePlatformHttpResponse(data: data, http: http)
+          return .performSync(authedRequest, replenishSendWarmup: isSendMessage)
+        }
+        guard let atProtoClient = self.atProtoClient else {
+          return .unhandled
+        }
+        if boundAccountDid != nil {
+          do {
+            try Self.requireBoundAccount(active: try await atProtoClient.getDid(), bound: boundAccountDid)
+          } catch {
+            self.invalidatePrewarmedServiceAuth()
+            throw error
+          }
         }
         let clientBaseURL = await atProtoClient.networkService.baseURL
         if Self.sameOrigin(url, clientBaseURL) {
@@ -211,12 +532,33 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
             immutableRequest,
             skipTokenRefresh: false
           )
-          return Self.makePlatformHttpResponse(data: data, http: http)
+          return .completed(Self.makePlatformHttpResponse(data: data, http: http))
         }
-        return nil
-      }
-      if let directResponse = try bridged.get() {
+        return .unhandled
+      }.get()
+
+      switch plan {
+      case let .performSync(authedRequest, replenishSendWarmup):
+        let (data, http) = try self.boundedSession.performSync(
+          for: authedRequest,
+          maxBytes: Self.maxHttpResponseBytes,
+          timeoutSeconds: 25.0
+        )
+        if replenishSendWarmup, http.statusCode < 400 {
+          _ = self.ensureSendServiceAuthWarmTask(ifGeneration: generation)
+        }
+        return Self.makePlatformHttpResponse(data: data, http: http)
+      case let .performOverride(authedRawRequest, replenishSendWarmup):
+        guard let httpOverride = self.httpOverride else { break }
+        let response = try httpOverride(authedRawRequest)
+        if replenishSendWarmup, response.status < 400 {
+          _ = self.ensureSendServiceAuthWarmTask(ifGeneration: generation)
+        }
+        return response
+      case let .completed(directResponse):
         return directResponse
+      case .unhandled:
+        break
       }
     }
     // A mailboxKeys deletion only runs against the signed-in account's own PDS session.
@@ -224,6 +566,9 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       throw MLSOutboundHTTPValidator.ValidationError.disallowedNSID(MLSOutboundHTTPValidator.deleteRecordNSID)
     }
 
+    if let httpOverride {
+      return try httpOverride(request)
+    }
     let (data, http) = try self.boundedSession.performSync(
       for: urlRequest,
       maxBytes: Self.maxHttpResponseBytes,
@@ -555,11 +900,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     if let direct = Data(base64Encoded: trimmed) {
       return direct
     }
-    let standard = trimmed
-      .replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
-    let padded = standard + String(repeating: "=", count: (4 - standard.utf8.count % 4) % 4)
-    return Data(base64Encoded: padded)
+    return Data(base64urlEncoded: trimmed)
   }
 
   private static func parseInt64(_ value: Any?) -> Int64? {
@@ -592,11 +933,35 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   }
 
   static func personalSpaceReadURL(for request: URLRequest, accountDID: String, sessionOrigin: URL, pds: URL) throws -> URL {
-    let readMethods = ["getRecord", "listRecords", "listRepoOps", "getRepo", "getLatestCommit", "getBlob", "getSpace", "listWriters"]
-    guard request.httpMethod == "GET", let source = request.url, sameOrigin(source, sessionOrigin),
-          let nsid = extractXrpcNsid(source), readMethods.contains(where: { nsid == "com.atproto.space." + $0 }),
+    guard let source = request.url,
+          let components = URLComponents(url: source, resolvingAgainstBaseURL: false)
+    else {
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Personal Space read does not match the signed-in account")
+    }
+    return try personalSpaceReadURL(
+      for: request,
+      components: components,
+      extractedNsid: extractXrpcNsid(from: components),
+      accountDID: accountDID,
+      sessionOrigin: sessionOrigin,
+      pds: pds
+    )
+  }
+
+  private static func personalSpaceReadURL(
+    for request: URLRequest,
+    components: URLComponents,
+    extractedNsid: String?,
+    accountDID: String,
+    sessionOrigin: URL,
+    pds: URL
+  ) throws -> URL {
+    guard request.httpMethod == "GET",
+          let source = request.url,
+          sameOrigin(source, sessionOrigin),
+          let nsid = extractedNsid,
+          personalSpaceReadNSIDs.contains(nsid),
           request.value(forHTTPHeaderField: "Atproto-Space-Audience") == accountDID,
-          let components = URLComponents(url: source, resolvingAgainstBaseURL: false),
           let query = components.percentEncodedQuery
     else { throw CatbirdMLS.MlsError.InvalidInput(message: "Personal Space read does not match the signed-in account") }
     try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(pds)
@@ -610,16 +975,25 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   }
 
   static func deliveryServiceMethod(for url: URL, home: URL?) -> String? {
-    guard let home, sameOrigin(url, home), let nsid = extractXrpcNsid(url),
+    deliveryServiceMethod(for: url, extractedNsid: extractXrpcNsid(url), home: home)
+  }
+
+  private static func deliveryServiceMethod(for url: URL, extractedNsid: String?, home: URL?) -> String? {
+    guard let home, sameOrigin(url, home), let nsid = extractedNsid,
           nsid.hasPrefix("blue.catbird.chat.") || nsid.hasPrefix("blue.catbird.labyrinth.")
     else { return nil }
     return nsid
   }
 
   private static func extractXrpcNsid(_ url: URL) -> String? {
-    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-          components.path.hasPrefix("/xrpc/")
-    else {
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+      return nil
+    }
+    return extractXrpcNsid(from: components)
+  }
+
+  private static func extractXrpcNsid(from components: URLComponents) -> String? {
+    guard components.path.hasPrefix("/xrpc/") else {
       return nil
     }
     let nsid = String(components.path.dropFirst("/xrpc/".count))
@@ -666,33 +1040,42 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
 
   private func validateOutboundURLAndNSID(
     _ url: URL,
+    components: URLComponents,
+    extractedNsid: String?,
     method: String,
     permittingMailboxKeysDeletion: Bool
   ) throws {
     if !allowLoopbackForTesting {
-      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(url)
+      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(
+        url,
+        preparsedComponents: components
+      )
     }
-    if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-      if let rawQuery = components.percentEncodedQuery, !rawQuery.isEmpty {
-        _ = try MLSOutboundHTTPValidator.parsePercentEncodedQueryItems(rawQuery)
+    if let rawQuery = components.percentEncodedQuery, !rawQuery.isEmpty {
+      _ = try MLSOutboundHTTPValidator.parsePercentEncodedQueryItems(rawQuery)
+    }
+    if let nsid = extractedNsid {
+      if (nsid == "com.atproto.sync.getBlocks" || nsid == "com.atproto.sync.getLatestCommit" || nsid == "com.atproto.sync.getRepo"),
+         method != "GET" && method.uppercased() != "GET" {
+        throw MLSOutboundHTTPValidator.ValidationError.disallowedNSID(nsid)
       }
-      if components.path.hasPrefix("/xrpc/") {
-        let nsid = String(components.path.dropFirst("/xrpc/".count))
-        if ["com.atproto.sync.getBlocks", "com.atproto.sync.getLatestCommit", "com.atproto.sync.getRepo"].contains(nsid),
-           method.uppercased() != "GET" {
-          throw MLSOutboundHTTPValidator.ValidationError.disallowedNSID(nsid)
-        }
-        if !(permittingMailboxKeysDeletion && nsid == MLSOutboundHTTPValidator.deleteRecordNSID) {
-          if MLSOutboundHTTPValidator.ownPDSOnlyExactNSIDs.contains(nsid) {
-            try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
-              nsid,
-              method: method,
-              requestURL: url,
-              ownPDSOrigins: allowedOwnPDSOrigins()
-            )
+      if !(permittingMailboxKeysDeletion && nsid == MLSOutboundHTTPValidator.deleteRecordNSID) {
+        if MLSOutboundHTTPValidator.ownPDSOnlyExactNSIDs.contains(nsid) {
+          // Fast path: check configured `ownPdsEndpoint` before bridging into `ATProtoClient` actor.
+          let origins: [URL]
+          if let ownPdsEndpoint, MLSOutboundHTTPValidator.isSameOrigin(url, ownPdsEndpoint) {
+            origins = [ownPdsEndpoint]
           } else {
-            try MLSOutboundHTTPValidator.validatePreparedRequestNSID(nsid)
+            origins = allowedOwnPDSOrigins()
           }
+          try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
+            nsid,
+            method: method,
+            requestURL: url,
+            ownPDSOrigins: origins
+          )
+        } else {
+          try MLSOutboundHTTPValidator.validatePreparedRequestNSID(nsid)
         }
       }
     }

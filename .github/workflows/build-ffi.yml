@@ -71,7 +71,7 @@ env:
 jobs:
   build-xcframework:
     name: Build paired Swift and CatbirdMLSFFI.xcframework
-    runs-on: macos-15
+    runs-on: macos-26
     # Good builds take 45-120 min; fail fast instead of the 6 h default.
     timeout-minutes: 180
     steps:
@@ -148,6 +148,12 @@ jobs:
           test "$("$dir/swiftformat" --version)" = "$SWIFTFORMAT_VERSION"
           echo "$dir" >> "$GITHUB_PATH"
 
+      - name: Select the Xcode toolchain required by the Swift packages
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+          swift --version
+
       - name: Free disposable runner tool caches
         run: |
           df -h /
@@ -158,6 +164,10 @@ jobs:
           sudo rm -rf /Users/runner/Library/Android /usr/local/lib/android /usr/local/share/dotnet || true
           df -h /
 
+      - name: Test the Swift SDK overlay
+        working-directory: PetrelCatbird
+        run: swift test
+
       - name: Cache Cargo registry and build outputs
         uses: actions/cache@v4
         with:
@@ -165,9 +175,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             native-inputs/catbird-mls/target
-          key: ${{ runner.os }}-ffi-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          key: ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ffi-${{ env.RUSTUP_TOOLCHAIN }}-
+            ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Build without changing committed Swift bindings
         working-directory: CatbirdMLSCore
@@ -182,7 +192,6 @@ jobs:
       - name: Verify Swift package against the new local binary
         working-directory: CatbirdMLSCore
         run: |
-          swift test --package-path ../PetrelCatbird
           cp Package.swift release-support/Package.swift.committed
           trap 'cp release-support/Package.swift.committed Package.swift' EXIT
           python3 Scripts/ffi-release.py local-manifest
