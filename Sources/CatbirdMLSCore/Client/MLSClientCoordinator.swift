@@ -1222,6 +1222,26 @@ public final class MLSClientCoordinator {
     }
   }
 
+  /// Destructively clears the account's old Labyrinth backup chain and mailbox Space ("Start fresh")
+  /// and establishes a brand-new unchained genesis backup at the server's monotonic `restartEpochNumber`.
+  public func startFreshLabyrinthBackup() async throws -> LabyrinthBackupStatus {
+    let c = client
+    let account = accountDid
+    let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    return try await runOffMain {
+      let failures = MLSBackupFlushFailureLog.shared
+      do {
+        let status = try c.startFreshLabyrinthBackup()
+        try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
+        failures.write(failures.succeeded(account: account))
+        return status
+      } catch {
+        failures.write(failures.failed(error, account: account))
+        throw error
+      }
+    }
+  }
+
   public func listArchivedThreads() async throws -> ArchivedThreadList {
     let c = client
     return try await runOffMain {

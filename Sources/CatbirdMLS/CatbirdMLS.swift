@@ -754,6 +754,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func signOutAndWipe() throws
 
+    func startFreshLabyrinthBackup() throws -> LabyrinthBackupStatus
+
     func startOtcPairing(sixDigitCode: String) throws -> OtcInitiatedSession
 
     func startOtcPairingWithGeneratedCode() throws -> OtcInitiatedPairing
@@ -1441,6 +1443,12 @@ open class CatbirdMlsClient:
         try rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_sign_out_and_wipe(self.uniffiClonePointer(), $0)
         }
+    }
+
+    open func startFreshLabyrinthBackup() throws -> LabyrinthBackupStatus {
+        return try FfiConverterTypeLabyrinthBackupStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_start_fresh_labyrinth_backup(self.uniffiClonePointer(), $0)
+        })
     }
 
     open func startOtcPairing(sixDigitCode: String) throws -> OtcInitiatedSession {
@@ -16605,6 +16613,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_sign_out_and_wipe() != 8292 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_start_fresh_labyrinth_backup() != 54686 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_start_otc_pairing() != 43591 {
