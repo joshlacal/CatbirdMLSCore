@@ -1050,6 +1050,46 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     XCTAssertEqual(network.contractViolations, [])
   }
 
+  func testInventoryBackoffStillDeliversMessagesFromAnAuthorizedRoom() async throws {
+    let aliceDid = "did:plc:alicelimitedinventoryaaa"
+    let bobDid = "did:plc:boblimitedinventorybbbbb"
+    let aliceDeviceID = "a11ce009-0000-4000-8000-000000000001"
+    let roomID = "be6f7081-92a3-4eb4-8fc5-a6b7c8d9e009"
+    let alice = try await open(try device(did: aliceDid, deviceId: aliceDeviceID, label: "Alice"))
+    let bob = try await open(
+      try device(did: bobDid, deviceId: "b0b00009-0000-4000-8000-000000000001", label: "Bob")
+    )
+    _ = try await alice.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    _ = try await bob.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    _ = try await createGroup(roomID, title: "Known room", owner: alice, peer: bob, peerDid: bobDid)
+
+    network.rateLimitInventory(for: aliceDeviceID)
+    let messages = [
+      ("be6f7081-92a3-4eb4-8fc5-a6b7c8d9e091", "received alongside the first inventory denial"),
+      ("be6f7081-92a3-4eb4-8fc5-a6b7c8d9e092", "received during inventory backoff"),
+    ]
+    for (id, text) in messages {
+      _ = try await bob.sendMessage(conversationId: roomID, messageId: id, text: text)
+      do {
+        _ = try await alice.sync()
+        XCTFail("Inventory discovery must remain incomplete")
+      } catch let error as CatbirdMLS.MlsError {
+        guard case .SyncIncomplete(let message) = error else { return XCTFail("Unexpected error: \(error)") }
+        XCTAssertTrue(message.contains("<conversation-inventory>"), message)
+        XCTAssertEqual(error.syncIncompleteConversationIDs, [], message)
+      }
+      let rows = try await alice.listMessages(conversationId: roomID, limit: 10)
+      let matching = rows.filter { $0.messageId == id }
+      XCTAssertEqual(matching.count, 1)
+      XCTAssertEqual(matching.first?.senderDid, bobDid)
+      XCTAssertTrue(matching.first?.plaintextJson.contains(text) == true)
+      XCTAssertEqual(network.inventoryRateLimitResponseCount, 1, "Retry-After must suppress another inventory request")
+    }
+    await alice.close()
+    await bob.close()
+    XCTAssertEqual(network.contractViolations, [])
+  }
+
   /// "Delete for Me" erases a peer's message on this device only: it leaves the local list,
   /// stays gone across a later sync, and a repeated call is a harmless no-op.
   func testDeleteMessageForMeErasesPeerMessageLocallyAndSyncDoesNotResurrectIt() async throws {

@@ -80,6 +80,8 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   private var violations: [String] = []
   private var statusOverrides: [String: Int] = [:]
   private var overrideRejections: [String: Int] = [:]
+  private var rateLimitedInventoryDevice: String?
+  private var inventoryRateLimitResponses = 0
   private var mainThreadRequest = false
   private var sequence: UInt64 = 0
   // PDS + Space world.
@@ -130,6 +132,8 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     violations = []
     statusOverrides = [:]
     overrideRejections = [:]
+    rateLimitedInventoryDevice = nil
+    inventoryRateLimitResponses = 0
     mainThreadRequest = false
     sequence = 0
     createdSpaces = []
@@ -162,6 +166,14 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   /// `403` conversation Space credential request gets the authority's signed denial, as from `mls-ds`.
   func setStatusOverride(_ status: Int?, forSpace space: String) {
     locked { statusOverrides[space] = status }
+  }
+
+  func rateLimitInventory(for deviceID: String) {
+    locked { rateLimitedInventoryDevice = deviceID }
+  }
+
+  var inventoryRateLimitResponseCount: Int {
+    locked { inventoryRateLimitResponses }
   }
 
   /// Serve each signed Space denial `forgery`d; `nil` serves it as the authority signed it.
@@ -1270,6 +1282,12 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     case "blue.catbird.chat.sendMessage":
       return try sendMessage(b)
     case "blue.catbird.chat.getConversations":
+      if let rateLimitedInventoryDevice, q["actorDeviceId"] == rateLimitedInventoryDevice {
+        inventoryRateLimitResponses += 1
+        var response = xrpcError(429, "RateLimited")
+        response.headers["Retry-After"] = "120"
+        return response
+      }
       return reply(200, ["conversations": conversations.sorted { $0.key < $1.key }.map(\.value)])
     case "blue.catbird.chat.getPendingWelcomes":
       let device = q["actorDeviceId"] ?? ""
