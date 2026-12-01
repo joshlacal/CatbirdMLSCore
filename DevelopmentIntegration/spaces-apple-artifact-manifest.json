@@ -132,7 +132,7 @@
   },
   "identity": {
     "algorithm": "sha256",
-    "canonical_sha256": "d70a778abf97814a21d5b96d3626f249c96ca772a0effc1350d24b81910c2521"
+    "canonical_sha256": "1f91d4f589d45b4b6cc370dfa85fdcad4b4575a074c70f27b34b2cd94a07d8da"
   },
   "interface": {
     "generated_swift": {
@@ -158,7 +158,7 @@
       "Petrel": "../../Petrel",
       "PetrelCatbird": "../../PetrelCatbird"
     },
-    "manifest_sha256": "7db67abd745ca3c3d24f1b1e838662fa1143b5eb66f6c9b190c8974e02648d53",
+    "manifest_sha256": "532d885625afa934a395f9f201140f9b27400674f93d4be1ed01767d5b4385e2",
     "path": ".."
   },
   "qualification": "reviewed-source",
@@ -166,7 +166,7 @@
   "scope": "apple-native-uniffi",
   "selected_inputs": {
     "path": "spaces-selected-inputs.json",
-    "sha256": "da691941457893007a5153d9530cd7c41f6c9539a83c11bebbe97db8f571e9d8"
+    "sha256": "a52d3cd640e2a9963d54536bc262f033d5858f7747e45c80b579e62de5dd296c"
   },
   "source": {
     "bundle_sha256": "a5359913a77fe37e7272a88afe4b00ea1e34258f4a8a4f047de9b57fe0aa9267",
@@ -10298,32 +10298,32 @@
     "native_source_sha256": "33c843709432e4cfbc20612e426a030f61de015e614598b374ed7681eac60d8d",
     "repositories": {
       "Petrel": {
-        "commit": "0e6e0af40d13d0e5961434b94b120fba45bb3251",
+        "commit": "1cb064054381bcae415280b6e4d0254e190aa21a",
         "path": "../../Petrel"
       },
       "Petrel-rust": {
         "commit": "0e6e0af40d13d0e5961434b94b120fba45bb3251",
-        "path": "../../Petrel"
+        "path": "../../native-inputs/Petrel"
       },
       "PetrelCatbird": {
-        "commit": "517014dc51bab44dc5e6db959269205ca1bf8612",
+        "commit": "b929839204949a1f287e4d608c8207577e54bbc9",
         "path": "../../PetrelCatbird"
       },
       "PetrelCatbird-rust": {
         "commit": "517014dc51bab44dc5e6db959269205ca1bf8612",
-        "path": "../../PetrelCatbird"
+        "path": "../../native-inputs/PetrelCatbird"
       },
       "catbird-atproto": {
         "commit": "8089d162141807a62887bf76c93943dc2de78808",
-        "path": "../../catbird-atproto"
+        "path": "../../native-inputs/catbird-atproto"
       },
       "catbird-mls": {
         "commit": "5a30dbef07ee5f75a0642073839c25349757dd4e",
-        "path": "../../catbird-mls"
+        "path": "../../native-inputs/catbird-mls"
       },
       "labyrinth": {
         "commit": "c1885b97e26b6309ed33a8de3481c8a88d983c9c",
-        "path": "../../labyrinth"
+        "path": "../../native-inputs/labyrinth"
       }
     },
     "schemas": {
