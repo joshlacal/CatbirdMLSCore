@@ -626,6 +626,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func createGroup(conversationId: String, sequencerDid: String, memberDids: [String], title: String?, description: String?) throws -> ConversationRow
 
+    func createInviteLink(input: CreateInviteLinkInput) throws -> InviteLinkInfo
+
     func declineDirectRequest(requestId: String) throws
 
     func deleteAccountData() throws
@@ -680,9 +682,15 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func listDevices() throws -> [RegisteredDeviceInfo]
 
+    func listInviteLinks(conversationId: String, includeRevoked: Bool) throws -> [InviteLinkInfo]
+
+    func listJoinRequests(conversationId: String) throws -> [JoinRequestInfo]
+
     func listMembers(conversationId: String) throws -> [String]
 
     func listMessages(conversationId: String, beforeSeq: Int64?, limit: UInt32) throws -> [MessageRow]
+
+    func listOwnJoinRequests(includeResolved: Bool) throws -> [OwnJoinRequestInfo]
 
     func listPendingLabyrinthQueue(conversationId: String?, limit: UInt32) throws -> [QueuedLabyrinthArchivePayload]
 
@@ -708,11 +716,15 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func prepareLabyrinthArchive() throws -> LabyrinthBackupStatus?
 
+    func previewInviteLink(rawUrlOrFragment: String) throws -> InviteLinkPreviewInfo
+
     func processPushWake(wake: PushWakePayload) throws -> NotificationPreview
 
     func proposePeerRepin(peerDid: String) throws -> PeerRepinProposalInfo
 
     func putCircleOwnerState(state: CircleOwnerStateDto, swapRecordCid: String?) throws -> String
+
+    func redeemInviteLink(rawUrlOrFragment: String) throws -> RedeemInviteLinkResult
 
     func registerPasskeyPrf(credentialId: Data, prfOutput32: Data) throws -> LabyrinthBackupStatus
 
@@ -725,6 +737,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func replenishKeyPackages(count: UInt32) throws -> UInt32
 
     func rescueConversationOnKick(conversationId: String) throws -> UInt32
+
+    func resolveJoinRequest(conversationId: String, joinRequestId: String, approve: Bool) throws -> ResolveJoinRequestResult
 
     func respondOtcPairing(sessionIdHex: String, sixDigitCode: String?) throws
 
@@ -741,6 +755,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func retryPendingGroupCreation(conversationId: String) throws -> ConversationRow?
 
     func revokeDevice(targetDeviceId: String) throws -> DeviceRevocationReport
+
+    func revokeInviteLink(conversationId: String, inviteLinkId: String) throws
 
     func revokeLabyrinthDevice(targetDeviceId: String) throws -> LabyrinthRevocationOutcome
 
@@ -769,6 +785,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func uploadConversationAttachment(conversationId: String, plaintext: Data, mimeType: String) throws -> UploadedConversationAttachment
 
     func verifyAndReindexHistory(conversationId: String) throws -> UInt32
+
+    func withdrawJoinRequest(conversationId: String, sequencerDid: String, joinRequestId: String) throws -> OwnJoinRequestInfo
 }
 
 /**
@@ -1015,6 +1033,13 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func createInviteLink(input: CreateInviteLinkInput) throws -> InviteLinkInfo {
+        return try FfiConverterTypeInviteLinkInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_create_invite_link(self.uniffiClonePointer(),
+                                                                             FfiConverterTypeCreateInviteLinkInput.lower(input), $0)
+        })
+    }
+
     open func declineDirectRequest(requestId: String) throws {
         try rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_decline_direct_request(self.uniffiClonePointer(),
@@ -1183,6 +1208,21 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func listInviteLinks(conversationId: String, includeRevoked: Bool) throws -> [InviteLinkInfo] {
+        return try FfiConverterSequenceTypeInviteLinkInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_invite_links(self.uniffiClonePointer(),
+                                                                            FfiConverterString.lower(conversationId),
+                                                                            FfiConverterBool.lower(includeRevoked), $0)
+        })
+    }
+
+    open func listJoinRequests(conversationId: String) throws -> [JoinRequestInfo] {
+        return try FfiConverterSequenceTypeJoinRequestInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_join_requests(self.uniffiClonePointer(),
+                                                                             FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
     open func listMembers(conversationId: String) throws -> [String] {
         return try FfiConverterSequenceString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_list_members(self.uniffiClonePointer(),
@@ -1196,6 +1236,13 @@ open class CatbirdMlsClient:
                                                                         FfiConverterString.lower(conversationId),
                                                                         FfiConverterOptionInt64.lower(beforeSeq),
                                                                         FfiConverterUInt32.lower(limit), $0)
+        })
+    }
+
+    open func listOwnJoinRequests(includeResolved: Bool) throws -> [OwnJoinRequestInfo] {
+        return try FfiConverterSequenceTypeOwnJoinRequestInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_own_join_requests(self.uniffiClonePointer(),
+                                                                                 FfiConverterBool.lower(includeResolved), $0)
         })
     }
 
@@ -1279,6 +1326,13 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func previewInviteLink(rawUrlOrFragment: String) throws -> InviteLinkPreviewInfo {
+        return try FfiConverterTypeInviteLinkPreviewInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_preview_invite_link(self.uniffiClonePointer(),
+                                                                              FfiConverterString.lower(rawUrlOrFragment), $0)
+        })
+    }
+
     open func processPushWake(wake: PushWakePayload) throws -> NotificationPreview {
         return try FfiConverterTypeNotificationPreview.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_process_push_wake(self.uniffiClonePointer(),
@@ -1298,6 +1352,13 @@ open class CatbirdMlsClient:
             uniffi_catbird_mls_fn_method_catbirdmlsclient_put_circle_owner_state(self.uniffiClonePointer(),
                                                                                  FfiConverterTypeCircleOwnerStateDto.lower(state),
                                                                                  FfiConverterOptionString.lower(swapRecordCid), $0)
+        })
+    }
+
+    open func redeemInviteLink(rawUrlOrFragment: String) throws -> RedeemInviteLinkResult {
+        return try FfiConverterTypeRedeemInviteLinkResult.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_redeem_invite_link(self.uniffiClonePointer(),
+                                                                             FfiConverterString.lower(rawUrlOrFragment), $0)
         })
     }
 
@@ -1344,6 +1405,15 @@ open class CatbirdMlsClient:
         return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_rescue_conversation_on_kick(self.uniffiClonePointer(),
                                                                                       FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
+    open func resolveJoinRequest(conversationId: String, joinRequestId: String, approve: Bool) throws -> ResolveJoinRequestResult {
+        return try FfiConverterTypeResolveJoinRequestResult.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_resolve_join_request(self.uniffiClonePointer(),
+                                                                               FfiConverterString.lower(conversationId),
+                                                                               FfiConverterString.lower(joinRequestId),
+                                                                               FfiConverterBool.lower(approve), $0)
         })
     }
 
@@ -1401,6 +1471,14 @@ open class CatbirdMlsClient:
             uniffi_catbird_mls_fn_method_catbirdmlsclient_revoke_device(self.uniffiClonePointer(),
                                                                         FfiConverterString.lower(targetDeviceId), $0)
         })
+    }
+
+    open func revokeInviteLink(conversationId: String, inviteLinkId: String) throws {
+        try rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_revoke_invite_link(self.uniffiClonePointer(),
+                                                                             FfiConverterString.lower(conversationId),
+                                                                             FfiConverterString.lower(inviteLinkId), $0)
+        }
     }
 
     open func revokeLabyrinthDevice(targetDeviceId: String) throws -> LabyrinthRevocationOutcome {
@@ -1501,6 +1579,15 @@ open class CatbirdMlsClient:
         return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_verify_and_reindex_history(self.uniffiClonePointer(),
                                                                                      FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
+    open func withdrawJoinRequest(conversationId: String, sequencerDid: String, joinRequestId: String) throws -> OwnJoinRequestInfo {
+        return try FfiConverterTypeOwnJoinRequestInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_withdraw_join_request(self.uniffiClonePointer(),
+                                                                                FfiConverterString.lower(conversationId),
+                                                                                FfiConverterString.lower(sequencerDid),
+                                                                                FfiConverterString.lower(joinRequestId), $0)
         })
     }
 }
@@ -5074,6 +5161,126 @@ public func FfiConverterTypeConversationRow_lower(_ value: ConversationRow) -> R
     return FfiConverterTypeConversationRow.lower(value)
 }
 
+/**
+ * Input parameters for creating a zero-trust group invite link (`Spec §5.2`, `§5.4`).
+ */
+public struct CreateInviteLinkInput {
+    public var conversationId: String
+    public var mode: InviteLinkModeDto
+    public var allowedDids: [String]?
+    public var maxUses: UInt32?
+    public var expiresAt: String?
+    public var replaceInviteLinkId: String?
+    public var previewTitle: String?
+    public var previewDescription: String?
+    public var inviterHandle: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(conversationId: String, mode: InviteLinkModeDto, allowedDids: [String]?, maxUses: UInt32?, expiresAt: String?, replaceInviteLinkId: String?, previewTitle: String?, previewDescription: String?, inviterHandle: String?) {
+        self.conversationId = conversationId
+        self.mode = mode
+        self.allowedDids = allowedDids
+        self.maxUses = maxUses
+        self.expiresAt = expiresAt
+        self.replaceInviteLinkId = replaceInviteLinkId
+        self.previewTitle = previewTitle
+        self.previewDescription = previewDescription
+        self.inviterHandle = inviterHandle
+    }
+}
+
+extension CreateInviteLinkInput: Equatable, Hashable {
+    public static func == (lhs: CreateInviteLinkInput, rhs: CreateInviteLinkInput) -> Bool {
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.mode != rhs.mode {
+            return false
+        }
+        if lhs.allowedDids != rhs.allowedDids {
+            return false
+        }
+        if lhs.maxUses != rhs.maxUses {
+            return false
+        }
+        if lhs.expiresAt != rhs.expiresAt {
+            return false
+        }
+        if lhs.replaceInviteLinkId != rhs.replaceInviteLinkId {
+            return false
+        }
+        if lhs.previewTitle != rhs.previewTitle {
+            return false
+        }
+        if lhs.previewDescription != rhs.previewDescription {
+            return false
+        }
+        if lhs.inviterHandle != rhs.inviterHandle {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(conversationId)
+        hasher.combine(mode)
+        hasher.combine(allowedDids)
+        hasher.combine(maxUses)
+        hasher.combine(expiresAt)
+        hasher.combine(replaceInviteLinkId)
+        hasher.combine(previewTitle)
+        hasher.combine(previewDescription)
+        hasher.combine(inviterHandle)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCreateInviteLinkInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CreateInviteLinkInput {
+        return
+            try CreateInviteLinkInput(
+                conversationId: FfiConverterString.read(from: &buf),
+                mode: FfiConverterTypeInviteLinkModeDto.read(from: &buf),
+                allowedDids: FfiConverterOptionSequenceString.read(from: &buf),
+                maxUses: FfiConverterOptionUInt32.read(from: &buf),
+                expiresAt: FfiConverterOptionString.read(from: &buf),
+                replaceInviteLinkId: FfiConverterOptionString.read(from: &buf),
+                previewTitle: FfiConverterOptionString.read(from: &buf),
+                previewDescription: FfiConverterOptionString.read(from: &buf),
+                inviterHandle: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CreateInviteLinkInput, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterTypeInviteLinkModeDto.write(value.mode, into: &buf)
+        FfiConverterOptionSequenceString.write(value.allowedDids, into: &buf)
+        FfiConverterOptionUInt32.write(value.maxUses, into: &buf)
+        FfiConverterOptionString.write(value.expiresAt, into: &buf)
+        FfiConverterOptionString.write(value.replaceInviteLinkId, into: &buf)
+        FfiConverterOptionString.write(value.previewTitle, into: &buf)
+        FfiConverterOptionString.write(value.previewDescription, into: &buf)
+        FfiConverterOptionString.write(value.inviterHandle, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCreateInviteLinkInput_lift(_ buf: RustBuffer) throws -> CreateInviteLinkInput {
+    return try FfiConverterTypeCreateInviteLinkInput.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCreateInviteLinkInput_lower(_ value: CreateInviteLinkInput) -> RustBuffer {
+    return FfiConverterTypeCreateInviteLinkInput.lower(value)
+}
+
 public struct CredentialData {
     public var credentialType: String
     public var identity: Data
@@ -6845,6 +7052,575 @@ public func FfiConverterTypeGroupMetadataRow_lower(_ value: GroupMetadataRow) ->
     return FfiConverterTypeGroupMetadataRow.lower(value)
 }
 
+/**
+ * Active-admin view of a group invite link, enriched with `invite_url` when the admin's
+ * `inviteSecret` is available locally or via `OwnerMailbox` (`Spec §5.3`).
+ */
+public struct InviteLinkInfo {
+    public var inviteLinkId: String
+    public var conversationId: String
+    public var sequencerDid: String
+    public var generation: Int64
+    public var createdSeq: Int64
+    public var createdByDid: String
+    public var createdByDeviceId: String
+    public var inviteKeyId: String
+    public var mode: InviteLinkModeDto
+    public var allowedDids: [String]?
+    public var maxUses: UInt32?
+    public var useCount: UInt32
+    public var expiresAt: String?
+    public var status: String
+    public var createdAt: String
+    public var revokedAt: String?
+    public var revokedByDid: String?
+    public var replacedByInviteLinkId: String?
+    public var inviteUrl: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(inviteLinkId: String, conversationId: String, sequencerDid: String, generation: Int64, createdSeq: Int64, createdByDid: String, createdByDeviceId: String, inviteKeyId: String, mode: InviteLinkModeDto, allowedDids: [String]?, maxUses: UInt32?, useCount: UInt32, expiresAt: String?, status: String, createdAt: String, revokedAt: String?, revokedByDid: String?, replacedByInviteLinkId: String?, inviteUrl: String?) {
+        self.inviteLinkId = inviteLinkId
+        self.conversationId = conversationId
+        self.sequencerDid = sequencerDid
+        self.generation = generation
+        self.createdSeq = createdSeq
+        self.createdByDid = createdByDid
+        self.createdByDeviceId = createdByDeviceId
+        self.inviteKeyId = inviteKeyId
+        self.mode = mode
+        self.allowedDids = allowedDids
+        self.maxUses = maxUses
+        self.useCount = useCount
+        self.expiresAt = expiresAt
+        self.status = status
+        self.createdAt = createdAt
+        self.revokedAt = revokedAt
+        self.revokedByDid = revokedByDid
+        self.replacedByInviteLinkId = replacedByInviteLinkId
+        self.inviteUrl = inviteUrl
+    }
+}
+
+extension InviteLinkInfo: Equatable, Hashable {
+    public static func == (lhs: InviteLinkInfo, rhs: InviteLinkInfo) -> Bool {
+        if lhs.inviteLinkId != rhs.inviteLinkId {
+            return false
+        }
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.sequencerDid != rhs.sequencerDid {
+            return false
+        }
+        if lhs.generation != rhs.generation {
+            return false
+        }
+        if lhs.createdSeq != rhs.createdSeq {
+            return false
+        }
+        if lhs.createdByDid != rhs.createdByDid {
+            return false
+        }
+        if lhs.createdByDeviceId != rhs.createdByDeviceId {
+            return false
+        }
+        if lhs.inviteKeyId != rhs.inviteKeyId {
+            return false
+        }
+        if lhs.mode != rhs.mode {
+            return false
+        }
+        if lhs.allowedDids != rhs.allowedDids {
+            return false
+        }
+        if lhs.maxUses != rhs.maxUses {
+            return false
+        }
+        if lhs.useCount != rhs.useCount {
+            return false
+        }
+        if lhs.expiresAt != rhs.expiresAt {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        if lhs.createdAt != rhs.createdAt {
+            return false
+        }
+        if lhs.revokedAt != rhs.revokedAt {
+            return false
+        }
+        if lhs.revokedByDid != rhs.revokedByDid {
+            return false
+        }
+        if lhs.replacedByInviteLinkId != rhs.replacedByInviteLinkId {
+            return false
+        }
+        if lhs.inviteUrl != rhs.inviteUrl {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(inviteLinkId)
+        hasher.combine(conversationId)
+        hasher.combine(sequencerDid)
+        hasher.combine(generation)
+        hasher.combine(createdSeq)
+        hasher.combine(createdByDid)
+        hasher.combine(createdByDeviceId)
+        hasher.combine(inviteKeyId)
+        hasher.combine(mode)
+        hasher.combine(allowedDids)
+        hasher.combine(maxUses)
+        hasher.combine(useCount)
+        hasher.combine(expiresAt)
+        hasher.combine(status)
+        hasher.combine(createdAt)
+        hasher.combine(revokedAt)
+        hasher.combine(revokedByDid)
+        hasher.combine(replacedByInviteLinkId)
+        hasher.combine(inviteUrl)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInviteLinkInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InviteLinkInfo {
+        return
+            try InviteLinkInfo(
+                inviteLinkId: FfiConverterString.read(from: &buf),
+                conversationId: FfiConverterString.read(from: &buf),
+                sequencerDid: FfiConverterString.read(from: &buf),
+                generation: FfiConverterInt64.read(from: &buf),
+                createdSeq: FfiConverterInt64.read(from: &buf),
+                createdByDid: FfiConverterString.read(from: &buf),
+                createdByDeviceId: FfiConverterString.read(from: &buf),
+                inviteKeyId: FfiConverterString.read(from: &buf),
+                mode: FfiConverterTypeInviteLinkModeDto.read(from: &buf),
+                allowedDids: FfiConverterOptionSequenceString.read(from: &buf),
+                maxUses: FfiConverterOptionUInt32.read(from: &buf),
+                useCount: FfiConverterUInt32.read(from: &buf),
+                expiresAt: FfiConverterOptionString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                createdAt: FfiConverterString.read(from: &buf),
+                revokedAt: FfiConverterOptionString.read(from: &buf),
+                revokedByDid: FfiConverterOptionString.read(from: &buf),
+                replacedByInviteLinkId: FfiConverterOptionString.read(from: &buf),
+                inviteUrl: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: InviteLinkInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.inviteLinkId, into: &buf)
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterString.write(value.sequencerDid, into: &buf)
+        FfiConverterInt64.write(value.generation, into: &buf)
+        FfiConverterInt64.write(value.createdSeq, into: &buf)
+        FfiConverterString.write(value.createdByDid, into: &buf)
+        FfiConverterString.write(value.createdByDeviceId, into: &buf)
+        FfiConverterString.write(value.inviteKeyId, into: &buf)
+        FfiConverterTypeInviteLinkModeDto.write(value.mode, into: &buf)
+        FfiConverterOptionSequenceString.write(value.allowedDids, into: &buf)
+        FfiConverterOptionUInt32.write(value.maxUses, into: &buf)
+        FfiConverterUInt32.write(value.useCount, into: &buf)
+        FfiConverterOptionString.write(value.expiresAt, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterOptionString.write(value.revokedAt, into: &buf)
+        FfiConverterOptionString.write(value.revokedByDid, into: &buf)
+        FfiConverterOptionString.write(value.replacedByInviteLinkId, into: &buf)
+        FfiConverterOptionString.write(value.inviteUrl, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkInfo_lift(_ buf: RustBuffer) throws -> InviteLinkInfo {
+    return try FfiConverterTypeInviteLinkInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkInfo_lower(_ value: InviteLinkInfo) -> RustBuffer {
+    return FfiConverterTypeInviteLinkInfo.lower(value)
+}
+
+/**
+ * Decrypted invite-link preview returned by `preview_invite_link` (`Spec §5.2`, `I14`).
+ */
+public struct InviteLinkPreviewInfo {
+    public var inviteLinkId: String
+    public var sequencerDid: String
+    public var active: Bool
+    public var inactiveReason: String?
+    public var mode: InviteLinkModeDto?
+    public var conversationId: String?
+    public var title: String?
+    public var description: String?
+    public var inviterHandle: String?
+    public var memberCount: UInt32?
+    public var expiresAt: String?
+    public var restrictedByAllowlist: Bool
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(inviteLinkId: String, sequencerDid: String, active: Bool, inactiveReason: String?, mode: InviteLinkModeDto?, conversationId: String?, title: String?, description: String?, inviterHandle: String?, memberCount: UInt32?, expiresAt: String?, restrictedByAllowlist: Bool) {
+        self.inviteLinkId = inviteLinkId
+        self.sequencerDid = sequencerDid
+        self.active = active
+        self.inactiveReason = inactiveReason
+        self.mode = mode
+        self.conversationId = conversationId
+        self.title = title
+        self.description = description
+        self.inviterHandle = inviterHandle
+        self.memberCount = memberCount
+        self.expiresAt = expiresAt
+        self.restrictedByAllowlist = restrictedByAllowlist
+    }
+}
+
+extension InviteLinkPreviewInfo: Equatable, Hashable {
+    public static func == (lhs: InviteLinkPreviewInfo, rhs: InviteLinkPreviewInfo) -> Bool {
+        if lhs.inviteLinkId != rhs.inviteLinkId {
+            return false
+        }
+        if lhs.sequencerDid != rhs.sequencerDid {
+            return false
+        }
+        if lhs.active != rhs.active {
+            return false
+        }
+        if lhs.inactiveReason != rhs.inactiveReason {
+            return false
+        }
+        if lhs.mode != rhs.mode {
+            return false
+        }
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.description != rhs.description {
+            return false
+        }
+        if lhs.inviterHandle != rhs.inviterHandle {
+            return false
+        }
+        if lhs.memberCount != rhs.memberCount {
+            return false
+        }
+        if lhs.expiresAt != rhs.expiresAt {
+            return false
+        }
+        if lhs.restrictedByAllowlist != rhs.restrictedByAllowlist {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(inviteLinkId)
+        hasher.combine(sequencerDid)
+        hasher.combine(active)
+        hasher.combine(inactiveReason)
+        hasher.combine(mode)
+        hasher.combine(conversationId)
+        hasher.combine(title)
+        hasher.combine(description)
+        hasher.combine(inviterHandle)
+        hasher.combine(memberCount)
+        hasher.combine(expiresAt)
+        hasher.combine(restrictedByAllowlist)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInviteLinkPreviewInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InviteLinkPreviewInfo {
+        return
+            try InviteLinkPreviewInfo(
+                inviteLinkId: FfiConverterString.read(from: &buf),
+                sequencerDid: FfiConverterString.read(from: &buf),
+                active: FfiConverterBool.read(from: &buf),
+                inactiveReason: FfiConverterOptionString.read(from: &buf),
+                mode: FfiConverterOptionTypeInviteLinkModeDto.read(from: &buf),
+                conversationId: FfiConverterOptionString.read(from: &buf),
+                title: FfiConverterOptionString.read(from: &buf),
+                description: FfiConverterOptionString.read(from: &buf),
+                inviterHandle: FfiConverterOptionString.read(from: &buf),
+                memberCount: FfiConverterOptionUInt32.read(from: &buf),
+                expiresAt: FfiConverterOptionString.read(from: &buf),
+                restrictedByAllowlist: FfiConverterBool.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: InviteLinkPreviewInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.inviteLinkId, into: &buf)
+        FfiConverterString.write(value.sequencerDid, into: &buf)
+        FfiConverterBool.write(value.active, into: &buf)
+        FfiConverterOptionString.write(value.inactiveReason, into: &buf)
+        FfiConverterOptionTypeInviteLinkModeDto.write(value.mode, into: &buf)
+        FfiConverterOptionString.write(value.conversationId, into: &buf)
+        FfiConverterOptionString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.description, into: &buf)
+        FfiConverterOptionString.write(value.inviterHandle, into: &buf)
+        FfiConverterOptionUInt32.write(value.memberCount, into: &buf)
+        FfiConverterOptionString.write(value.expiresAt, into: &buf)
+        FfiConverterBool.write(value.restrictedByAllowlist, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkPreviewInfo_lift(_ buf: RustBuffer) throws -> InviteLinkPreviewInfo {
+    return try FfiConverterTypeInviteLinkPreviewInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkPreviewInfo_lower(_ value: InviteLinkPreviewInfo) -> RustBuffer {
+    return FfiConverterTypeInviteLinkPreviewInfo.lower(value)
+}
+
+/**
+ * Plaintext payload inside `encryptedPreview` (`Spec §5.2`, `I14` text-only).
+ */
+public struct InviteLinkPreviewPlaintext {
+    public var conversationId: String
+    public var title: String
+    public var description: String?
+    public var inviterHandle: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(conversationId: String, title: String, description: String?, inviterHandle: String?) {
+        self.conversationId = conversationId
+        self.title = title
+        self.description = description
+        self.inviterHandle = inviterHandle
+    }
+}
+
+extension InviteLinkPreviewPlaintext: Equatable, Hashable {
+    public static func == (lhs: InviteLinkPreviewPlaintext, rhs: InviteLinkPreviewPlaintext) -> Bool {
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.description != rhs.description {
+            return false
+        }
+        if lhs.inviterHandle != rhs.inviterHandle {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(conversationId)
+        hasher.combine(title)
+        hasher.combine(description)
+        hasher.combine(inviterHandle)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInviteLinkPreviewPlaintext: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InviteLinkPreviewPlaintext {
+        return
+            try InviteLinkPreviewPlaintext(
+                conversationId: FfiConverterString.read(from: &buf),
+                title: FfiConverterString.read(from: &buf),
+                description: FfiConverterOptionString.read(from: &buf),
+                inviterHandle: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: InviteLinkPreviewPlaintext, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.description, into: &buf)
+        FfiConverterOptionString.write(value.inviterHandle, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkPreviewPlaintext_lift(_ buf: RustBuffer) throws -> InviteLinkPreviewPlaintext {
+    return try FfiConverterTypeInviteLinkPreviewPlaintext.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkPreviewPlaintext_lower(_ value: InviteLinkPreviewPlaintext) -> RustBuffer {
+    return FfiConverterTypeInviteLinkPreviewPlaintext.lower(value)
+}
+
+/**
+ * Admin view of an off-coordinate `approvalRequired` join request (`Spec §5.4`).
+ */
+public struct JoinRequestInfo {
+    public var joinRequestId: String
+    public var conversationId: String
+    public var inviteLinkId: String
+    public var requesterDid: String
+    public var requesterDeviceId: String
+    public var recoveryRequestId: String
+    public var status: String
+    public var requestedAt: String
+    public var expiresAt: String
+    public var resolvedAt: String?
+    public var resolvedByDid: String?
+    public var verifiedRedemption: Bool
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(joinRequestId: String, conversationId: String, inviteLinkId: String, requesterDid: String, requesterDeviceId: String, recoveryRequestId: String, status: String, requestedAt: String, expiresAt: String, resolvedAt: String?, resolvedByDid: String?, verifiedRedemption: Bool) {
+        self.joinRequestId = joinRequestId
+        self.conversationId = conversationId
+        self.inviteLinkId = inviteLinkId
+        self.requesterDid = requesterDid
+        self.requesterDeviceId = requesterDeviceId
+        self.recoveryRequestId = recoveryRequestId
+        self.status = status
+        self.requestedAt = requestedAt
+        self.expiresAt = expiresAt
+        self.resolvedAt = resolvedAt
+        self.resolvedByDid = resolvedByDid
+        self.verifiedRedemption = verifiedRedemption
+    }
+}
+
+extension JoinRequestInfo: Equatable, Hashable {
+    public static func == (lhs: JoinRequestInfo, rhs: JoinRequestInfo) -> Bool {
+        if lhs.joinRequestId != rhs.joinRequestId {
+            return false
+        }
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.inviteLinkId != rhs.inviteLinkId {
+            return false
+        }
+        if lhs.requesterDid != rhs.requesterDid {
+            return false
+        }
+        if lhs.requesterDeviceId != rhs.requesterDeviceId {
+            return false
+        }
+        if lhs.recoveryRequestId != rhs.recoveryRequestId {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        if lhs.requestedAt != rhs.requestedAt {
+            return false
+        }
+        if lhs.expiresAt != rhs.expiresAt {
+            return false
+        }
+        if lhs.resolvedAt != rhs.resolvedAt {
+            return false
+        }
+        if lhs.resolvedByDid != rhs.resolvedByDid {
+            return false
+        }
+        if lhs.verifiedRedemption != rhs.verifiedRedemption {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(joinRequestId)
+        hasher.combine(conversationId)
+        hasher.combine(inviteLinkId)
+        hasher.combine(requesterDid)
+        hasher.combine(requesterDeviceId)
+        hasher.combine(recoveryRequestId)
+        hasher.combine(status)
+        hasher.combine(requestedAt)
+        hasher.combine(expiresAt)
+        hasher.combine(resolvedAt)
+        hasher.combine(resolvedByDid)
+        hasher.combine(verifiedRedemption)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeJoinRequestInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> JoinRequestInfo {
+        return
+            try JoinRequestInfo(
+                joinRequestId: FfiConverterString.read(from: &buf),
+                conversationId: FfiConverterString.read(from: &buf),
+                inviteLinkId: FfiConverterString.read(from: &buf),
+                requesterDid: FfiConverterString.read(from: &buf),
+                requesterDeviceId: FfiConverterString.read(from: &buf),
+                recoveryRequestId: FfiConverterString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                requestedAt: FfiConverterString.read(from: &buf),
+                expiresAt: FfiConverterString.read(from: &buf),
+                resolvedAt: FfiConverterOptionString.read(from: &buf),
+                resolvedByDid: FfiConverterOptionString.read(from: &buf),
+                verifiedRedemption: FfiConverterBool.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: JoinRequestInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.joinRequestId, into: &buf)
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterString.write(value.inviteLinkId, into: &buf)
+        FfiConverterString.write(value.requesterDid, into: &buf)
+        FfiConverterString.write(value.requesterDeviceId, into: &buf)
+        FfiConverterString.write(value.recoveryRequestId, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterString.write(value.requestedAt, into: &buf)
+        FfiConverterString.write(value.expiresAt, into: &buf)
+        FfiConverterOptionString.write(value.resolvedAt, into: &buf)
+        FfiConverterOptionString.write(value.resolvedByDid, into: &buf)
+        FfiConverterBool.write(value.verifiedRedemption, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeJoinRequestInfo_lift(_ buf: RustBuffer) throws -> JoinRequestInfo {
+    return try FfiConverterTypeJoinRequestInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeJoinRequestInfo_lower(_ value: JoinRequestInfo) -> RustBuffer {
+    return FfiConverterTypeJoinRequestInfo.lower(value)
+}
+
 public struct KeyPackageData {
     public var data: Data
 
@@ -8468,6 +9244,182 @@ public func FfiConverterTypeOtcPairingOffer_lower(_ value: OtcPairingOffer) -> R
 }
 
 /**
+ * Requester's home-DS view of their own `approvalRequired` join request (`D1`).
+ */
+public struct OwnJoinRequestInfo {
+    public var joinRequestId: String
+    public var conversationId: String
+    public var sequencerDid: String
+    public var inviteLinkId: String
+    public var status: String
+    public var requestedAt: String
+    public var resolvedAt: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(joinRequestId: String, conversationId: String, sequencerDid: String, inviteLinkId: String, status: String, requestedAt: String, resolvedAt: String?) {
+        self.joinRequestId = joinRequestId
+        self.conversationId = conversationId
+        self.sequencerDid = sequencerDid
+        self.inviteLinkId = inviteLinkId
+        self.status = status
+        self.requestedAt = requestedAt
+        self.resolvedAt = resolvedAt
+    }
+}
+
+extension OwnJoinRequestInfo: Equatable, Hashable {
+    public static func == (lhs: OwnJoinRequestInfo, rhs: OwnJoinRequestInfo) -> Bool {
+        if lhs.joinRequestId != rhs.joinRequestId {
+            return false
+        }
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.sequencerDid != rhs.sequencerDid {
+            return false
+        }
+        if lhs.inviteLinkId != rhs.inviteLinkId {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        if lhs.requestedAt != rhs.requestedAt {
+            return false
+        }
+        if lhs.resolvedAt != rhs.resolvedAt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(joinRequestId)
+        hasher.combine(conversationId)
+        hasher.combine(sequencerDid)
+        hasher.combine(inviteLinkId)
+        hasher.combine(status)
+        hasher.combine(requestedAt)
+        hasher.combine(resolvedAt)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOwnJoinRequestInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnJoinRequestInfo {
+        return
+            try OwnJoinRequestInfo(
+                joinRequestId: FfiConverterString.read(from: &buf),
+                conversationId: FfiConverterString.read(from: &buf),
+                sequencerDid: FfiConverterString.read(from: &buf),
+                inviteLinkId: FfiConverterString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                requestedAt: FfiConverterString.read(from: &buf),
+                resolvedAt: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: OwnJoinRequestInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.joinRequestId, into: &buf)
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterString.write(value.sequencerDid, into: &buf)
+        FfiConverterString.write(value.inviteLinkId, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterString.write(value.requestedAt, into: &buf)
+        FfiConverterOptionString.write(value.resolvedAt, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnJoinRequestInfo_lift(_ buf: RustBuffer) throws -> OwnJoinRequestInfo {
+    return try FfiConverterTypeOwnJoinRequestInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnJoinRequestInfo_lower(_ value: OwnJoinRequestInfo) -> RustBuffer {
+    return FfiConverterTypeOwnJoinRequestInfo.lower(value)
+}
+
+/**
+ * Validated metadata extracted from a `#fragment` invite link URL without exposing `inviteSecret`.
+ */
+public struct ParsedInviteLinkDto {
+    public var inviteLinkId: String
+    public var sequencerDid: String
+    public var canonicalUrl: String
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(inviteLinkId: String, sequencerDid: String, canonicalUrl: String) {
+        self.inviteLinkId = inviteLinkId
+        self.sequencerDid = sequencerDid
+        self.canonicalUrl = canonicalUrl
+    }
+}
+
+extension ParsedInviteLinkDto: Equatable, Hashable {
+    public static func == (lhs: ParsedInviteLinkDto, rhs: ParsedInviteLinkDto) -> Bool {
+        if lhs.inviteLinkId != rhs.inviteLinkId {
+            return false
+        }
+        if lhs.sequencerDid != rhs.sequencerDid {
+            return false
+        }
+        if lhs.canonicalUrl != rhs.canonicalUrl {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(inviteLinkId)
+        hasher.combine(sequencerDid)
+        hasher.combine(canonicalUrl)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeParsedInviteLinkDto: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ParsedInviteLinkDto {
+        return
+            try ParsedInviteLinkDto(
+                inviteLinkId: FfiConverterString.read(from: &buf),
+                sequencerDid: FfiConverterString.read(from: &buf),
+                canonicalUrl: FfiConverterString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ParsedInviteLinkDto, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.inviteLinkId, into: &buf)
+        FfiConverterString.write(value.sequencerDid, into: &buf)
+        FfiConverterString.write(value.canonicalUrl, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeParsedInviteLinkDto_lift(_ buf: RustBuffer) throws -> ParsedInviteLinkDto {
+    return try FfiConverterTypeParsedInviteLinkDto.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeParsedInviteLinkDto_lower(_ value: ParsedInviteLinkDto) -> RustBuffer {
+    return FfiConverterTypeParsedInviteLinkDto.lower(value)
+}
+
+/**
  * Safety-number & 72-hour hold metadata for a peer mailbox full-chain reset (`repin_peer`).
  */
 public struct PeerRepinProposalInfo {
@@ -9773,6 +10725,102 @@ public func FfiConverterTypeQueuedLabyrinthArchivePayload_lower(_ value: QueuedL
 }
 
 /**
+ * Result returned by `redeem_invite_link`.
+ */
+public struct RedeemInviteLinkResult {
+    public var outcome: RedeemInviteLinkOutcomeDto
+    public var conversationId: String
+    public var sequencerDid: String
+    public var inviteLinkId: String
+    public var recoveryRequestId: String?
+    public var joinRequest: JoinRequestInfo?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(outcome: RedeemInviteLinkOutcomeDto, conversationId: String, sequencerDid: String, inviteLinkId: String, recoveryRequestId: String?, joinRequest: JoinRequestInfo?) {
+        self.outcome = outcome
+        self.conversationId = conversationId
+        self.sequencerDid = sequencerDid
+        self.inviteLinkId = inviteLinkId
+        self.recoveryRequestId = recoveryRequestId
+        self.joinRequest = joinRequest
+    }
+}
+
+extension RedeemInviteLinkResult: Equatable, Hashable {
+    public static func == (lhs: RedeemInviteLinkResult, rhs: RedeemInviteLinkResult) -> Bool {
+        if lhs.outcome != rhs.outcome {
+            return false
+        }
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.sequencerDid != rhs.sequencerDid {
+            return false
+        }
+        if lhs.inviteLinkId != rhs.inviteLinkId {
+            return false
+        }
+        if lhs.recoveryRequestId != rhs.recoveryRequestId {
+            return false
+        }
+        if lhs.joinRequest != rhs.joinRequest {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(outcome)
+        hasher.combine(conversationId)
+        hasher.combine(sequencerDid)
+        hasher.combine(inviteLinkId)
+        hasher.combine(recoveryRequestId)
+        hasher.combine(joinRequest)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRedeemInviteLinkResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RedeemInviteLinkResult {
+        return
+            try RedeemInviteLinkResult(
+                outcome: FfiConverterTypeRedeemInviteLinkOutcomeDto.read(from: &buf),
+                conversationId: FfiConverterString.read(from: &buf),
+                sequencerDid: FfiConverterString.read(from: &buf),
+                inviteLinkId: FfiConverterString.read(from: &buf),
+                recoveryRequestId: FfiConverterOptionString.read(from: &buf),
+                joinRequest: FfiConverterOptionTypeJoinRequestInfo.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: RedeemInviteLinkResult, into buf: inout [UInt8]) {
+        FfiConverterTypeRedeemInviteLinkOutcomeDto.write(value.outcome, into: &buf)
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterString.write(value.sequencerDid, into: &buf)
+        FfiConverterString.write(value.inviteLinkId, into: &buf)
+        FfiConverterOptionString.write(value.recoveryRequestId, into: &buf)
+        FfiConverterOptionTypeJoinRequestInfo.write(value.joinRequest, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRedeemInviteLinkResult_lift(_ buf: RustBuffer) throws -> RedeemInviteLinkResult {
+    return try FfiConverterTypeRedeemInviteLinkResult.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRedeemInviteLinkResult_lower(_ value: RedeemInviteLinkResult) -> RustBuffer {
+    return FfiConverterTypeRedeemInviteLinkResult.lower(value)
+}
+
+/**
  * Unified account device inventory entry combining `mls-ds` `getOwnDevices` and `OwnerMailbox` device metadata.
  */
 public struct RegisteredDeviceInfo {
@@ -10350,6 +11398,78 @@ public func FfiConverterTypeRequestRow_lift(_ buf: RustBuffer) throws -> Request
 #endif
 public func FfiConverterTypeRequestRow_lower(_ value: RequestRow) -> RustBuffer {
     return FfiConverterTypeRequestRow.lower(value)
+}
+
+/**
+ * Result returned by `resolve_join_request` (`approve` or `reject`).
+ */
+public struct ResolveJoinRequestResult {
+    public var joinRequest: JoinRequestInfo
+    public var approved: Bool
+    public var fulfilledWelcome: Bool
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(joinRequest: JoinRequestInfo, approved: Bool, fulfilledWelcome: Bool) {
+        self.joinRequest = joinRequest
+        self.approved = approved
+        self.fulfilledWelcome = fulfilledWelcome
+    }
+}
+
+extension ResolveJoinRequestResult: Equatable, Hashable {
+    public static func == (lhs: ResolveJoinRequestResult, rhs: ResolveJoinRequestResult) -> Bool {
+        if lhs.joinRequest != rhs.joinRequest {
+            return false
+        }
+        if lhs.approved != rhs.approved {
+            return false
+        }
+        if lhs.fulfilledWelcome != rhs.fulfilledWelcome {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(joinRequest)
+        hasher.combine(approved)
+        hasher.combine(fulfilledWelcome)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeResolveJoinRequestResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ResolveJoinRequestResult {
+        return
+            try ResolveJoinRequestResult(
+                joinRequest: FfiConverterTypeJoinRequestInfo.read(from: &buf),
+                approved: FfiConverterBool.read(from: &buf),
+                fulfilledWelcome: FfiConverterBool.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ResolveJoinRequestResult, into buf: inout [UInt8]) {
+        FfiConverterTypeJoinRequestInfo.write(value.joinRequest, into: &buf)
+        FfiConverterBool.write(value.approved, into: &buf)
+        FfiConverterBool.write(value.fulfilledWelcome, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeResolveJoinRequestResult_lift(_ buf: RustBuffer) throws -> ResolveJoinRequestResult {
+    return try FfiConverterTypeResolveJoinRequestResult.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeResolveJoinRequestResult_lower(_ value: ResolveJoinRequestResult) -> RustBuffer {
+    return FfiConverterTypeResolveJoinRequestResult.lower(value)
 }
 
 /**
@@ -12176,6 +13296,15 @@ public enum CleanChatOperationFfi {
     case submitTransition
     case subscribeEvents
     case approveDevice
+    case createInviteLink
+    case revokeInviteLink
+    case getInviteLinkPreview
+    case listInviteLinks
+    case redeemInviteLink
+    case resolveJoinRequest
+    case withdrawJoinRequest
+    case listJoinRequests
+    case listOwnJoinRequests
 }
 
 #if swift(>=5.8)
@@ -12260,6 +13389,24 @@ public struct FfiConverterTypeCleanChatOperationFfi: FfiConverterRustBuffer {
         case 36: return .subscribeEvents
 
         case 37: return .approveDevice
+
+        case 38: return .createInviteLink
+
+        case 39: return .revokeInviteLink
+
+        case 40: return .getInviteLinkPreview
+
+        case 41: return .listInviteLinks
+
+        case 42: return .redeemInviteLink
+
+        case 43: return .resolveJoinRequest
+
+        case 44: return .withdrawJoinRequest
+
+        case 45: return .listJoinRequests
+
+        case 46: return .listOwnJoinRequests
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -12377,6 +13524,33 @@ public struct FfiConverterTypeCleanChatOperationFfi: FfiConverterRustBuffer {
 
         case .approveDevice:
             writeInt(&buf, Int32(37))
+
+        case .createInviteLink:
+            writeInt(&buf, Int32(38))
+
+        case .revokeInviteLink:
+            writeInt(&buf, Int32(39))
+
+        case .getInviteLinkPreview:
+            writeInt(&buf, Int32(40))
+
+        case .listInviteLinks:
+            writeInt(&buf, Int32(41))
+
+        case .redeemInviteLink:
+            writeInt(&buf, Int32(42))
+
+        case .resolveJoinRequest:
+            writeInt(&buf, Int32(43))
+
+        case .withdrawJoinRequest:
+            writeInt(&buf, Int32(44))
+
+        case .listJoinRequests:
+            writeInt(&buf, Int32(45))
+
+        case .listOwnJoinRequests:
+            writeInt(&buf, Int32(46))
         }
     }
 }
@@ -12577,6 +13751,116 @@ public func FfiConverterTypeDirectRequestOutcome_lower(_ value: DirectRequestOut
 }
 
 extension DirectRequestOutcome: Equatable, Hashable {}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/* 
+ * Invite-link admission mode (`open` vs `approvalRequired`).
+ */
+
+public enum InviteLinkMode {
+    case open
+    case approvalRequired
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInviteLinkMode: FfiConverterRustBuffer {
+    typealias SwiftType = InviteLinkMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InviteLinkMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .open
+
+        case 2: return .approvalRequired
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: InviteLinkMode, into buf: inout [UInt8]) {
+        switch value {
+        case .open:
+            writeInt(&buf, Int32(1))
+
+        case .approvalRequired:
+            writeInt(&buf, Int32(2))
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkMode_lift(_ buf: RustBuffer) throws -> InviteLinkMode {
+    return try FfiConverterTypeInviteLinkMode.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkMode_lower(_ value: InviteLinkMode) -> RustBuffer {
+    return FfiConverterTypeInviteLinkMode.lower(value)
+}
+
+extension InviteLinkMode: Equatable, Hashable {}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/* 
+ * Invite-link admission mode (`open` vs `approvalRequired`).
+ */
+
+public enum InviteLinkModeDto {
+    case open
+    case approvalRequired
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInviteLinkModeDto: FfiConverterRustBuffer {
+    typealias SwiftType = InviteLinkModeDto
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InviteLinkModeDto {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .open
+
+        case 2: return .approvalRequired
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: InviteLinkModeDto, into buf: inout [UInt8]) {
+        switch value {
+        case .open:
+            writeInt(&buf, Int32(1))
+
+        case .approvalRequired:
+            writeInt(&buf, Int32(2))
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkModeDto_lift(_ buf: RustBuffer) throws -> InviteLinkModeDto {
+    return try FfiConverterTypeInviteLinkModeDto.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInviteLinkModeDto_lower(_ value: InviteLinkModeDto) -> RustBuffer {
+    return FfiConverterTypeInviteLinkModeDto.lower(value)
+}
+
+extension InviteLinkModeDto: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
@@ -13531,6 +14815,8 @@ public enum PlatformChangeEvent {
     case messagesUpdated(conversationId: String)
     case requestsUpdated
     case groupMetadataUpdated(conversationId: String)
+    case inviteLinksUpdated(conversationId: String)
+    case joinRequestsUpdated(conversationId: String, kind: String, joinRequestId: String)
     case spacesEligibilityChanged(eligible: Bool)
     case labyrinthStatusChanged(epochSeq: UInt64)
     case backgrounded
@@ -13554,13 +14840,17 @@ public struct FfiConverterTypePlatformChangeEvent: FfiConverterRustBuffer {
 
         case 4: return try .groupMetadataUpdated(conversationId: FfiConverterString.read(from: &buf))
 
-        case 5: return try .spacesEligibilityChanged(eligible: FfiConverterBool.read(from: &buf))
+        case 5: return try .inviteLinksUpdated(conversationId: FfiConverterString.read(from: &buf))
 
-        case 6: return try .labyrinthStatusChanged(epochSeq: FfiConverterUInt64.read(from: &buf))
+        case 6: return try .joinRequestsUpdated(conversationId: FfiConverterString.read(from: &buf), kind: FfiConverterString.read(from: &buf), joinRequestId: FfiConverterString.read(from: &buf))
 
-        case 7: return .backgrounded
+        case 7: return try .spacesEligibilityChanged(eligible: FfiConverterBool.read(from: &buf))
 
-        case 8: return .resumed
+        case 8: return try .labyrinthStatusChanged(epochSeq: FfiConverterUInt64.read(from: &buf))
+
+        case 9: return .backgrounded
+
+        case 10: return .resumed
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -13582,19 +14872,29 @@ public struct FfiConverterTypePlatformChangeEvent: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
             FfiConverterString.write(conversationId, into: &buf)
 
-        case let .spacesEligibilityChanged(eligible):
+        case let .inviteLinksUpdated(conversationId):
             writeInt(&buf, Int32(5))
+            FfiConverterString.write(conversationId, into: &buf)
+
+        case let .joinRequestsUpdated(conversationId, kind, joinRequestId):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(conversationId, into: &buf)
+            FfiConverterString.write(kind, into: &buf)
+            FfiConverterString.write(joinRequestId, into: &buf)
+
+        case let .spacesEligibilityChanged(eligible):
+            writeInt(&buf, Int32(7))
             FfiConverterBool.write(eligible, into: &buf)
 
         case let .labyrinthStatusChanged(epochSeq):
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(8))
             FfiConverterUInt64.write(epochSeq, into: &buf)
 
         case .backgrounded:
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(9))
 
         case .resumed:
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(10))
         }
     }
 }
@@ -13743,6 +15043,67 @@ public func FfiConverterTypeProposalInfo_lower(_ value: ProposalInfo) -> RustBuf
 }
 
 extension ProposalInfo: Equatable, Hashable {}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/* 
+ * Outcome of `redeem_invite_link` (`blue.catbird.chat.defs#redeemInviteLinkOutcome`).
+ */
+
+public enum RedeemInviteLinkOutcomeDto {
+    case joinedAwaitingLeaf
+    case joinRequested
+    case alreadyParticipant
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRedeemInviteLinkOutcomeDto: FfiConverterRustBuffer {
+    typealias SwiftType = RedeemInviteLinkOutcomeDto
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RedeemInviteLinkOutcomeDto {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .joinedAwaitingLeaf
+
+        case 2: return .joinRequested
+
+        case 3: return .alreadyParticipant
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RedeemInviteLinkOutcomeDto, into buf: inout [UInt8]) {
+        switch value {
+        case .joinedAwaitingLeaf:
+            writeInt(&buf, Int32(1))
+
+        case .joinRequested:
+            writeInt(&buf, Int32(2))
+
+        case .alreadyParticipant:
+            writeInt(&buf, Int32(3))
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRedeemInviteLinkOutcomeDto_lift(_ buf: RustBuffer) throws -> RedeemInviteLinkOutcomeDto {
+    return try FfiConverterTypeRedeemInviteLinkOutcomeDto.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRedeemInviteLinkOutcomeDto_lower(_ value: RedeemInviteLinkOutcomeDto) -> RustBuffer {
+    return FfiConverterTypeRedeemInviteLinkOutcomeDto.lower(value)
+}
+
+extension RedeemInviteLinkOutcomeDto: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
@@ -15205,6 +16566,30 @@ private struct FfiConverterOptionTypeGroupMetadataRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterOptionTypeJoinRequestInfo: FfiConverterRustBuffer {
+    typealias SwiftType = JoinRequestInfo?
+
+    static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeJoinRequestInfo.write(value, into: &buf)
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeJoinRequestInfo.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterOptionTypeLabyrinthBackupStatus: FfiConverterRustBuffer {
     typealias SwiftType = LabyrinthBackupStatus?
 
@@ -15349,6 +16734,30 @@ private struct FfiConverterOptionTypeChatV2RecoveryRung: FfiConverterRustBuffer 
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterOptionTypeInviteLinkModeDto: FfiConverterRustBuffer {
+    typealias SwiftType = InviteLinkModeDto?
+
+    static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeInviteLinkModeDto.write(value, into: &buf)
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeInviteLinkModeDto.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterOptionTypeRequestPreview: FfiConverterRustBuffer {
     typealias SwiftType = RequestPreview?
 
@@ -15365,6 +16774,30 @@ private struct FfiConverterOptionTypeRequestPreview: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeRequestPreview.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterOptionSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]?
+
+    static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceString.write(value, into: &buf)
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceString.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -15648,6 +17081,56 @@ private struct FfiConverterSequenceTypeGroupMemberDebugInfo: FfiConverterRustBuf
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterSequenceTypeInviteLinkInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [InviteLinkInfo]
+
+    static func write(_ value: [InviteLinkInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeInviteLinkInfo.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [InviteLinkInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [InviteLinkInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeInviteLinkInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypeJoinRequestInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [JoinRequestInfo]
+
+    static func write(_ value: [JoinRequestInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeJoinRequestInfo.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [JoinRequestInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [JoinRequestInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeJoinRequestInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterSequenceTypeLabyrinthRecoveryMethodInfo: FfiConverterRustBuffer {
     typealias SwiftType = [LabyrinthRecoveryMethodInfo]
 
@@ -15765,6 +17248,31 @@ private struct FfiConverterSequenceTypeMessageRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             try seq.append(FfiConverterTypeMessageRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypeOwnJoinRequestInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [OwnJoinRequestInfo]
+
+    static func write(_ value: [OwnJoinRequestInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOwnJoinRequestInfo.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OwnJoinRequestInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OwnJoinRequestInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeOwnJoinRequestInfo.read(from: &buf))
         }
         return seq
     }
@@ -16240,6 +17748,17 @@ public func getFfiBuildInfo() -> String {
 }
 
 /**
+ * Parse and strictly validate a `#fragment` invite link URL or bare fragment (`Spec §5.1`).
+ */
+public func parseInviteLinkUrl(rawUrlOrFragment: String) throws -> ParsedInviteLinkDto {
+    return try FfiConverterTypeParsedInviteLinkDto.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_func_parse_invite_link_url(
+            FfiConverterString.lower(rawUrlOrFragment), $0
+        )
+    })
+}
+
+/**
  * Prepare one generated clean-chat route for iOS/Android. `request_json` must
  * be the platform's generated DTO JSON, not a hand-maintained wire schema.
  */
@@ -16345,6 +17864,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_func_get_ffi_build_info() != 43684 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_func_parse_invite_link_url() != 989 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_func_prepare_clean_chat_request() != 38872 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16429,6 +17951,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_create_group() != 47677 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_create_invite_link() != 37923 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_decline_direct_request() != 39167 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16504,10 +18029,19 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_devices() != 46487 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_invite_links() != 24948 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_join_requests() != 26488 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_members() != 35716 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_messages() != 5959 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_own_join_requests() != 10208 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_pending_labyrinth_queue() != 20194 {
@@ -16546,6 +18080,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_prepare_labyrinth_archive() != 16705 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_preview_invite_link() != 47508 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_process_push_wake() != 33180 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16553,6 +18090,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_put_circle_owner_state() != 37630 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_redeem_invite_link() != 46457 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_register_passkey_prf() != 59933 {
@@ -16571,6 +18111,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_rescue_conversation_on_kick() != 59676 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_resolve_join_request() != 63604 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_respond_otc_pairing() != 51211 {
@@ -16595,6 +18138,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_revoke_device() != 58386 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_revoke_invite_link() != 5892 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_revoke_labyrinth_device() != 17147 {
@@ -16637,6 +18183,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_verify_and_reindex_history() != 54273 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_withdraw_join_request() != 5922 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_platformchangeobserver_on_change() != 43954 {
