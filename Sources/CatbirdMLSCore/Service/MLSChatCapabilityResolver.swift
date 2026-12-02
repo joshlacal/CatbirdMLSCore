@@ -117,6 +117,7 @@ public struct MLSChatIncompleteDeviceListing: Error, Sendable, Equatable {
 /// request reads again. An "incapable" answer is therefore at most `ttl` old.
 public actor MLSChatCapabilityResolver {
   public static let defaultTTL: TimeInterval = 120
+  public static let defaultUnknownTTL: TimeInterval = 20
 
   public static let shared = MLSChatCapabilityResolver(source: MLSPublicChatCapabilitySource())
 
@@ -132,6 +133,7 @@ public actor MLSChatCapabilityResolver {
 
   private let source: any MLSChatCapabilitySource
   private let ttl: TimeInterval
+  private let unknownTTL: TimeInterval
   private let now: @Sendable () -> Date
   private var cache: [String: Entry] = [:]
   private var inFlight: [String: InFlightLookup] = [:]
@@ -139,10 +141,12 @@ public actor MLSChatCapabilityResolver {
   public init(
     source: any MLSChatCapabilitySource,
     ttl: TimeInterval = MLSChatCapabilityResolver.defaultTTL,
+    unknownTTL: TimeInterval = MLSChatCapabilityResolver.defaultUnknownTTL,
     now: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.source = source
     self.ttl = ttl
+    self.unknownTTL = unknownTTL
     self.now = now
   }
 
@@ -153,11 +157,19 @@ public actor MLSChatCapabilityResolver {
   ) async -> MLSChatCapabilityInfo {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
     if !forceRefresh {
+      if let entry = cache[key] {
+        let entryTTL: TimeInterval
+        if case .unknown = entry.info.capability {
+          entryTTL = unknownTTL
+        } else {
+          entryTTL = ttl
+        }
+        if now().timeIntervalSince(entry.storedAt) < entryTTL {
+          return entry.info
+        }
+      }
       if let active = inFlight[key] {
         return await active.task.value
-      }
-      if let entry = cache[key], now().timeIntervalSince(entry.storedAt) < ttl {
-        return entry.info
       }
     }
 
@@ -178,7 +190,11 @@ public actor MLSChatCapabilityResolver {
     case .capable, .incapable:
       cache[key] = Entry(info: result, storedAt: now())
     case .unknown:
-      cache.removeValue(forKey: key)
+      if unknownTTL > 0 {
+        cache[key] = Entry(info: result, storedAt: now())
+      } else {
+        cache.removeValue(forKey: key)
+      }
     }
     return result
   }
@@ -371,7 +387,11 @@ public struct MLSPublicChatCapabilitySource: MLSChatCapabilitySource {
   public func deviceRecordCount(for did: String, pds: URL) async throws -> Int {
     do {
       return try await MLSPublicPDSReader.fetchAuthorizedDeviceRecords(
-        did: did, resolvePDS: { _ in pds }
+        did: did,
+        resolvePDS: { _ in pds },
+        limit: 1,
+        maxPages: MLSPublicPDSReader.maxAuthorizedDevicePages,
+        stopAfterFirstRecord: true
       ).count
     } catch MLSPublicPDSReader.ReaderError.invalidResponse {
       throw MLSChatIncompleteDeviceListing()

@@ -255,20 +255,73 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
     try Self.mapCallbackError {
       try Self.validateDidHash(accountDidHash)
       let normalized = accountDidHash.lowercased()
-      deleteAccountItem(account: Self.dbKeyAccount(for: normalized))
-      deleteAccountItem(account: Self.chatDpopAccount(for: normalized))
-      deleteAccountItem(account: Self.deviceIdAccount(for: normalized))
-      deletePushWakeKey(normalizedDidHash: normalized)
-      // Deterministic cleanup across cold app restarts where in-memory tracking is empty (`I8`).
-      deleteAccountItem(account: Self.sigKeyAccount(for: "mls-signer:\(normalized)"))
-      deleteAccountItem(account: Self.sigKeyAccount(for: "mls-push-gw-signer:\(normalized)"))
-      deleteAccountItem(account: Self.sigKeyAccount(for: "\(normalized):sig"))
+      var failures: [String] = []
+
+      func recordDelete(_ account: String) {
+        let status = deleteAccountItem(account: account)
+        if status != errSecSuccess && status != errSecItemNotFound {
+          failures.append("\(account.prefix(24)):OSStatus(\(status))")
+        }
+      }
+
+      do {
+        if let record = try loadPushWakeRecord(didHash: normalized) {
+          recordDelete(Self.pushWakeKidAccount(for: record.kid))
+        }
+      } catch {
+        failures.append("loadPushWakeRecord:\(error)")
+      }
+
+      let deterministicAccounts = [
+        Self.dbKeyAccount(for: normalized),
+        Self.chatDpopAccount(for: normalized),
+        Self.deviceIdAccount(for: normalized),
+        Self.pushWakeAccount(for: normalized),
+        // Deterministic cleanup across cold app restarts where in-memory tracking is empty (`I8`).
+        Self.sigKeyAccount(for: "mls-signer:\(normalized)"),
+        Self.sigKeyAccount(for: "mls-push-gw-signer:\(normalized)"),
+        Self.sigKeyAccount(for: "\(normalized):sig"),
+      ]
+      var deletedSet = Set<String>()
+      for account in deterministicAccounts where deletedSet.insert(account).inserted {
+        recordDelete(account)
+      }
 
       lock.lock()
       let trackedSigKeys = knownSignatureKeyIdsByAccount.removeValue(forKey: normalized) ?? []
       lock.unlock()
       for sigKeyId in trackedSigKeys {
-        deleteAccountItem(account: Self.sigKeyAccount(for: sigKeyId))
+        let account = Self.sigKeyAccount(for: sigKeyId)
+        if deletedSet.insert(account).inserted {
+          recordDelete(account)
+        }
+      }
+
+      // Sweep all generic-password items in `service` so cold-restart dynamic `sigkey:` items
+      // (or orphaned `pushwakekid:` entries) scoped to `normalized` are never left behind.
+      do {
+        let allAccounts = try listServiceAccounts()
+        for account in allAccounts where !deletedSet.contains(account) {
+          if account.lowercased().contains(normalized) {
+            deletedSet.insert(account)
+            recordDelete(account)
+          } else if account.hasPrefix("pushwakekid:"),
+                    let rawDid = try? readData(account: account),
+                    let storedDid = String(data: rawDid, encoding: .utf8),
+                    (try? MLSAppGroupStorage.accountDidHash(for: storedDid)) == normalized
+          {
+            deletedSet.insert(account)
+            recordDelete(account)
+          }
+        }
+      } catch {
+        failures.append("listServiceAccounts:\(error)")
+      }
+
+      guard failures.isEmpty else {
+        throw CatbirdMLS.MlsError.StorageError(
+          message: "Keychain account key wipe incomplete for \(normalized.prefix(12)): \(failures.joined(separator: ", "))"
+        )
       }
     }
   }
@@ -353,24 +406,39 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
   public func storePushWakeKey(pushKey: String, appId: String, accountDid: String) throws {
     let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
     let record = PushWakeKeyRecord(pushKey: pushKey, appId: appId, accountDid: accountDid)
-    let previous = try? loadPushWakeRecord(didHash: didHash)
+    let previous = try loadPushWakeRecord(didHash: didHash)
     try upsertData(account: Self.pushWakeAccount(for: didHash), data: MLSPayloadJSONCodec.encoder().encode(record))
     try upsertData(account: Self.pushWakeKidAccount(for: record.kid), data: Data(accountDid.utf8))
     if let previous, previous.kid != record.kid {
-      deleteAccountItem(account: Self.pushWakeKidAccount(for: previous.kid))
+      let status = deleteAccountItem(account: Self.pushWakeKidAccount(for: previous.kid))
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        throw CatbirdMLS.MlsError.StorageError(
+          message: "Keychain SecItemDelete(pushwakekid) failed: \(status)"
+        )
+      }
     }
   }
 
   /// Removes the account's `pushKey` and its `kid` index entry. Safe when none is stored.
   public func deletePushWakeKey(accountDid: String) throws {
-    deletePushWakeKey(normalizedDidHash: try MLSAppGroupStorage.accountDidHash(for: accountDid))
+    try deletePushWakeKey(normalizedDidHash: try MLSAppGroupStorage.accountDidHash(for: accountDid))
   }
 
-  private func deletePushWakeKey(normalizedDidHash didHash: String) {
-    if let record = try? loadPushWakeRecord(didHash: didHash) {
-      deleteAccountItem(account: Self.pushWakeKidAccount(for: record.kid))
+  private func deletePushWakeKey(normalizedDidHash didHash: String) throws {
+    if let record = try loadPushWakeRecord(didHash: didHash) {
+      let kidStatus = deleteAccountItem(account: Self.pushWakeKidAccount(for: record.kid))
+      guard kidStatus == errSecSuccess || kidStatus == errSecItemNotFound else {
+        throw CatbirdMLS.MlsError.StorageError(
+          message: "Keychain SecItemDelete(pushwakekid) failed: \(kidStatus)"
+        )
+      }
     }
-    deleteAccountItem(account: Self.pushWakeAccount(for: didHash))
+    let wakeStatus = deleteAccountItem(account: Self.pushWakeAccount(for: didHash))
+    guard wakeStatus == errSecSuccess || wakeStatus == errSecItemNotFound else {
+      throw CatbirdMLS.MlsError.StorageError(
+        message: "Keychain SecItemDelete(pushwake) failed: \(wakeStatus)"
+      )
+    }
   }
 
   internal func resolvedPushWakeMaterial(forKid kid: String) -> ResolvedPushWakeMaterial? {
@@ -435,7 +503,7 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
 
   /// Validates an RFC 4122 UUIDv4 (`xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`) and returns
   /// its canonical lowercase representation, or `nil` if malformed.
-  private static func canonicalUUIDv4(_ raw: String) -> String? {
+  internal static func canonicalUUIDv4(_ raw: String) -> String? {
     let lowered = raw.lowercased()
     let bytes = Array(lowered.utf8)
     guard bytes.count == 36 else { return nil }
@@ -520,9 +588,39 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
     }
   }
 
-  private func deleteAccountItem(account: String) {
-    let status = backend.delete(baseQuery(account: account))
-    _ = status
+  private func listServiceAccounts() throws -> [String] {
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecReturnAttributes as String: kCFBooleanTrue as Any,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    if let accessGroup, !accessGroup.isEmpty {
+      query[kSecAttrAccessGroup as String] = accessGroup
+    }
+    let (status, result) = backend.copyMatching(query)
+    if status == errSecItemNotFound {
+      return []
+    }
+    guard status == errSecSuccess else {
+      throw CatbirdMLS.MlsError.StorageError(
+        message: "Keychain SecItemCopyMatching(service) failed: \(status)"
+      )
+    }
+    if let rows = result as? [[String: Any]] {
+      return rows.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
+    if let single = result as? [String: Any],
+       let account = single[kSecAttrAccount as String] as? String
+    {
+      return [account]
+    }
+    return []
+  }
+
+  @discardableResult
+  private func deleteAccountItem(account: String) -> OSStatus {
+    backend.delete(baseQuery(account: account))
   }
 }
 

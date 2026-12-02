@@ -214,22 +214,29 @@ extension MLSPublicPDSReader {
     return (records, cursor)
   }
 
+  static let maxAuthorizedDevicePages = 100
+
   static func fetchAuthorizedDeviceRecords(
     did: String,
     resolvePDS: @Sendable (String) async throws -> URL,
-    session: URLSession = authorizationSession
+    session: URLSession = authorizationSession,
+    limit: Int = 100,
+    maxPages: Int = maxAuthorizedDevicePages,
+    stopAfterFirstRecord: Bool = false
   ) async throws -> [AuthorizedDeviceRecord] {
     guard !did.contains("#"), (try? DID(didString: did)) != nil else {
       throw ReaderError.invalidResponse
     }
     let pds = try await resolvePDS(did)
-    guard let baseURL = deviceRecordsListURL(pds: pds, did: did, limit: 100),
+    let pageLimit = max(1, min(limit, 100))
+    let pageCap = max(1, maxPages)
+    guard let baseURL = deviceRecordsListURL(pds: pds, did: did, limit: pageLimit),
           pds.user == nil, pds.password == nil else { throw ReaderError.invalidEndpoint }
     var records: [AuthorizedDeviceRecord] = []
     var seenURIs = Set<String>()
     var seenCursors = Set<String>()
     var cursor: String?
-    for _ in 0..<100 {
+    for _ in 0..<pageCap {
       try Task.checkCancellation()
       var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
       if let cursor { components.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
@@ -253,6 +260,7 @@ extension MLSPublicPDSReader {
       for record in page.records {
         guard seenURIs.insert(record.uri).inserted else { throw ReaderError.invalidResponse }
         records.append(record)
+        if stopAfterFirstRecord { return records }
       }
       guard let next = page.cursor else { return records }
       guard seenCursors.insert(next).inserted else { throw ReaderError.invalidResponse }

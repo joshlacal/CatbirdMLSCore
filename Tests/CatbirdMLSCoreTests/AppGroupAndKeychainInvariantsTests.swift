@@ -125,7 +125,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       service: "blue.catbird.mls.test.\(UUID().uuidString)",
       backend: backend
     )
-    let accountDid = "  DID:PLC:AliceCleanSlate123  "
+    let accountDid = "  did:web:AliceCleanSlate123.example  "
     let expectedHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
 
     let storageRootPath = tempRoot.path
@@ -222,8 +222,23 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       service: "blue.catbird.mls.test.\(UUID().uuidString)",
       backend: backend
     )
-    let rawDid = "DID:PLC:KeychainUser99"
+    let rawDid = "did:web:KeychainUser99.example"
     let didHash = try MLSAppGroupStorage.accountDidHash(for: rawDid)
+    XCTAssertEqual(
+      try MLSAppGroupStorage.canonicalizeAccountDid(rawDid),
+      "did:web:keychainuser99.example"
+    )
+    // acf_7ca33f3c: reject uppercase did:plc, fragments, queries, percent-encoding, and path did:web.
+    for invalidDid in [
+      "DID:PLC:KeychainUser99",
+      "did:plc:AliceUpper",
+      "did:plc:valid123#atproto",
+      "did:plc:valid123?foo=bar",
+      "did:web:example.com:path",
+      "did:web:example.com%3A443",
+    ] {
+      XCTAssertThrowsError(try MLSAppGroupStorage.canonicalizeAccountDid(invalidDid))
+    }
 
     let dbKey1 = try keystore.loadOrCreateDbKey(accountDidHash: didHash)
     XCTAssertEqual(dbKey1.count, 32)
