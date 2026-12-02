@@ -135,7 +135,6 @@ public actor MLSChatCapabilityResolver {
   private let now: @Sendable () -> Date
   private var cache: [String: Entry] = [:]
   private var inFlight: [String: InFlightLookup] = [:]
-  private var invalidationEpoch: UInt64 = 0
 
   public init(
     source: any MLSChatCapabilitySource,
@@ -154,33 +153,27 @@ public actor MLSChatCapabilityResolver {
   ) async -> MLSChatCapabilityInfo {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
     if !forceRefresh {
-      if let entry = cache[key], now().timeIntervalSince(entry.storedAt) < ttl {
-        return entry.info
-      }
       if let active = inFlight[key] {
         return await active.task.value
       }
+      if let entry = cache[key], now().timeIntervalSince(entry.storedAt) < ttl {
+        return entry.info
+      }
     }
 
-    let startEpoch = invalidationEpoch
     let lookupID = UUID()
     let source = self.source
     let task = Task<MLSChatCapabilityInfo, Never> {
       await Self.performLookUp(did: key, source: source)
     }
-    if !forceRefresh {
-      inFlight[key] = InFlightLookup(id: lookupID, task: task)
-    }
+    inFlight[key] = InFlightLookup(id: lookupID, task: task)
 
     let result = await task.value
-    if !forceRefresh, inFlight[key]?.id == lookupID {
-      inFlight.removeValue(forKey: key)
-    }
-
-    // Do not overwrite cache if `invalidate` was called while this lookup was suspended.
-    guard forceRefresh || invalidationEpoch == startEpoch else {
+    // An invalidation or a newer lookup owns the cache after replacing this operation.
+    guard inFlight[key]?.id == lookupID else {
       return result
     }
+    inFlight.removeValue(forKey: key)
     switch result.capability {
     case .capable, .incapable:
       cache[key] = Entry(info: result, storedAt: now())
@@ -230,14 +223,12 @@ public actor MLSChatCapabilityResolver {
   /// Drops the cached answer for `did`.
   public func invalidate(did: String) {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
-    invalidationEpoch &+= 1
     cache.removeValue(forKey: key)
     inFlight.removeValue(forKey: key)
   }
 
   /// Drops every cached answer, for example after an account switch.
   public func invalidateAll() {
-    invalidationEpoch &+= 1
     cache.removeAll()
     inFlight.removeAll()
   }
@@ -255,11 +246,17 @@ public actor MLSChatCapabilityResolver {
     } catch {
       return MLSChatCapabilityInfo(capability: .unknown(failure(for: error)), allowIncoming: nil)
     }
-    let pds: URL
-    switch evaluate(document: document, did: did) {
-    case .failure(let reason):
+    guard document.id == did,
+          let pds = try? MLSPublicPDSReader.currentPDS(in: document, did: did)
+    else {
+      return MLSChatCapabilityInfo(capability: .incapable(.invalidDIDDocument), allowIncoming: nil)
+    }
+    if let reason = kemKeyFailure(in: document, did: did) {
+      let declaration = try? await source.declarationDetails(for: did, pds: pds)
+      if case .some(.valid(let policy)) = declaration {
+        return MLSChatCapabilityInfo(capability: .incapable(reason), allowIncoming: policy)
+      }
       return MLSChatCapabilityInfo(capability: .incapable(reason), allowIncoming: nil)
-    case .success(let endpoint): pds = endpoint
     }
     // Issue both independent read-only PDS queries in parallel while preserving exact
     // declaration-before-devices evaluation precedence.
@@ -287,9 +284,10 @@ public actor MLSChatCapabilityResolver {
         : MLSChatCapabilityInfo(capability: .incapable(.noDevices), allowIncoming: allowIncoming)
     } catch is MLSChatIncompleteDeviceListing {
       return MLSChatCapabilityInfo(
-        capability: .unknown(.incompleteDeviceListing), allowIncoming: nil)
+        capability: .unknown(.incompleteDeviceListing), allowIncoming: allowIncoming)
     } catch {
-      return MLSChatCapabilityInfo(capability: .unknown(failure(for: error)), allowIncoming: nil)
+      return MLSChatCapabilityInfo(
+        capability: .unknown(failure(for: error)), allowIncoming: allowIncoming)
     }
   }
 
@@ -300,16 +298,23 @@ public actor MLSChatCapabilityResolver {
     guard document.id == did,
           let pds = try? MLSPublicPDSReader.currentPDS(in: document, did: did)
     else { return .failure(.invalidDIDDocument) }
-    let kemMethods = document.verificationMethod.filter {
+    if let reason = kemKeyFailure(in: document, did: did) {
+      return .failure(reason)
+    }
+    return .success(pds)
+  }
+
+  private static func kemKeyFailure(in document: DIDDocument, did: String) -> MLSChatIncapableReason? {
+    let kem = document.verificationMethod.first {
       ($0.id == "#atproto_kem" || $0.id == "\(did)#atproto_kem")
         && $0.type == "Multikey"
         && $0.controller == did
     }
-    guard let kem = kemMethods.first else { return .failure(.missingKEMKey) }
+    guard let kem else { return .missingKEMKey }
     guard !kem.publicKeyMultibase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      return .failure(.emptyKEMKey)
+      return .emptyKEMKey
     }
-    return .success(pds)
+    return nil
   }
 
   static func failure(for error: Error) -> MLSChatCapabilityLookupFailure {
