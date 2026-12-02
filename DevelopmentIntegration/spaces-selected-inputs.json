@@ -4,8 +4,8 @@
     {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "7b47ae1674fe1cadffea2a12addf0f24effce482",
-      "source_jj_commit": "7b47ae1674fe1cadffea2a12addf0f24effce482"
+      "source_git_head": "d89d3f4701f7ac777816dc7eb1cfa8ec8d6d4de9",
+      "source_jj_commit": "d89d3f4701f7ac777816dc7eb1cfa8ec8d6d4de9"
     },
     {
       "path": "Petrel",
@@ -28,20 +28,20 @@
     {
       "path": "native-inputs/catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "5a30dbef07ee5f75a0642073839c25349757dd4e",
-      "source_jj_commit": "5a30dbef07ee5f75a0642073839c25349757dd4e"
+      "source_git_head": "22db75a756feb7865b62898a5c4c0a593b850e52",
+      "source_jj_commit": "22db75a756feb7865b62898a5c4c0a593b850e52"
     },
     {
       "path": "native-inputs/labyrinth",
       "repository": "labyrinth",
-      "source_git_head": "c1885b97e26b6309ed33a8de3481c8a88d983c9c",
-      "source_jj_commit": "c1885b97e26b6309ed33a8de3481c8a88d983c9c"
+      "source_git_head": "e1feeec7ba04448f0ca50481f585ce1b71ff8250",
+      "source_jj_commit": "e1feeec7ba04448f0ca50481f585ce1b71ff8250"
     },
     {
       "path": "native-inputs/Petrel",
       "repository": "Petrel-rust",
-      "source_git_head": "0e6e0af40d13d0e5961434b94b120fba45bb3251",
-      "source_jj_commit": "0e6e0af40d13d0e5961434b94b120fba45bb3251"
+      "source_git_head": "f91538565ddb99797fd869c0065c8b809372f0e7",
+      "source_jj_commit": "f91538565ddb99797fd869c0065c8b809372f0e7"
     },
     {
       "path": "native-inputs/PetrelCatbird",
@@ -51,6 +51,6 @@
     }
   ],
   "schema_version": 2,
-  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.26 Apple framework was built from the immutable Rust revisions under native-inputs.",
+  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.27 Apple framework was built from the immutable Rust revisions under native-inputs.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }

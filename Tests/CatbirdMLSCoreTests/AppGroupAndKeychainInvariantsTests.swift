@@ -257,6 +257,114 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     XCTAssertThrowsError(try keystoreLaunch2.loadDbKey(accountDidHash: didHash))
   }
 
+  func testDeviceIdKeychainRoundTripAndAccountWipe() throws {
+    let backend = RecordingKeychainBackend()
+    let serviceName = "blue.catbird.mls.test.deviceid.\(UUID().uuidString)"
+    let keystore = KeychainPlatformKeyStore(service: serviceName, backend: backend)
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: "did:plc:deviceidroundtripaaaaaaa")
+    let expectedAccount = KeychainPlatformKeyStore.deviceIdAccount(for: didHash)
+    XCTAssertEqual(expectedAccount, "device-id:\(didHash)")
+
+    // Missing item returns nil cleanly.
+    XCTAssertNil(try keystore.loadDeviceId(accountDidHash: didHash))
+
+    // Store uppercase UUIDv4 -> stored as canonical lowercase with ThisDeviceOnly + non-synchronizable.
+    let rawDeviceId = "5A0F1C2E-3B4D-4E6F-8A7B-9C0D1E2F3A41"
+    let canonicalDeviceId = rawDeviceId.lowercased()
+    try keystore.storeDeviceId(rawDeviceId, accountDidHash: didHash)
+
+    let addCall = try XCTUnwrap(backend.recordedAddCalls.last)
+    XCTAssertEqual(addCall[kSecAttrAccount as String] as? String, expectedAccount)
+    XCTAssertEqual(
+      addCall[kSecAttrAccessible as String] as? String,
+      kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+    )
+    XCTAssertEqual(addCall[kSecAttrSynchronizable as String] as? Bool, false)
+
+    XCTAssertEqual(try keystore.loadDeviceId(accountDidHash: didHash), canonicalDeviceId)
+
+    // Updating overwrites in place and reads back canonical lowercase.
+    let replacementId = "6b102d3f-4c5e-4f70-9b8c-0d1e2f3a4b52"
+    try keystore.storeDeviceId(replacementId, accountDidHash: didHash)
+    XCTAssertEqual(try keystore.loadDeviceId(accountDidHash: didHash), replacementId)
+
+    // deleteAccountKeys deterministically removes device-id:<didHash>.
+    try keystore.deleteAccountKeys(accountDidHash: didHash)
+    XCTAssertNil(try keystore.loadDeviceId(accountDidHash: didHash))
+    XCTAssertFalse(backend.storedAccounts.contains(expectedAccount))
+  }
+
+  /// Review Focus #1: Locked Keychain (`errSecInteractionNotAllowed`) or any non-`errSecItemNotFound`
+  /// status MUST throw from `loadDeviceId` instead of returning `nil`, and invalid UUIDv4 inputs
+  /// MUST be rejected with `MlsError.InvalidInput`.
+  func testDeviceIdKeychainPropagatesLockedErrorAndRejectsNonUUIDv4() throws {
+    final class FailingReadKeychainBackend: KeychainBackend, @unchecked Sendable {
+      let readStatus: OSStatus
+      init(readStatus: OSStatus) { self.readStatus = readStatus }
+      func add(_ attributes: [String: Any]) -> OSStatus { errSecSuccess }
+      func copyMatching(_ query: [String: Any]) -> (OSStatus, AnyObject?) { (readStatus, nil) }
+      func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus { errSecItemNotFound }
+      func delete(_ query: [String: Any]) -> OSStatus { errSecSuccess }
+    }
+
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: "did:plc:lockeddeviceidtestaaaaaa")
+
+    for lockedStatus in [errSecInteractionNotAllowed, errSecAuthFailed] {
+      let lockedStore = KeychainPlatformKeyStore(
+        service: "blue.catbird.mls.test.locked.\(UUID().uuidString)",
+        backend: FailingReadKeychainBackend(readStatus: lockedStatus)
+      )
+      do {
+        let loaded = try lockedStore.loadDeviceId(accountDidHash: didHash)
+        XCTFail("Expected loadDeviceId to throw for OSStatus \(lockedStatus), got \(String(describing: loaded))")
+      } catch CatbirdMLS.MlsError.StorageError(let message) {
+        XCTAssertTrue(message.contains("\(lockedStatus)"), "Unexpected error message: \(message)")
+      } catch {
+        XCTFail("Expected MlsError.StorageError for OSStatus \(lockedStatus), got \(error)")
+      }
+    }
+
+    let backend = RecordingKeychainBackend()
+    let store = KeychainPlatformKeyStore(
+      service: "blue.catbird.mls.test.invaliduuid.\(UUID().uuidString)",
+      backend: backend
+    )
+    let invalidInputs = [
+      "",
+      "not-a-uuid",
+      "5a0f1c2e-3b4d-1e6f-8a7b-9c0d1e2f3a41", // UUIDv1 (wrong version nibble)
+      "5a0f1c2e-3b4d-7e6f-8a7b-9c0d1e2f3a41", // UUIDv7 (wrong version nibble)
+      "5a0f1c2e-3b4d-4e6f-0a7b-9c0d1e2f3a41", // non-RFC4122 variant nibble
+      "5a0f1c2e-3b4d-4e6f-ca7b-9c0d1e2f3a41", // non-RFC4122 variant nibble
+      " 5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41 ", // surrounding whitespace
+    ]
+    for bad in invalidInputs {
+      do {
+        try store.storeDeviceId(bad, accountDidHash: didHash)
+        XCTFail("Expected storeDeviceId to reject invalid UUIDv4 input: '\(bad)'")
+      } catch CatbirdMLS.MlsError.InvalidInput {
+        // Expected.
+      } catch {
+        XCTFail("Expected MlsError.InvalidInput for '\(bad)', got \(error)")
+      }
+    }
+    XCTAssertTrue(backend.recordedAddCalls.isEmpty)
+
+    // Corrupt non-UUIDv4 bytes stored in Keychain must fail closed with StorageError.
+    let corruptAccount = KeychainPlatformKeyStore.deviceIdAccount(for: didHash)
+    _ = backend.add([
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: store.service,
+      kSecAttrAccount as String: corruptAccount,
+      kSecValueData as String: Data("corrupt-not-uuid".utf8),
+    ])
+    XCTAssertThrowsError(try store.loadDeviceId(accountDidHash: didHash)) { error in
+      guard case CatbirdMLS.MlsError.StorageError = error else {
+        return XCTFail("Expected StorageError on corrupt Keychain device-id, got \(error)")
+      }
+    }
+  }
+
   /// Live path (no offline create fallback): bare `did:plc`, UUIDv4 ids, an enrolled device, and
   /// DS-signed responses from `NativeArchiveMockNetwork`.
   func testI9PrepareForBackgroundClosesSqliteHandleAndResumesCleanly() async throws {

@@ -52,6 +52,39 @@ extension PendingGroupCreationState: @unchecked Sendable {}
 extension RegisteredDeviceInfo: @unchecked Sendable {}
 extension UploadedConversationAttachment: @unchecked Sendable {}
 extension VoicePrepareResult: @unchecked Sendable {}
+extension LabyrinthFlushState: @unchecked Sendable {}
+extension LabyrinthFlushReport: @unchecked Sendable {}
+extension ArchivedThreadSummary: @unchecked Sendable {}
+extension ArchivedThreadList: @unchecked Sendable {}
+extension PendingOtcSessionInfo: @unchecked Sendable {}
+extension OtcInitiatedPairing: @unchecked Sendable {}
+extension OtcPairingPollOutcome: @unchecked Sendable {}
+extension LabyrinthRecoveryPresence: @unchecked Sendable {}
+extension LabyrinthRecoveryMethodInfo: @unchecked Sendable {}
+
+/// Aggregated result of restoring archived history across all active and OwnerMailbox threads.
+public struct RestoreAllHistoryReport: Equatable, Sendable {
+  /// Number of conversations from which at least one archived message was restored.
+  public let restoredConversations: Int
+  /// Total number of archived messages restored across all conversations.
+  public let restoredMessages: Int
+  /// Per-conversation restore failures keyed by conversation ID.
+  public let failedConversations: [String: String]
+  /// Sequencer DIDs that could not be reached when listing archived threads.
+  public let incompleteSequencerDids: [String]
+
+  public init(
+    restoredConversations: Int,
+    restoredMessages: Int,
+    failedConversations: [String: String],
+    incompleteSequencerDids: [String]
+  ) {
+    self.restoredConversations = restoredConversations
+    self.restoredMessages = restoredMessages
+    self.failedConversations = failedConversations
+    self.incompleteSequencerDids = incompleteSequencerDids
+  }
+}
 
 public enum MLSAppGroupStorage {
   public static let appGroupIdentifier = "group.blue.catbird.shared"
@@ -1162,6 +1195,108 @@ public final class MLSClientCoordinator {
     }
   }
 
+  public func labyrinthRecoveryPresence() async throws -> LabyrinthRecoveryPresence {
+    let c = client
+    return try await runOffMain {
+      try c.labyrinthRecoveryPresence()
+    }
+  }
+
+  public func prepareLabyrinthArchive() async throws -> LabyrinthBackupStatus? {
+    let c = client
+    let account = accountDid
+    let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    return try await runOffMain {
+      let failures = MLSBackupFlushFailureLog.shared
+      do {
+        let status = try c.prepareLabyrinthArchive()
+        if status != nil {
+          try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
+          failures.write(failures.succeeded(account: account))
+        }
+        return status
+      } catch {
+        failures.write(failures.failed(error, account: account))
+        throw error
+      }
+    }
+  }
+
+  /// Destructively clears the account's old Labyrinth backup chain and mailbox Space ("Start fresh")
+  /// and establishes a brand-new unchained genesis backup at the server's monotonic `restartEpochNumber`.
+  public func startFreshLabyrinthBackup() async throws -> LabyrinthBackupStatus {
+    let c = client
+    let account = accountDid
+    let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    return try await runOffMain {
+      let failures = MLSBackupFlushFailureLog.shared
+      do {
+        let status = try c.startFreshLabyrinthBackup()
+        try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
+        failures.write(failures.succeeded(account: account))
+        return status
+      } catch {
+        failures.write(failures.failed(error, account: account))
+        throw error
+      }
+    }
+  }
+
+  public func listArchivedThreads() async throws -> ArchivedThreadList {
+    let c = client
+    return try await runOffMain {
+      try c.listArchivedThreads()
+    }
+  }
+
+  public func restoreAllArchivedHistory() async throws -> RestoreAllHistoryReport {
+    let activeConversationIds = try await listConversations(limit: 200).map(\.conversationId)
+    let archivedThreads = try await listArchivedThreads()
+    return await Self.aggregateArchivedHistoryRestore(
+      activeConversationIds: activeConversationIds,
+      archivedThreads: archivedThreads
+    ) { cid in
+      try await self.restoreConversationFromOwnerMailbox(conversationId: cid)
+    }
+  }
+
+  internal static func aggregateArchivedHistoryRestore(
+    activeConversationIds: [String],
+    archivedThreads: ArchivedThreadList,
+    restoreConversation: (String) async throws -> UInt32
+  ) async -> RestoreAllHistoryReport {
+    var seen: Set<String> = []
+    var orderedIds: [String] = []
+    for cid in activeConversationIds where seen.insert(cid).inserted {
+      orderedIds.append(cid)
+    }
+    for thread in archivedThreads.threads where seen.insert(thread.conversationId).inserted {
+      orderedIds.append(thread.conversationId)
+    }
+
+    var restoredConversations = 0
+    var restoredMessages = 0
+    var failedConversations: [String: String] = [:]
+    for cid in orderedIds {
+      do {
+        let count = try await restoreConversation(cid)
+        if count > 0 {
+          restoredConversations += 1
+          restoredMessages += Int(count)
+        }
+      } catch {
+        failedConversations[cid] = String(describing: error)
+      }
+    }
+
+    return RestoreAllHistoryReport(
+      restoredConversations: restoredConversations,
+      restoredMessages: restoredMessages,
+      failedConversations: failedConversations,
+      incompleteSequencerDids: archivedThreads.incompleteSequencerDids
+    )
+  }
+
   public func acknowledgeRecoveryAttention() async throws -> LabyrinthBackupStatus {
     let c = client
     return try await runOffMain {
@@ -1274,7 +1409,7 @@ public final class MLSClientCoordinator {
   }
 
   @discardableResult
-  public func flushLabyrinthQueue() async throws -> UInt32 {
+  public func flushLabyrinthQueueReport() async throws -> LabyrinthFlushReport {
     let c = client
     let coalescer = outboxDrainCoalescer
     let account = accountDid
@@ -1282,14 +1417,19 @@ public final class MLSClientCoordinator {
     return try await runOffMain {
       let failures = MLSBackupFlushFailureLog.shared
       do {
-        let flushed = try c.flushLabyrinthQueue()
-        failures.write(failures.succeeded(account: account))
-        return flushed
+        let report = try c.flushLabyrinthQueueReport()
+        failures.write(failures.recordFlushReport(report, account: account))
+        return report
       } catch {
         failures.write(failures.failed(error, account: account))
         throw error
       }
     }
+  }
+
+  @discardableResult
+  public func flushLabyrinthQueue() async throws -> UInt32 {
+    try await flushLabyrinthQueueReport().flushedCount
   }
 
   @discardableResult
@@ -1464,6 +1604,43 @@ public final class MLSClientCoordinator {
       try c.respondOtcPairing(sessionIdHex: sessionIdHex, sixDigitCode: sixDigitCode)
     }
     scheduleBackgroundOutboxDrain()
+  }
+
+  public func listPendingOtcSessions() async throws -> [PendingOtcSessionInfo] {
+    let c = client
+    return try await runOffMain {
+      try c.listPendingOtcSessions()
+    }
+  }
+
+  public func startOtcPairingWithGeneratedCode() async throws -> OtcInitiatedPairing {
+    let c = client
+    return try await runOffMain {
+      try c.startOtcPairingWithGeneratedCode()
+    }
+  }
+
+  public func pollOtcPairing(sixDigitCode: String) async throws -> OtcPairingPollOutcome {
+    let c = client
+    let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    let outcome = try await runOffMain {
+      let result = try c.pollOtcPairing(sixDigitCode: sixDigitCode)
+      if case .completed = result {
+        try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
+      }
+      return result
+    }
+    if case .completed = outcome {
+      scheduleBackgroundOutboxDrain()
+    }
+    return outcome
+  }
+
+  public func cancelOtcPairing() async throws {
+    let c = client
+    try await runOffMain {
+      try c.cancelOtcPairing()
+    }
   }
 
   @discardableResult
@@ -1701,8 +1878,8 @@ public final class MLSClientCoordinator {
     ) {
       let failures = MLSBackupFlushFailureLog.shared
       do {
-        _ = try c.flushLabyrinthQueue()
-        failures.write(failures.succeeded(account: account))
+        let report = try c.flushLabyrinthQueueReport()
+        failures.write(failures.recordFlushReport(report, account: account))
       } catch {
         failures.write(failures.failed(error, account: account))
       }
