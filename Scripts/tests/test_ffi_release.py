@@ -176,5 +176,275 @@ class ReleaseGuards(unittest.TestCase):
         self.assertEqual(proof['archive']['sha256'], ffi.sha(asset))
 
 
+class ParallelMatrixAssemblyGuards(unittest.TestCase):
+    SHARDS = (
+        ('macos-host-bindings', ('aarch64-apple-darwin',), True),
+        ('ios-simulator', ('aarch64-apple-ios-sim', 'x86_64-apple-ios'), False),
+        ('maccatalyst', ('aarch64-apple-ios-macabi', 'x86_64-apple-ios-macabi'), False),
+        ('ios-device-macos-x64', ('aarch64-apple-ios', 'x86_64-apple-darwin'), False),
+    )
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.parent = Path(self.temp.name)
+        self.root = self.parent / 'CatbirdMLSCore'
+        self.root.mkdir()
+        self.revisions = {name: str(i) * 40 for i, name in enumerate(['CatbirdMLSCore', *ffi.REPOSITORIES], 1)}
+        self.env = {
+            'RELEASE_TAG': 'v1.5.29',
+            'GITHUB_SHA': self.revisions['CatbirdMLSCore'],
+            'GITHUB_RUN_ID': '987654',
+            'GITHUB_RUN_ATTEMPT': '1',
+            'IPHONEOS_DEPLOYMENT_TARGET': '18.0',
+            'MACOSX_DEPLOYMENT_TARGET': '15.0',
+            'OPUS_NO_PKG_CONFIG': '1',
+            'CATBIRD_MLS_FEATURES': 'labyrinth',
+        }
+        self.env.update({env: self.revisions[name] for name, env in ffi.REPOSITORIES.items()})
+        self.addCleanup(patch.stopall)
+        patch.dict(os.environ, self.env).start()
+        for name in ('CATBIRD_MLS_NATIVE_DIR', 'CARGO_TARGET_DIR', 'PETREL_RUST_REF', 'PETREL_CATBIRD_RUST_REF'):
+            os.environ.pop(name, None)
+
+        self.lipo_calls = []
+        self.xcframework_calls = []
+        self.toolchains = {
+            'rustc': 'rustc 1.97.1 (fixture)',
+            'cargo': 'cargo 1.97.1 (fixture)',
+            'xcode': 'Xcode 26.6\nBuild version 17F100',
+        }
+
+        def fake_run(*args, cwd=None):
+            if args[:2] == ('git', 'rev-parse'):
+                return self.revisions[cwd.name]
+            if args[:2] == ('git', 'status'):
+                return ''
+            if args == ('rustc', '--version'):
+                return self.toolchains['rustc']
+            if args == ('cargo', '--version'):
+                return self.toolchains['cargo']
+            if args == ('xcodebuild', '-version'):
+                return self.toolchains['xcode']
+            if args[:2] == ('lipo', '-create'):
+                self.lipo_calls.append(args)
+                out_index = args.index('-output')
+                inputs = [Path(p) for p in args[2:out_index]]
+                out_path = Path(args[out_index + 1])
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_bytes(b'+'.join(p.read_bytes() for p in inputs))
+                return ''
+            if args[:2] == ('lipo', '-archs'):
+                return 'arm64' if '/ios-arm64/' in args[2] else 'arm64 x86_64'
+            if args[:2] == ('xcodebuild', '-create-xcframework'):
+                self.xcframework_calls.append(args)
+                out_path = Path(args[args.index('-output') + 1])
+                out_path.mkdir(parents=True, exist_ok=True)
+                entries = []
+                # Emit intentionally unsorted libraries to confirm plist normalization.
+                variants = [
+                    ('macos', '', 'macos-arm64_x86_64', ['arm64', 'x86_64']),
+                    ('ios', 'simulator', 'ios-arm64_x86_64-simulator', ['arm64', 'x86_64']),
+                    ('ios', 'maccatalyst', 'ios-arm64_x86_64-maccatalyst', ['arm64', 'x86_64']),
+                    ('ios', '', 'ios-arm64', ['arm64']),
+                ]
+                idx = 2
+                lib_args = []
+                while idx < len(args):
+                    if args[idx] == '-library':
+                        lib_args.append((Path(args[idx + 1]), Path(args[idx + 3])))
+                        idx += 4
+                    else:
+                        idx += 1
+                for (platform, variant, identifier, archs), (lib_src, hdr_src) in zip(reversed(variants), lib_args):
+                    dest = out_path / identifier
+                    (dest / 'Headers').mkdir(parents=True, exist_ok=True)
+                    (dest / 'libCatbirdMLSFFI.a').write_bytes(lib_src.read_bytes())
+                    for hdr in hdr_src.iterdir():
+                        (dest / 'Headers' / hdr.name).write_bytes(hdr.read_bytes())
+                    entries.append({
+                        'SupportedPlatform': platform,
+                        'SupportedPlatformVariant': variant,
+                        'SupportedArchitectures': archs,
+                        'LibraryIdentifier': identifier,
+                        'LibraryPath': 'libCatbirdMLSFFI.a',
+                        'HeadersPath': 'Headers',
+                    })
+                (out_path / 'Info.plist').write_bytes(plistlib.dumps({'AvailableLibraries': list(reversed(entries))}))
+                return ''
+            raise AssertionError(args)
+
+        patch.object(ffi, 'run', side_effect=fake_run).start()
+
+        for name in ffi.REPOSITORIES:
+            (self.parent / name).mkdir()
+        self.write(self.root / 'Package.swift', self.manifest())
+        self.write(self.parent / 'PetrelCatbird/Package.swift', self.dependency('Petrel'))
+        self.write(self.root / 'Sources/CatbirdMLS/CatbirdMLS.swift', 'reviewed Swift')
+        self.write(self.root / '.github/workflows/build-ffi.yml', 'workflow')
+        self.write(self.root / 'Scripts/rebuild-ffi.sh', 'rebuild')
+        self.write(self.parent / 'catbird-mls/Cargo.toml', '[package]\nname = "catbird_mls"\n')
+        self.write(self.parent / 'catbird-mls/Cargo.lock', 'version = 4\n')
+        self.write(self.parent / 'catbird-mls/src/lib.rs', 'pub fn f() {}\n')
+        self.write(self.parent / 'catbird-mls/create-xcframework.sh', 'native build')
+        self.write(self.parent / 'catbird-atproto/Cargo.toml', '[package]\nname = "catbird_atproto"\n')
+        self.write(self.parent / 'catbird-atproto/src/lib.rs', 'pub fn a() {}\n')
+        self.write(self.parent / 'labyrinth/Cargo.toml', '[workspace]\nmembers = [".", "labyrinth-protocol"]\n')
+        self.write(self.parent / 'labyrinth/labyrinth-protocol/Cargo.toml', '[package]\nname = "labyrinth_protocol"\n')
+        self.write(self.parent / 'labyrinth/labyrinth-protocol/src/lib.rs', 'pub fn l() {}\n')
+
+    def write(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value)
+
+    def dependency(self, name):
+        return f'.package(url: "https://github.com/joshlacal/{name}.git", revision: "{self.revisions[name]}")'
+
+    def manifest(self):
+        return '\n'.join([
+            self.dependency('Petrel'),
+            self.dependency('PetrelCatbird'),
+            '.binaryTarget(name: "CatbirdMLSFFI", url: "https://example.invalid/prior.zip", checksum: "' + 'a' * 64 + '")',
+        ])
+
+    def produce_all_slices(self):
+        slices_dir = self.parent / 'slices'
+        native = self.parent / 'catbird-mls'
+        for shard, targets, with_bindings in self.SHARDS:
+            for target in targets:
+                self.write(native / 'target' / target / 'release' / 'libcatbird_mls.a', f'lib-{target}')
+            if with_bindings:
+                self.write(native / 'build/bindings/CatbirdMLS.swift', 'reviewed Swift')
+                self.write(native / 'build/bindings/CatbirdMLSFFI.h', 'header')
+                self.write(native / 'build/bindings/CatbirdMLSFFI.modulemap', 'module')
+            ffi.package_slice(self.root, shard, list(targets), slices_dir / f'ffi-slice-{shard}', with_bindings=with_bindings)
+        # Clear local native bindings before assemble so assemble must restore them from the verified slice.
+        for name in ffi.PAIRED_FILES:
+            (native / 'build/bindings' / name).unlink()
+        return slices_dir
+
+    def test_package_slice_and_assemble_builds_verified_xcframework(self):
+        ffi.preflight(self.root)
+        slices_dir = self.produce_all_slices()
+        ffi.assemble(self.root, slices_dir)
+        ffi.verify(self.root)
+
+        self.assertEqual(len(self.lipo_calls), 3)
+        self.assertEqual(len(self.xcframework_calls), 1)
+        framework = self.root / 'Sources/CatbirdMLSFFI.xcframework'
+        with (framework / 'Info.plist').open('rb') as stream:
+            identifiers = [e['LibraryIdentifier'] for e in plistlib.load(stream)['AvailableLibraries']]
+        self.assertEqual(identifiers, sorted(identifiers))
+        marker = json.loads((framework / 'labyrinth-space-protocol.json').read_text())
+        self.assertEqual(marker['protocolVersion'], 20261023)
+        self.assertEqual(marker['artifactScope'], 'apple-all-targets')
+        self.assertEqual(marker['features'], ['labyrinth'])
+        self.assertEqual(len(marker['librarySHA256']), 4)
+        self.assertEqual(len(list((self.root / 'release-support/slices').glob('*-manifest.json'))), 4)
+
+    def test_package_slice_rejects_binding_drift(self):
+        ffi.preflight(self.root)
+        native = self.parent / 'catbird-mls'
+        self.write(native / 'target/aarch64-apple-darwin/release/libcatbird_mls.a', 'lib')
+        self.write(native / 'build/bindings/CatbirdMLS.swift', 'drifted Swift')
+        self.write(native / 'build/bindings/CatbirdMLSFFI.h', 'header')
+        self.write(native / 'build/bindings/CatbirdMLSFFI.modulemap', 'module')
+        with self.assertRaisesRegex(ValueError, 'Generated Swift differs'):
+            ffi.package_slice(self.root, 'macos-host-bindings', ['aarch64-apple-darwin'], self.parent / 'out', with_bindings=True)
+
+    def test_package_slice_rejects_missing_labyrinth_or_opus_flag(self):
+        ffi.preflight(self.root)
+        self.write(self.parent / 'catbird-mls/target/aarch64-apple-ios/release/libcatbird_mls.a', 'lib')
+        with patch.dict(os.environ, {'CATBIRD_MLS_FEATURES': ''}):
+            with self.assertRaisesRegex(ValueError, 'labyrinth'):
+                ffi.package_slice(self.root, 'ios-only', ['aarch64-apple-ios'], self.parent / 'out1')
+        with patch.dict(os.environ, {'OPUS_NO_PKG_CONFIG': '0'}):
+            with self.assertRaisesRegex(ValueError, 'OPUS_NO_PKG_CONFIG'):
+                ffi.package_slice(self.root, 'ios-only', ['aarch64-apple-ios'], self.parent / 'out2')
+
+    def test_assemble_rejects_missing_or_duplicate_target(self):
+        ffi.preflight(self.root)
+        slices_dir = self.produce_all_slices()
+        # Drop one shard
+        manifest_path = slices_dir / 'ffi-slice-maccatalyst/slice-manifest.json'
+        saved = manifest_path.read_text()
+        manifest_path.unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing required Apple targets'):
+            ffi.assemble(self.root, slices_dir)
+        manifest_path.write_text(saved)
+        # Duplicate a valid target across two shards
+        other_slice = slices_dir / 'ffi-slice-ios-simulator'
+        dup_lib = other_slice / 'libs/aarch64-apple-ios-macabi/libcatbird_mls.a'
+        self.write(dup_lib, 'lib-aarch64-apple-ios-macabi')
+        other_manifest = other_slice / 'slice-manifest.json'
+        data = json.loads(other_manifest.read_text())
+        data['libs']['aarch64-apple-ios-macabi'] = {
+            'path': 'libs/aarch64-apple-ios-macabi/libcatbird_mls.a',
+            'sha256': ffi.sha(dup_lib),
+            'size_bytes': dup_lib.stat().st_size,
+        }
+        other_manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'Duplicate target'):
+            ffi.assemble(self.root, slices_dir)
+
+    def test_assemble_rejects_mismatched_run_or_toolchain_or_tampered_digest(self):
+        ffi.preflight(self.root)
+        slices_dir = self.produce_all_slices()
+        manifest_path = slices_dir / 'ffi-slice-ios-simulator/slice-manifest.json'
+        original = json.loads(manifest_path.read_text())
+
+        for label, mutate, regex in (
+            ('run_id', lambda d: d['workflow_run'].update({'GITHUB_RUN_ID': '111111'}), 'workflow_run'),
+            ('toolchain', lambda d: d['toolchain'].update({'rustc': 'rustc 1.90.0'}), 'toolchain'),
+            ('source', lambda d: d['sources'].update({'catbird-mls': 'f' * 40}), 'sources'),
+        ):
+            with self.subTest(label=label):
+                mutated = json.loads(json.dumps(original))
+                mutate(mutated)
+                manifest_path.write_text(json.dumps(mutated))
+                with self.assertRaisesRegex(ValueError, regex):
+                    ffi.assemble(self.root, slices_dir)
+
+        manifest_path.write_text(json.dumps(original))
+        lib_path = slices_dir / 'ffi-slice-ios-simulator/libs/x86_64-apple-ios/libcatbird_mls.a'
+        orig_len = lib_path.stat().st_size
+        lib_path.write_text('short')
+        with self.assertRaisesRegex(ValueError, 'size mismatch'):
+            ffi.assemble(self.root, slices_dir)
+        lib_path.write_text('X' * orig_len)
+        with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+            ffi.assemble(self.root, slices_dir)
+
+    def test_build_ffi_workflow_matrix_covers_all_required_targets_once(self):
+        import re
+        workflow_path = Path(__file__).parents[2] / '.github/workflows/build-ffi.yml'
+        text = workflow_path.read_text()
+        for job_id in ('preflight', 'build-slices', 'assemble'):
+            self.assertRegex(text, rf'(?m)^  {re.escape(job_id)}:\s*$')
+        shard_blocks = re.findall(
+            r'(?ms)^          - shard: ([a-z0-9-]+)\n'
+            r'            targets: "([^"]+)"\n'
+            r'            generate_bindings: (true|false)\n',
+            text,
+        )
+        self.assertGreaterEqual(len(shard_blocks), 2, 'Expected parallel matrix shards in build-ffi.yml')
+        seen_targets = []
+        binding_shards = []
+        for shard, targets_raw, gen_bindings in shard_blocks:
+            targets = targets_raw.split()
+            seen_targets.extend(targets)
+            if gen_bindings == 'true':
+                binding_shards.append((shard, targets))
+        self.assertEqual(len(seen_targets), len(set(seen_targets)), 'Duplicate targets in matrix')
+        self.assertEqual(set(seen_targets), set(ffi.REQUIRED_TARGETS))
+        self.assertEqual(len(binding_shards), 1, 'Expected exactly one shard generating bindings')
+        self.assertIn('aarch64-apple-darwin', binding_shards[0][1])
+        # Only one step across the entire workflow may upload the final catbird-mls-ffi artifact,
+        # and it must belong to the assemble job.
+        self.assertEqual(len(re.findall(r'(?m)^\s+name: catbird-mls-ffi\s*$', text)), 1)
+        assemble_section = text.split('\n  assemble:\n', 1)[1]
+        self.assertRegex(assemble_section, r'(?m)^\s+name: catbird-mls-ffi\s*$')
+
+
 if __name__ == '__main__':
     unittest.main()
