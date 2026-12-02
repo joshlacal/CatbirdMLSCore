@@ -51,6 +51,8 @@ env:
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   IPHONEOS_DEPLOYMENT_TARGET: "18.0"
   MACOSX_DEPLOYMENT_TARGET: "15.0"
+  OPUS_NO_PKG_CONFIG: "1"
+  CATBIRD_MLS_FEATURES: "labyrinth"
   RUSTUP_TOOLCHAIN: "1.97.1"
   # Historical lockfiles include git dependencies. Fetch with the git CLI, abort a stalled
   # transfer after 60 s below 1 KB/s, and let cargo retry.
@@ -69,11 +71,10 @@ env:
   PETREL_CATBIRD_REF: ${{ github.event.inputs.petrel_catbird_ref }}
 
 jobs:
-  build-xcframework:
-    name: Build paired Swift and CatbirdMLSFFI.xcframework
-    runs-on: macos-26
-    # Good builds take 45-120 min; fail fast instead of the 6 h default.
-    timeout-minutes: 180
+  preflight:
+    name: Preflight immutable inputs and package pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,7 +104,6 @@ jobs:
           repository: joshlacal/PetrelCatbird
           ref: ${{ env.PETREL_CATBIRD_REF }}
           path: PetrelCatbird
-
       - uses: actions/checkout@v4
         with:
           repository: joshlacal/Petrel
@@ -115,25 +115,91 @@ jobs:
           ref: ${{ env.PETREL_CATBIRD_RUST_REF }}
           path: native-inputs/PetrelCatbird
 
+      - name: Install pinned Rust toolchain for Cargo metadata
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
       - name: Check immutable sources and package dependency pins
         working-directory: CatbirdMLSCore
         run: |
-          python3 -m unittest discover -s Scripts/tests -p test_ffi_release.py -v
+          python3 -m unittest discover -s Scripts/tests -p 'test_ffi*.py' -v
           python3 Scripts/ffi-release.py preflight
 
-      - name: Install pinned Rust toolchain and all seven targets
+  build-slices:
+    name: Build Rust slice (${{ matrix.shard }})
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - shard: macos-host-bindings
+            targets: "aarch64-apple-darwin"
+            generate_bindings: true
+          - shard: ios-simulator
+            targets: "aarch64-apple-ios-sim x86_64-apple-ios"
+            generate_bindings: false
+          - shard: maccatalyst
+            targets: "aarch64-apple-ios-macabi x86_64-apple-ios-macabi"
+            generate_bindings: false
+          - shard: ios-device-macos-x64
+            targets: "aarch64-apple-ios x86_64-apple-darwin"
+            generate_bindings: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: CatbirdMLSCore
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/catbird-mls
+          ref: ${{ env.CATBIRD_MLS_REF }}
+          path: native-inputs/catbird-mls
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/catbird-atproto
+          ref: ${{ env.CATBIRD_ATPROTO_REF }}
+          path: native-inputs/catbird-atproto
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/labyrinth
+          ref: ${{ env.LABYRINTH_REF }}
+          path: native-inputs/labyrinth
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ env.PETREL_REF }}
+          path: Petrel
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ env.PETREL_CATBIRD_REF }}
+          path: PetrelCatbird
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ env.PETREL_RUST_REF }}
+          path: native-inputs/Petrel
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ env.PETREL_CATBIRD_RUST_REF }}
+          path: native-inputs/PetrelCatbird
+
+      - name: Install pinned Rust toolchain and shard targets
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" \
-            aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios \
-            aarch64-apple-ios-macabi x86_64-apple-ios-macabi \
-            aarch64-apple-darwin x86_64-apple-darwin
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" ${{ matrix.targets }}
+
+      - name: Check immutable sources and record pre-build fingerprint
+        working-directory: CatbirdMLSCore
+        run: python3 Scripts/ffi-release.py preflight
 
       # uniffi-bindgen formats the Swift bindings with whichever swiftformat is
       # first on PATH. The committed bindings were formatted by SwiftFormat
       # 0.64.0; the runner image's newer Homebrew copy formats differently and
       # fails the committed-bindings comparison. Pin the upstream release.
       - name: Install pinned SwiftFormat for binding generation
+        if: ${{ matrix.generate_bindings }}
         env:
           SWIFTFORMAT_VERSION: "0.64.0"
           SWIFTFORMAT_SHA256: "95ea62625d0b898a7af870293311ae6f09e4a3147ecd900593687e4b9ab2fd98"
@@ -154,36 +220,146 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Free disposable runner tool caches
+      - name: Free disposable runner tool caches when disk is tight
         run: |
           df -h /
-          selected="$(xcode-select -p | sed -E 's#(/Applications/[^/]+\.app).*#\1#')"
-          for app in /Applications/Xcode*.app; do
-            [ "$app" = "$selected" ] || sudo rm -rf "$app"
-          done
           sudo rm -rf /Users/runner/Library/Android /usr/local/lib/android /usr/local/share/dotnet || true
+          avail_kb="$(df -Pk / | awk 'NR==2 {print $4}')"
+          if [ "$avail_kb" -lt 26214400 ]; then
+            selected="$(xcode-select -p | sed -E 's#(/Applications/[^/]+\.app).*#\1#')"
+            for app in /Applications/Xcode*.app; do
+              [ "$app" = "$selected" ] || sudo rm -rf "$app"
+            done
+          fi
           df -h /
+
+      - name: Cache Cargo registry and shard build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            native-inputs/catbird-mls/target
+          key: ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-
+
+      - name: Build Rust targets for this shard
+        working-directory: native-inputs/catbird-mls
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$PWD/target"
+          for target in ${{ matrix.targets }}; do
+            echo "Building $target..."
+            cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"
+          done
+
+      - name: Generate Swift bindings and check committed drift
+        if: ${{ matrix.generate_bindings }}
+        working-directory: native-inputs/catbird-mls
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$PWD/target"
+          mkdir -p build/bindings
+          cargo run --locked --bin uniffi-bindgen generate \
+            --library "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcatbird_mls.dylib" \
+            --language swift \
+            --out-dir build/bindings \
+            --config uniffi.toml
+          cmp build/bindings/CatbirdMLS.swift ../../CatbirdMLSCore/Sources/CatbirdMLS/CatbirdMLS.swift
+
+      - name: Package verified slice artifact
+        working-directory: CatbirdMLSCore
+        run: |
+          set -euo pipefail
+          args=(--shard "${{ matrix.shard }}" --targets ${{ matrix.targets }} --output "$RUNNER_TEMP/slice-out")
+          if [ "${{ matrix.generate_bindings }}" = "true" ]; then
+            args+=(--with-bindings)
+          fi
+          python3 Scripts/ffi-release.py package-slice "${args[@]}"
+
+      - name: Upload slice artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffi-slice-${{ matrix.shard }}
+          path: ${{ runner.temp }}/slice-out/
+          retention-days: 1
+          if-no-files-found: error
+
+  assemble:
+    name: Assemble and verify CatbirdMLSFFI.xcframework
+    needs: [preflight, build-slices]
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: CatbirdMLSCore
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/catbird-mls
+          ref: ${{ env.CATBIRD_MLS_REF }}
+          path: native-inputs/catbird-mls
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/catbird-atproto
+          ref: ${{ env.CATBIRD_ATPROTO_REF }}
+          path: native-inputs/catbird-atproto
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/labyrinth
+          ref: ${{ env.LABYRINTH_REF }}
+          path: native-inputs/labyrinth
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ env.PETREL_REF }}
+          path: Petrel
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ env.PETREL_CATBIRD_REF }}
+          path: PetrelCatbird
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ env.PETREL_RUST_REF }}
+          path: native-inputs/Petrel
+      - uses: actions/checkout@v4
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ env.PETREL_CATBIRD_RUST_REF }}
+          path: native-inputs/PetrelCatbird
+
+      - name: Install pinned Rust toolchain for provenance verification
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Select the Xcode toolchain required by the Swift packages
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+          swift --version
+
+      - name: Check immutable sources and package dependency pins
+        working-directory: CatbirdMLSCore
+        run: |
+          python3 -m unittest discover -s Scripts/tests -p 'test_ffi*.py' -v
+          python3 Scripts/ffi-release.py preflight
 
       - name: Test the Swift SDK overlay
         working-directory: PetrelCatbird
         run: swift test
 
-      - name: Cache Cargo registry and build outputs
-        uses: actions/cache@v4
+      - name: Download built slice artifacts
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            native-inputs/catbird-mls/target
-          key: ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-
+          pattern: ffi-slice-*
+          path: ${{ runner.temp }}/ffi-slices
 
-      - name: Build without changing committed Swift bindings
+      - name: Assemble XCFramework from verified slices
         working-directory: CatbirdMLSCore
-        env:
-          FFI_VERIFY_COMMITTED_BINDINGS: "1"
-        run: ./Scripts/rebuild-ffi.sh
+        run: python3 Scripts/ffi-release.py assemble --slices-dir "$RUNNER_TEMP/ffi-slices"
 
       - name: Verify paired bindings and complete platform matrix
         working-directory: CatbirdMLSCore

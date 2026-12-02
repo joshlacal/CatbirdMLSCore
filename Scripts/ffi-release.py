@@ -4,12 +4,13 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import plistlib
 import re
 import runpy
 import shutil
 import subprocess
+import tempfile
 
 REPOSITORIES = {
     'catbird-mls': 'CATBIRD_MLS_REF', 'catbird-atproto': 'CATBIRD_ATPROTO_REF', 'labyrinth': 'LABYRINTH_REF',
@@ -19,7 +20,23 @@ MATRIX = {
     ('ios', ''): {'arm64'}, ('ios', 'simulator'): {'arm64', 'x86_64'},
     ('ios', 'maccatalyst'): {'arm64', 'x86_64'}, ('macos', ''): {'arm64', 'x86_64'},
 }
+REQUIRED_TARGETS = (
+    'aarch64-apple-ios',
+    'aarch64-apple-ios-sim',
+    'x86_64-apple-ios',
+    'aarch64-apple-ios-macabi',
+    'x86_64-apple-ios-macabi',
+    'aarch64-apple-darwin',
+    'x86_64-apple-darwin',
+)
+XCFRAMEWORK_VARIANTS = (
+    ('ios-arm64', ('aarch64-apple-ios',)),
+    ('ios-simulator', ('aarch64-apple-ios-sim', 'x86_64-apple-ios')),
+    ('ios-maccatalyst', ('aarch64-apple-ios-macabi', 'x86_64-apple-ios-macabi')),
+    ('macos', ('aarch64-apple-darwin', 'x86_64-apple-darwin')),
+)
 PAIRED_FILES = ('CatbirdMLS.swift', 'CatbirdMLSFFI.h', 'CatbirdMLSFFI.modulemap')
+SPACE_PROTOCOL_VERSION = 20261023
 
 
 def require(condition, message):
@@ -86,10 +103,83 @@ def native_checkout(root):
     return (root / path).resolve()
 
 
+def manifest_tools():
+    return runpy.run_path(str(Path(__file__).with_name('apple-artifact-manifest.py')))
+
+
 def native_sdks(native):
-    manifest_tools = runpy.run_path(str(Path(__file__).with_name('apple-artifact-manifest.py')))
-    return {name: manifest_tools['native_source_fingerprint'](path)
-            for name, path in manifest_tools['petrel_rust_sources'](native).items()}
+    tools = manifest_tools()
+    return {name: tools['native_source_fingerprint'](path)
+            for name, path in tools['petrel_rust_sources'](native).items()}
+
+
+def source_bundle_fingerprint(native):
+    atproto = native.parent / 'catbird-atproto'
+    labyrinth = native.parent / 'labyrinth'
+    if not ((native / 'Cargo.toml').is_file()
+            and (atproto / 'Cargo.toml').is_file()
+            and (labyrinth / 'labyrinth-protocol/Cargo.toml').is_file()):
+        return None
+    return manifest_tools()['source_bundle_fingerprint'](native, (atproto, labyrinth))
+
+
+def parse_features():
+    raw = os.environ.get('CATBIRD_MLS_FEATURES', '')
+    features = sorted(set(filter(None, re.split(r'[\s,]+', raw))))
+    require('labyrinth' in features, 'CATBIRD_MLS_FEATURES must include labyrinth')
+    return features
+
+
+def required_build_env():
+    opus = os.environ.get('OPUS_NO_PKG_CONFIG', '')
+    require(opus == '1', 'OPUS_NO_PKG_CONFIG must be 1 for reproducible bundled Opus builds')
+    ios_target = os.environ.get('IPHONEOS_DEPLOYMENT_TARGET', '').strip()
+    mac_target = os.environ.get('MACOSX_DEPLOYMENT_TARGET', '').strip()
+    require(ios_target and mac_target, 'Apple deployment targets must be explicitly set')
+    return {
+        'IPHONEOS_DEPLOYMENT_TARGET': ios_target,
+        'MACOSX_DEPLOYMENT_TARGET': mac_target,
+        'OPUS_NO_PKG_CONFIG': opus,
+    }
+
+
+def native_toolchain():
+    return {name: run(*command) for name, command in {
+        'rustc': ('rustc', '--version'),
+        'cargo': ('cargo', '--version'),
+        'xcode': ('xcodebuild', '-version'),
+    }.items()}
+
+
+def workflow_run_identity():
+    return {name: os.environ[name] for name in ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_SHA')}
+
+
+def safe_slice_file(slice_root, relative):
+    posix = PurePosixPath(relative)
+    require(not posix.is_absolute() and '..' not in posix.parts and '\\' not in relative, f'Unsafe slice path: {relative}')
+    current = slice_root
+    for part in posix.parts:
+        current = current / part
+        require(not current.is_symlink(), f'Slice symlink is not accepted: {relative}')
+    resolved = current.resolve()
+    require(resolved.is_relative_to(slice_root.resolve()) and resolved.is_file(), f'Missing slice file: {relative}')
+    return resolved
+
+
+def normalize_xcframework_plist(plist_path):
+    with plist_path.open('rb') as stream:
+        plist = plistlib.load(stream)
+    libraries = plist.get('AvailableLibraries')
+    require(isinstance(libraries, list), 'AvailableLibraries must be an array')
+    for library in libraries:
+        require(isinstance(library, dict) and isinstance(library.get('LibraryIdentifier'), str),
+                'Each XCFramework library must have a string LibraryIdentifier')
+    plist['AvailableLibraries'] = sorted(libraries, key=lambda library: library['LibraryIdentifier'])
+    with tempfile.NamedTemporaryFile(mode='wb', dir=plist_path.parent, delete=False) as stream:
+        temporary_path = Path(stream.name)
+        plistlib.dump(plist, stream, fmt=plistlib.FMT_XML, sort_keys=True)
+    os.replace(temporary_path, plist_path)
 
 
 def preflight(root):
@@ -123,9 +213,11 @@ def preflight(root):
     require(dependency_pin(sdk_manifest, 'Petrel') == sources['Petrel'], 'SDK Petrel pin differs from Core')
     support = root / 'release-support'
     support.mkdir(exist_ok=False)
+    bundle_fingerprint = source_bundle_fingerprint(native)
     save(support / 'inputs.json', {
         'sources': sources, 'release_tag': release,
         **({'native_sdk_sources_sha256': sdk_hashes} if sdk_hashes else {}),
+        **({'source_fingerprint': bundle_fingerprint} if bundle_fingerprint else {}),
         'committed_swift_sha256': sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift'),
         'package_manifest_sha256': sha(root / 'Package.swift'),
         'cargo_lock_sha256': sha(native / 'Cargo.lock'),
@@ -133,6 +225,198 @@ def preflight(root):
         'rebuild_script_sha256': sha(root / 'Scripts/rebuild-ffi.sh'),
         'native_build_script_sha256': sha(native / 'create-xcframework.sh'),
     })
+
+
+def verify_native_inputs_unchanged(root, inputs, native, require_fingerprint=False):
+    require(sha(native / 'Cargo.lock') == inputs['cargo_lock_sha256'], 'Native build changed Cargo.lock')
+    require(sha(root / 'Package.swift') == inputs['package_manifest_sha256'], 'Package.swift changed during native build')
+    if 'native_sdk_sources_sha256' in inputs:
+        current = native_sdks(native)
+        require(current == inputs['native_sdk_sources_sha256'], 'Native SDK sources changed during build')
+    if require_fingerprint or 'source_fingerprint' in inputs:
+        expected_fp = inputs.get('source_fingerprint')
+        current_fp = source_bundle_fingerprint(native)
+        require(expected_fp and current_fp == expected_fp, 'Native source bundle changed during build')
+
+
+def package_slice(root, shard, targets, output_dir, with_bindings=False):
+    require(re.fullmatch(r'[a-z0-9][a-z0-9-]*', shard), f'Invalid shard name: {shard}')
+    require(targets and len(targets) == len(set(targets)), 'Slice targets must be non-empty and unique')
+    for target in targets:
+        require(target in REQUIRED_TARGETS, f'Unsupported Apple Rust target: {target}')
+    support = root / 'release-support'
+    inputs = json.loads((support / 'inputs.json').read_text())
+    native = native_checkout(root)
+    verify_native_inputs_unchanged(root, inputs, native, require_fingerprint=True)
+    features = parse_features()
+    build_env = required_build_env()
+    target_dir = Path(os.environ.get('CARGO_TARGET_DIR', str(native / 'target'))).resolve()
+    out = Path(output_dir)
+    require(not (out / 'slice-manifest.json').exists(), f'Slice output already populated: {out}')
+    out.mkdir(parents=True, exist_ok=True)
+    libs = {}
+    for target in sorted(targets):
+        source = target_dir / target / 'release' / 'libcatbird_mls.a'
+        require(source.is_file(), f'Built static library missing for {target}: {source}')
+        relative = f'libs/{target}/libcatbird_mls.a'
+        destination = out / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        libs[target] = {'path': relative, 'sha256': sha(destination), 'size_bytes': destination.stat().st_size}
+    bindings = None
+    if with_bindings:
+        binding_dir = native / 'build/bindings'
+        require(sha(binding_dir / 'CatbirdMLS.swift') == inputs['committed_swift_sha256'],
+                'Generated Swift differs from committed paired bindings')
+        require(sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift') == inputs['committed_swift_sha256'],
+                'Committed Swift was replaced')
+        bindings = {}
+        for name in PAIRED_FILES:
+            source = binding_dir / name
+            require(source.is_file(), f'Generated binding file missing: {source}')
+            relative = f'bindings/{name}'
+            destination = out / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+            bindings[name] = {'path': relative, 'sha256': sha(destination), 'size_bytes': destination.stat().st_size}
+    manifest = {
+        'shard': shard,
+        'release_tag': inputs['release_tag'],
+        'sources': inputs['sources'],
+        **({'native_sdk_sources_sha256': inputs['native_sdk_sources_sha256']} if 'native_sdk_sources_sha256' in inputs else {}),
+        'source_fingerprint': inputs['source_fingerprint'],
+        'committed_swift_sha256': inputs['committed_swift_sha256'],
+        'cargo_lock_sha256': inputs['cargo_lock_sha256'],
+        'workflow_sha256': inputs['workflow_sha256'],
+        'rebuild_script_sha256': inputs['rebuild_script_sha256'],
+        'native_build_script_sha256': inputs['native_build_script_sha256'],
+        'features': features,
+        'build_env': build_env,
+        'toolchain': native_toolchain(),
+        'workflow_run': workflow_run_identity(),
+        'libs': libs,
+        'bindings': bindings,
+    }
+    save(out / 'slice-manifest.json', manifest)
+    return manifest
+
+
+def assemble(root, slices_dir):
+    support = root / 'release-support'
+    inputs = json.loads((support / 'inputs.json').read_text())
+    native = native_checkout(root)
+    verify_native_inputs_unchanged(root, inputs, native, require_fingerprint=True)
+    expected_features = parse_features()
+    expected_build_env = required_build_env()
+    expected_toolchain = native_toolchain()
+    expected_run = workflow_run_identity()
+
+    slices_root = Path(slices_dir)
+    manifest_paths = sorted(slices_root.glob('*/slice-manifest.json'))
+    require(manifest_paths, f'No slice manifests found under {slices_root}')
+
+    seen_shards = set()
+    collected_libs = {}
+    collected_bindings = None
+    verified_manifests = {}
+    for manifest_path in manifest_paths:
+        slice_root = manifest_path.parent
+        manifest = json.loads(manifest_path.read_text())
+        shard = manifest.get('shard', '')
+        require(re.fullmatch(r'[a-z0-9][a-z0-9-]*', shard), f'Invalid shard name in {manifest_path}')
+        require(shard not in seen_shards, f'Duplicate shard manifest: {shard}')
+        seen_shards.add(shard)
+        for field in ('release_tag', 'sources', 'source_fingerprint', 'committed_swift_sha256',
+                      'cargo_lock_sha256', 'workflow_sha256', 'rebuild_script_sha256', 'native_build_script_sha256'):
+            require(manifest.get(field) == inputs.get(field), f'Slice {shard} {field} mismatch')
+        require(manifest.get('native_sdk_sources_sha256') == inputs.get('native_sdk_sources_sha256'),
+                f'Slice {shard} native_sdk_sources_sha256 mismatch')
+        require(manifest.get('features') == expected_features, f'Slice {shard} features mismatch')
+        require(manifest.get('build_env') == expected_build_env, f'Slice {shard} build_env mismatch')
+        require(manifest.get('toolchain') == expected_toolchain, f'Slice {shard} toolchain mismatch')
+        require(manifest.get('workflow_run') == expected_run, f'Slice {shard} workflow_run mismatch')
+
+        libs = manifest.get('libs')
+        require(isinstance(libs, dict) and libs, f'Slice {shard} contains no libraries')
+        for target, meta in libs.items():
+            require(target in REQUIRED_TARGETS, f'Slice {shard} provided unsupported target: {target}')
+            require(target not in collected_libs, f'Duplicate target {target} across slices')
+            expected_rel = f'libs/{target}/libcatbird_mls.a'
+            require(meta.get('path') == expected_rel, f'Slice {shard} unexpected library path for {target}')
+            path = safe_slice_file(slice_root, expected_rel)
+            require(path.stat().st_size == meta.get('size_bytes'), f'Slice {shard} {target} size mismatch')
+            require(sha(path) == meta.get('sha256'), f'Slice {shard} {target} digest mismatch')
+            collected_libs[target] = path
+
+        bindings = manifest.get('bindings')
+        if bindings is not None:
+            require(collected_bindings is None, 'Multiple slices supplied generated bindings')
+            require(isinstance(bindings, dict) and set(bindings) == set(PAIRED_FILES),
+                    f'Slice {shard} supplied incomplete bindings')
+            collected_bindings = {}
+            for name in PAIRED_FILES:
+                meta = bindings[name]
+                expected_rel = f'bindings/{name}'
+                require(meta.get('path') == expected_rel, f'Slice {shard} unexpected binding path for {name}')
+                path = safe_slice_file(slice_root, expected_rel)
+                require(path.stat().st_size == meta.get('size_bytes'), f'Slice {shard} {name} size mismatch')
+                require(sha(path) == meta.get('sha256'), f'Slice {shard} {name} digest mismatch')
+                collected_bindings[name] = path
+            require(sha(collected_bindings['CatbirdMLS.swift']) == inputs['committed_swift_sha256'],
+                    'Generated Swift differs from committed paired bindings')
+        verified_manifests[shard] = manifest
+
+    missing_targets = sorted(set(REQUIRED_TARGETS) - set(collected_libs))
+    require(not missing_targets, f'Missing required Apple targets: {missing_targets}')
+    require(collected_bindings is not None, 'No slice supplied generated Swift bindings')
+
+    native_bindings = native / 'build/bindings'
+    native_bindings.mkdir(parents=True, exist_ok=True)
+    for name, src in collected_bindings.items():
+        shutil.copyfile(src, native_bindings / name)
+
+    staging_libs = native / 'build/libs'
+    if staging_libs.exists():
+        shutil.rmtree(staging_libs)
+    xcframework_cmd = ['xcodebuild', '-create-xcframework']
+    for variant, variant_targets in XCFRAMEWORK_VARIANTS:
+        variant_dir = staging_libs / variant
+        headers_dir = variant_dir / 'Headers'
+        headers_dir.mkdir(parents=True, exist_ok=True)
+        out_lib = variant_dir / 'libCatbirdMLSFFI.a'
+        if len(variant_targets) == 1:
+            shutil.copyfile(collected_libs[variant_targets[0]], out_lib)
+        else:
+            run('lipo', '-create', *(str(collected_libs[t]) for t in variant_targets), '-output', str(out_lib))
+        shutil.copyfile(native_bindings / 'CatbirdMLSFFI.h', headers_dir / 'CatbirdMLSFFI.h')
+        shutil.copyfile(native_bindings / 'CatbirdMLSFFI.modulemap', headers_dir / 'module.modulemap')
+        xcframework_cmd.extend(['-library', str(out_lib), '-headers', str(headers_dir)])
+
+    framework = root / 'Sources/CatbirdMLSFFI.xcframework'
+    require(not framework.exists(), f'Refusing to overwrite existing XCFramework: {framework}')
+    framework.parent.mkdir(parents=True, exist_ok=True)
+    xcframework_cmd.extend(['-output', str(framework)])
+    run(*xcframework_cmd)
+    normalize_xcframework_plist(framework / 'Info.plist')
+
+    library_hashes = {
+        str(p.relative_to(framework)): sha(p)
+        for p in sorted(framework.glob('*/libCatbirdMLSFFI.a'))
+    }
+    require(library_hashes, 'The built XCFramework contains no static libraries')
+    save(framework / 'labyrinth-space-protocol.json', {
+        'artifactScope': 'apple-all-targets',
+        'features': expected_features,
+        'generatedSwiftSHA256': sha(native_bindings / 'CatbirdMLS.swift'),
+        'librarySHA256': library_hashes,
+        'protocolVersion': SPACE_PROTOCOL_VERSION,
+        'sourceFingerprint': inputs['source_fingerprint'],
+    })
+
+    slices_support = support / 'slices'
+    slices_support.mkdir(exist_ok=True)
+    for shard, manifest in sorted(verified_manifests.items()):
+        save(slices_support / f'{shard}-manifest.json', manifest)
 
 
 def verify(root):
@@ -200,11 +484,22 @@ def provenance(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('phase', choices=('preflight', 'verify', 'local-manifest', 'provenance'))
+    parser.add_argument('phase', choices=('preflight', 'package-slice', 'assemble', 'verify', 'local-manifest', 'provenance'))
+    parser.add_argument('--shard')
+    parser.add_argument('--targets', nargs='+')
+    parser.add_argument('--output')
+    parser.add_argument('--with-bindings', action='store_true')
+    parser.add_argument('--slices-dir')
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     if args.phase == 'local-manifest':
         path = root / 'Package.swift'
         path.write_text(local_manifest(path.read_text()))
+    elif args.phase == 'package-slice':
+        require(args.shard and args.targets and args.output, 'package-slice requires --shard, --targets, and --output')
+        package_slice(root, args.shard, args.targets, Path(args.output), with_bindings=args.with_bindings)
+    elif args.phase == 'assemble':
+        require(args.slices_dir, 'assemble requires --slices-dir')
+        assemble(root, Path(args.slices_dir))
     else:
         {'preflight': preflight, 'verify': verify, 'provenance': provenance}[args.phase](root)
