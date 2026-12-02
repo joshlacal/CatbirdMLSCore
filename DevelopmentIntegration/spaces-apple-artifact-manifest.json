@@ -128,7 +128,7 @@
   },
   "identity": {
     "algorithm": "sha256",
-    "canonical_sha256": "8341c10e5c06ce617493d53eb692896c626d08d7728e77e2c4f2aa5dab2b6f8a"
+    "canonical_sha256": "fee6d4f7002a24541dff5929b8ae9265df99b074d2a5c58883444842fa0edf7c"
   },
   "interface": {
     "generated_swift": {
@@ -154,7 +154,7 @@
       "Petrel": "../../Petrel",
       "PetrelCatbird": "../../PetrelCatbird"
     },
-    "manifest_sha256": "29594a2874920fa89a6d7e26cb911b484b83bbf1eb54259e0abdd6a071857cab",
+    "manifest_sha256": "301142cfec56575c6cfc37759dd6935c4281c2ba2fae6e58ef190a2ce3463286",
     "path": ".."
   },
   "qualification": "reviewed-source",
@@ -162,7 +162,7 @@
   "scope": "apple-native-uniffi",
   "selected_inputs": {
     "path": "spaces-selected-inputs.json",
-    "sha256": "7195475a9d8d3a5091beddbf25e0315b3e39fd30ba0579e6a7bf0f429d014b6a"
+    "sha256": "805500b8989a20af60ba55c4ffb9a07ec4c32ad40052ac9f6a628626522ee9ad"
   },
   "source": {
     "bundle_sha256": "ead6f29c29372f413eb1db1d1588417e989741095281747e034c91e63cec3c69",
@@ -10330,7 +10330,7 @@
     "native_source_sha256": "d6d77fcc9f136079f23933ecba40fc99862f1a30efde09b449cd60c603cb1fcb",
     "repositories": {
       "Petrel": {
-        "commit": "1cb064054381bcae415280b6e4d0254e190aa21a",
+        "commit": "4d1ab9a18fc4b439fbc239d87d188369f6345d32",
         "path": "../../Petrel"
       },
       "Petrel-rust": {
@@ -10338,7 +10338,7 @@
         "path": "../../native-inputs/Petrel"
       },
       "PetrelCatbird": {
-        "commit": "b929839204949a1f287e4d608c8207577e54bbc9",
+        "commit": "5280de9b1fd6220d4432cd7771be0c44b93adcfa",
         "path": "../../PetrelCatbird"
       },
       "PetrelCatbird-rust": {
@@ -10397,8 +10397,8 @@
           "size_bytes": 2250
         },
         "blue/catbird/chat/blue.catbird.chat.authFull.json": {
-          "sha256": "4082c305fd4be83e6f9fce184274f84d2cc7be15f7ee5f5e89955cc0f032ff71",
-          "size_bytes": 2758
+          "sha256": "707591c356565222c7050d9305e265beac44fa496325d8c9c9cb075b9698c3cf",
+          "size_bytes": 3165
         },
         "blue/catbird/chat/blue.catbird.chat.cancelDirectRequestPreparation.json": {
           "sha256": "0e8acf35c6ecb315b00a9ea271ee0dfe8aa79d7b10f20bc2e01bc1c183d395b0",
@@ -10420,13 +10420,17 @@
           "sha256": "0c44bd3a2189d5969b3a86d67b9fa60a9950e4250d6969f51fbb5f527a98e288",
           "size_bytes": 3147
         },
+        "blue/catbird/chat/blue.catbird.chat.createInviteLink.json": {
+          "sha256": "d61cc918a2bc9c60f0694508a20c4cb58af4ceb4e799e4c92984d5683967ed0c",
+          "size_bytes": 3967
+        },
         "blue/catbird/chat/blue.catbird.chat.declaration.json": {
           "sha256": "99532fb6e3a2b52b7d34c568b15865b501d5b227947d655a6513734a0595ca92",
           "size_bytes": 1191
         },
         "blue/catbird/chat/blue.catbird.chat.defs.json": {
-          "sha256": "fa061b47c7591e9b2c36748e30000a995855382bc63e9c2f22e3ac5a0b9fd2c0",
-          "size_bytes": 247536
+          "sha256": "5468775fb3f8afdf9bc1de565e25b0150d3b2c4c04eb7890cd03d7a77904ae55",
+          "size_bytes": 281166
         },
         "blue/catbird/chat/blue.catbird.chat.device.json": {
           "sha256": "341762297606e8139481bee9db7de3bcf9817b6a3ca5a74edb1fe5c161bbef20",
@@ -10441,8 +10445,8 @@
           "size_bytes": 2318
         },
         "blue/catbird/chat/blue.catbird.chat.getConversationState.json": {
-          "sha256": "4add774a0390b28e02c51da4f24c67d1b9fc253bf723067371ce250527aa8db0",
-          "size_bytes": 5895
+          "sha256": "b0a3536e1ccf3a3d7477963c859321312772ae2f832cf38914d67d98617329c7",
+          "size_bytes": 6263
         },
         "blue/catbird/chat/blue.catbird.chat.getConversations.json": {
           "sha256": "3ff10d59bdd2e413cad99eceb38a00d9512f4612c7293219541aa322536f74ab",
@@ -10464,6 +10468,10 @@
           "sha256": "b9dbd68fa9a2a06fed77e5412e53a592e39fc53d4b4bbed1ac1b7e5cf33116f7",
           "size_bytes": 4644
         },
+        "blue/catbird/chat/blue.catbird.chat.getInviteLinkPreview.json": {
+          "sha256": "9b800a7750680e5e156f281238cc62bb28fc0bf4e6aef7f71a914a9175b4df05",
+          "size_bytes": 3588
+        },
         "blue/catbird/chat/blue.catbird.chat.getLeafRecoveryInbox.json": {
           "sha256": "1ab6cd69187ed9a53b058bd6f74c021cd0de2127a51bb8d67a05267fe71479f3",
           "size_bytes": 4515
@@ -10480,6 +10488,18 @@
           "sha256": "27be6e2cc6efdd43b811a836b282f644086891f6a3e1235646d86b84fc08d5ba",
           "size_bytes": 3847
         },
+        "blue/catbird/chat/blue.catbird.chat.listInviteLinks.json": {
+          "sha256": "ce01ef344829645fc00711a587d082b392a5cbb22a04cc69fea9d2523ae74e82",
+          "size_bytes": 2867
+        },
+        "blue/catbird/chat/blue.catbird.chat.listJoinRequests.json": {
+          "sha256": "5f937746fe8eb52c0c448959eb343aac849e47c696e3760e66ca6dccad6e5291",
+          "size_bytes": 2771
+        },
+        "blue/catbird/chat/blue.catbird.chat.listOwnJoinRequests.json": {
+          "sha256": "d5f321fc6557c4259166340cc056c4350dedecf9e65604c65ab651d993fda845",
+          "size_bytes": 2521
+        },
         "blue/catbird/chat/blue.catbird.chat.prepareDirectRequest.json": {
           "sha256": "8f812b8123284744927195d3dd0224cab3bf458db6b92337c57e99f7579ed4aa",
           "size_bytes": 2885
@@ -10495,6 +10515,10 @@
         "blue/catbird/chat/blue.catbird.chat.publishTyping.json": {
           "sha256": "8e26c2414bd80f8b0b8ea5bfa9306b29ae35ca490324e2a7c58c6c4aa88ad637",
           "size_bytes": 1877
+        },
+        "blue/catbird/chat/blue.catbird.chat.redeemInviteLink.json": {
+          "sha256": "c6e9b8e5e2a9f4c697bd60593bf24e9c4e4322e4a49ec403b6972b37ae9d1ef7",
+          "size_bytes": 5353
         },
         "blue/catbird/chat/blue.catbird.chat.registerPushGateway.json": {
           "sha256": "14cd78138046c7c9f1006d87197dbd5317a18bd8daf25cd934a2ace3fa7341cb",
@@ -10528,9 +10552,17 @@
           "sha256": "354b0b3b6b60b62e0f9a79dc1d675ddd1750ae47542a17d0c330b248b77790bd",
           "size_bytes": 2567
         },
+        "blue/catbird/chat/blue.catbird.chat.resolveJoinRequest.json": {
+          "sha256": "11f99771a49a5a93d857074662fb3bd4a5216714453b4c97541d918cd1b95828",
+          "size_bytes": 4376
+        },
         "blue/catbird/chat/blue.catbird.chat.revokeDevice.json": {
           "sha256": "76e3bbbdab8ef327eb4247b35f7c58eae1ed96cc8c30ecfed4eb0df4e9348e6b",
           "size_bytes": 2251
+        },
+        "blue/catbird/chat/blue.catbird.chat.revokeInviteLink.json": {
+          "sha256": "5a72adc65e21a6fcb43214774964bd78e5c26d18c6dfa885fba281b8142bea21",
+          "size_bytes": 3072
         },
         "blue/catbird/chat/blue.catbird.chat.sendMessage.json": {
           "sha256": "f217fe4c9a87ac2b10b38cf112e597921cefe59b7394be45afa8043423efcb90",
@@ -10543,6 +10575,10 @@
         "blue/catbird/chat/blue.catbird.chat.subscribeEvents.json": {
           "sha256": "de51ae09a658ca3078a1689a1e3cca7b41b270eb4cf20dc69b57f1ff6a1565d8",
           "size_bytes": 2037
+        },
+        "blue/catbird/chat/blue.catbird.chat.withdrawJoinRequest.json": {
+          "sha256": "d881133397dd6ef4dbc32ffcd935be7291d5464202c8aa0428d18bb6f44d2f99",
+          "size_bytes": 2539
         },
         "blue/catbird/circle/blue.catbird.circle.activateCircle.json": {
           "sha256": "bd14567515f6119987c1c324aae0a55625e36ee8f0607e159dbecc9452880655",
@@ -10768,6 +10804,10 @@
           "sha256": "25390c387b96ba56fd46288d61cf0c63f0d17f36f9fcf3a68045e52bb620e4c5",
           "size_bytes": 1343
         },
+        "blue/catbird/labyrinth/blue.catbird.labyrinth.inviteLinkSecret.json": {
+          "sha256": "11b446082817d9288ab608d2f2d7f362f4f3d6c4f020106cd687d3181676afac",
+          "size_bytes": 1392
+        },
         "blue/catbird/labyrinth/blue.catbird.labyrinth.labyrinthRelay.json": {
           "sha256": "67cfcaa9edce59dabe5103bfeaeecf2614dbedb64eac2292c23122609575d630",
           "size_bytes": 4579
@@ -10817,8 +10857,8 @@
           "size_bytes": 1576
         },
         "blue/catbird/labyrinth/blue.catbird.labyrinth.mailbox.json": {
-          "sha256": "a985e5eee502f796cdba7fc77f97d5f6967360e46584934fb22104d7bbd608f5",
-          "size_bytes": 737
+          "sha256": "4edd50009d6f37f01721ca08b70673d3e467df011c9718b6e44edea830eeeff3",
+          "size_bytes": 788
         },
         "blue/catbird/labyrinth/blue.catbird.labyrinth.mailboxKeys.json": {
           "sha256": "2b139b13573bdba682d9df200276cb39702e810d6f7ebf464b3ebbb0d1ec3efe",
@@ -10845,8 +10885,8 @@
           "size_bytes": 1601
         },
         "blue/catbird/labyrinth/blue.catbird.labyrinth.purgeMailbox.json": {
-          "sha256": "418dd17b6b8cf6c829df44a48e0c15efc6adb454777f4e4749cb515983866d28",
-          "size_bytes": 1367
+          "sha256": "b0625d54c73e49279e14786fdb1909e4a227bff932db42b931dcf359d8b07bb3",
+          "size_bytes": 2089
         },
         "blue/catbird/labyrinth/blue.catbird.labyrinth.putAttachmentRef.json": {
           "sha256": "a815bb0aaa77c28962cdc1440f157b796a0432de9fb9a2e0f09605c37e9ee35e",
@@ -10953,8 +10993,8 @@
           "size_bytes": 4646
         },
         "blue/catbird/push/blue.catbird.push.deliver.json": {
-          "sha256": "c7ce8a86b9ecce3c270f97668aa2aa99b3446ec360df83e7232dd4a05c9ebdd5",
-          "size_bytes": 2728
+          "sha256": "a408615900fa1d201458ae20f97d71c9edd603277cedfdd7b7f6a2dfb39da641",
+          "size_bytes": 2815
         },
         "blue/catbird/push/blue.catbird.push.registerKey.json": {
           "sha256": "6a71000c67a2c355996e083565a8bdc7a45993111141962ca1f4fba01541a728",
@@ -11234,7 +11274,7 @@
         }
       },
       "root": "../../PetrelCatbird/lexicons",
-      "sha256": "47dc2bd291311742b3af8a7287ed4342ae028406065f3e0c68e014f7e7262f00"
+      "sha256": "d7fd9dfb016e0d709ac63125e7cbe5f58ec6e383901038ef0366b90ced1331cb"
     }
   }
 }

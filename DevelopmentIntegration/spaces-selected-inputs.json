@@ -10,14 +10,14 @@
     {
       "path": "Petrel",
       "repository": "Petrel",
-      "source_git_head": "1cb064054381bcae415280b6e4d0254e190aa21a",
-      "source_jj_commit": "1cb064054381bcae415280b6e4d0254e190aa21a"
+      "source_git_head": "4d1ab9a18fc4b439fbc239d87d188369f6345d32",
+      "source_jj_commit": "4d1ab9a18fc4b439fbc239d87d188369f6345d32"
     },
     {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "b929839204949a1f287e4d608c8207577e54bbc9",
-      "source_jj_commit": "b929839204949a1f287e4d608c8207577e54bbc9"
+      "source_git_head": "5280de9b1fd6220d4432cd7771be0c44b93adcfa",
+      "source_jj_commit": "5280de9b1fd6220d4432cd7771be0c44b93adcfa"
     },
     {
       "path": "native-inputs/catbird-atproto",
