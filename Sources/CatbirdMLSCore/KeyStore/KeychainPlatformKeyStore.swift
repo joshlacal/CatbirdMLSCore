@@ -346,6 +346,14 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
     }
   }
 
+  /// Removes only the cached short-lived `chat-dpop` token for `accountDidHash`, keeping all keys intact.
+  public func deleteCachedChatDpopToken(accountDidHash: String) throws {
+    try Self.mapCallbackError {
+      try Self.validateDidHash(accountDidHash)
+      deleteAccountItem(account: Self.chatDpopAccount(for: accountDidHash.lowercased()))
+    }
+  }
+
   // MARK: - Sealed push wake keys
 
   /// Stores the account's `pushKey` and the `kid -> account DID` index entry, replacing

@@ -791,6 +791,110 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     }.value
   }
 
+  func testLocalStateFormatVersion2AutoWipePreservesKeychainAndNestSession() async throws {
+    let root = tempRoot!
+    let targetDid = "did:plc:pq0010upgradeuseraaaaaaaa"
+    let siblingDid = "did:plc:pq0010siblinguserbbbbbbbb"
+    let deviceId = UUID().uuidString.lowercased()
+    let targetHash = try MLSAppGroupStorage.accountDidHash(for: targetDid)
+
+    let mlsDir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: root)
+    try FileManager.default.createDirectory(at: mlsDir, withIntermediateDirectories: true)
+
+    let targetDB = try MLSAppGroupStorage.databaseURL(storageRoot: root, accountDid: targetDid)
+    let siblingDB = try MLSAppGroupStorage.databaseURL(storageRoot: root, accountDid: siblingDid)
+
+    let backend = RecordingKeychainBackend()
+    let mlsService = "blue.catbird.mls.test.\(UUID().uuidString)"
+    let nestAuthService = "blue.catbird.auth.nest.test.\(UUID().uuidString)"
+    let keystore = KeychainPlatformKeyStore(service: mlsService, backend: backend)
+
+    // Seed a simulated ATProto / nest gateway session in Keychain to prove MLS reset never touches it.
+    let nestSessionToken = Data("nest-gateway-session-live-token".utf8)
+    XCTAssertEqual(
+      backend.add([
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: nestAuthService,
+        kSecAttrAccount as String: targetDid,
+        kSecValueData as String: nestSessionToken,
+      ]),
+      errSecSuccess
+    )
+
+    // Seed legacy 0x004D DB + SQLite sidecars for targetDid alongside a sibling account's DB.
+    let originalDbKey = try keystore.loadOrCreateDbKey(accountDidHash: targetHash)
+    let signerSeed = Data(repeating: 0x42, count: 32)
+    try keystore.storeSignatureKeypair(keyId: "mls-signer:\(targetHash)", keypairBytes: signerSeed)
+    try keystore.storeCachedChatDpopToken(
+      accountDidHash: targetHash,
+      token: "stale-0x004d-dpop-token",
+      expiresAtMs: Int64(Date().timeIntervalSince1970 * 1000) + 3_600_000
+    )
+
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+      try Data("legacy-0x004d-artifact".utf8).write(to: URL(fileURLWithPath: targetDB.path + suffix))
+      try Data("sibling-keep".utf8).write(to: URL(fileURLWithPath: siblingDB.path + suffix))
+    }
+
+    let removed = try MLSAppGroupStorage.wipeUnsupportedAccountDatabase(
+      storageRoot: root,
+      accountDid: targetDid,
+      keystore: keystore
+    )
+    XCTAssertEqual(
+      removed,
+      [
+        "\(targetHash).db",
+        "\(targetHash).db-journal",
+        "\(targetHash).db-shm",
+        "\(targetHash).db-wal",
+      ]
+    )
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+      XCTAssertFalse(FileManager.default.fileExists(atPath: targetDB.path + suffix))
+      XCTAssertTrue(FileManager.default.fileExists(atPath: siblingDB.path + suffix))
+    }
+
+    // Stale cached chat DPoP token cleared, while DB key, Ed25519 signer, and nest session survive!
+    XCTAssertNil(try keystore.loadCachedChatDpopToken(accountDidHash: targetHash))
+    XCTAssertEqual(try keystore.loadOrCreateDbKey(accountDidHash: targetHash), originalDbKey)
+    XCTAssertEqual(try keystore.loadSignatureKeypair(keyId: "mls-signer:\(targetHash)"), signerSeed)
+    let (nestStatus, nestObj) = backend.copyMatching([
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: nestAuthService,
+      kSecAttrAccount as String: targetDid,
+    ])
+    XCTAssertEqual(nestStatus, errSecSuccess)
+    XCTAssertEqual(nestObj as? Data, nestSessionToken)
+
+    // Clean re-open and 0x0010 enrollment succeeds on the wiped account.
+    let network = NativeArchiveMockNetwork()
+    let transport = PetrelPlatformTransport(
+      homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
+      homeDsDid: NativeArchiveMockNetwork.dsDid,
+      ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: targetDid)),
+      actorDeviceId: deviceId,
+      httpOverride: { req in network.handle(req) }
+    )
+    let config = CatbirdMlsClientConfig(
+      storageRoot: root.path,
+      accountDid: targetDid,
+      deviceId: deviceId,
+      homeDsDid: NativeArchiveMockNetwork.dsDid,
+      homeDsEndpoint: NativeArchiveMockNetwork.dsEndpoint,
+      pdsEndpoint: NativeArchiveMockNetwork.pdsEndpoint(for: targetDid)
+    )
+    let coordinator = try await MLSClientCoordinator.open(
+      config: config,
+      keystore: keystore,
+      transport: transport,
+      wipeUnsupportedLocalState: true
+    )
+    let receipt = try await coordinator.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
+    XCTAssertEqual(receipt.accountDid, targetDid)
+    await coordinator.close()
+  }
+
   private func openFileDescriptorPaths(matching targetPath: String) -> [String] {
     var matches: [String] = []
     for fd in 0..<1024 {

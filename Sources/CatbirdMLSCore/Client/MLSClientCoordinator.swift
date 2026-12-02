@@ -184,6 +184,53 @@ public enum MLSAppGroupStorage {
     return mlsDirectoryURL(storageRoot: storageRoot).appendingPathComponent("\(hash).db")
   }
 
+  /// Removes `<accountDidHash>.db` and its SQLite sidecars (`-wal`, `-shm`, `-journal`, and
+  /// `<accountDidHash>.db.*`) when `CatbirdMlsClient.open` reports `MlsError.LocalStateFormatUnsupported`
+  /// (such as upgrading from pre-0.10 `0x004D` format version 1 to OpenMLS 0.10 `0x0010` format
+  /// version 2 / `2026-12-pq0010`), plus any stale cached chat DPoP token when `keystore` is supplied.
+  ///
+  /// Preserves Keychain database encryption keys, Ed25519 device signing keys, Labyrinth recovery
+  /// keys, device IDs, other accounts' `.db` files, and all ATProto/`nest` sessions.
+  @discardableResult
+  public static func wipeUnsupportedAccountDatabase(
+    storageRoot: URL,
+    accountDid: String,
+    keystore: (any PlatformKeyStore)? = nil
+  ) throws -> [String] {
+    let didHash = try accountDidHash(for: accountDid)
+    let mlsDir = mlsDirectoryURL(storageRoot: storageRoot)
+    let dbURL = mlsDir.appendingPathComponent("\(didHash).db")
+    let fm = FileManager.default
+    var removed: Set<String> = []
+
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+      let path = dbURL.path + suffix
+      if fm.fileExists(atPath: path) {
+        try fm.removeItem(atPath: path)
+        removed.insert(URL(fileURLWithPath: path).lastPathComponent)
+      }
+    }
+
+    let prefix = "\(didHash).db"
+    if let entries = try? fm.contentsOfDirectory(at: mlsDir, includingPropertiesForKeys: nil) {
+      for entry in entries where entry.lastPathComponent == prefix
+        || entry.lastPathComponent.hasPrefix(prefix + "-")
+        || entry.lastPathComponent.hasPrefix(prefix + ".")
+      {
+        if (try? fm.removeItem(at: entry)) != nil {
+          removed.insert(entry.lastPathComponent)
+        }
+      }
+    }
+
+    if let keychainStore = keystore as? KeychainPlatformKeyStore {
+      try? keychainStore.deleteCachedChatDpopToken(accountDidHash: didHash)
+    } else {
+      try? keystore?.storeCachedChatDpopToken(accountDidHash: didHash, token: "", expiresAtMs: 0)
+    }
+    return removed.sorted()
+  }
+
   /// Wipe pre-cutover `.sqlite`, `.lease`, and `accounts.json` artifacts and enforce `A-7`/`I8` attributes.
   @discardableResult
   public static func prepareStorageRoot(_ storageRoot: URL) throws -> PreCutoverWipeReport {
@@ -704,6 +751,7 @@ public final class MLSClientCoordinator {
   public let accountDidHash: String
   public let storageRootURL: URL
   public let preCutoverWipeReport: PreCutoverWipeReport
+  public let localStateWasReset: Bool
 
   public private(set) var darwinWakeupCount: Int = 0
   public private(set) var changeRevision: UInt64 = 0
@@ -732,7 +780,8 @@ public final class MLSClientCoordinator {
   nonisolated public static func open(
     config: CatbirdMlsClientConfig,
     keystore: PlatformKeyStore,
-    transport: PlatformTransport
+    transport: PlatformTransport,
+    wipeUnsupportedLocalState: Bool = false
   ) async throws -> MLSClientCoordinator {
     let canonicalDid = try MLSAppGroupStorage.canonicalizeAccountDid(config.accountDid)
     let storageRootURL = URL(fileURLWithPath: config.storageRoot, isDirectory: true)
@@ -745,21 +794,42 @@ public final class MLSClientCoordinator {
     }
 
     let safeTransport = UniFFINonThrowingPlatformTransportProxy(inner: transport)
-    let (openedClient, combinedRemoved): (CatbirdMlsClient, [String]) = try await withCheckedThrowingContinuation { continuation in
+    let (openedClient, combinedRemoved, didResetLocalState): (CatbirdMlsClient, [String], Bool) = try await withCheckedThrowingContinuation { continuation in
       Self.ffiDispatchQueue.async {
         continuation.resume(with: Result {
           let preWipe = try MLSAppGroupStorage.prepareStorageRoot(storageRootURL)
-          let client = try CatbirdMlsClient.open(
-            config: normalizedConfig,
-            keystore: keystore,
-            transport: safeTransport,
-            observer: bridge
-          )
+          let client: CatbirdMlsClient
+          var resetFiles: [String] = []
+          var didReset = false
+          do {
+            client = try CatbirdMlsClient.open(
+              config: normalizedConfig,
+              keystore: keystore,
+              transport: safeTransport,
+              observer: bridge
+            )
+          } catch let formatError as CatbirdMLS.MlsError where wipeUnsupportedLocalState {
+            guard case .LocalStateFormatUnsupported = formatError else {
+              throw formatError
+            }
+            resetFiles = try MLSAppGroupStorage.wipeUnsupportedAccountDatabase(
+              storageRoot: storageRootURL,
+              accountDid: canonicalDid,
+              keystore: keystore
+            )
+            didReset = true
+            client = try CatbirdMlsClient.open(
+              config: normalizedConfig,
+              keystore: keystore,
+              transport: safeTransport,
+              observer: bridge
+            )
+          }
           let mlsDir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
           try MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: mlsDir)
           let sdkWipe = client.preCutoverWipeReport()
-          let merged = Array(Set(preWipe.removedFiles + sdkWipe.removedFiles)).sorted()
-          return (client, merged)
+          let merged = Array(Set(preWipe.removedFiles + sdkWipe.removedFiles + resetFiles)).sorted()
+          return (client, merged, didReset)
         })
       }
     }
@@ -771,6 +841,7 @@ public final class MLSClientCoordinator {
         petrelTransport: petrelTransport,
         storageRootURL: storageRootURL,
         preCutoverWipeReport: PreCutoverWipeReport(removedFiles: combinedRemoved),
+        localStateWasReset: didResetLocalState,
         observerBridge: bridge
       )
       deferredBox.setCoordinator(coordinator)
@@ -783,12 +854,14 @@ public final class MLSClientCoordinator {
     petrelTransport: PetrelPlatformTransport?,
     storageRootURL: URL,
     preCutoverWipeReport: PreCutoverWipeReport,
+    localStateWasReset: Bool = false,
     observerBridge: CoordinatorObserverBridge
   ) {
     self.accountDid = openedClient.accountDid()
     self.accountDidHash = openedClient.accountDidHash()
     self.storageRootURL = storageRootURL
     self.preCutoverWipeReport = preCutoverWipeReport
+    self.localStateWasReset = localStateWasReset
     self.client = openedClient
     self.petrelTransport = petrelTransport
     self.observerBridge = observerBridge

@@ -1610,7 +1610,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
         "requesterDid": invitee, "requesterDeviceId": inviteeDevice,
         "requesterKeyId": body["keyId"] ?? NSNull(), "requesterAuthGeneration": body["authGeneration"] ?? NSNull(),
         "keyPackageRef": keyPackage["keyPackageRef"] ?? NSNull(),
-        "cipherSuite": "MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519",
+        "cipherSuite": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
         "purpose": "leafRecovery", "status": "active", "expiresAt": expiresAt, "keyPackage": keyPackage,
       ] as JSON,
     ]
