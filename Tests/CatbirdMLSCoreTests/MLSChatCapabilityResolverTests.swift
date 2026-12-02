@@ -14,6 +14,7 @@ struct MLSChatCapabilityResolverTests {
     private let lock = NSLock()
     var document: Result<DIDDocument, Error>
     var declaration: Result<MLSChatDeclarationState, Error> = .success(.valid)
+    var declarationDetailsResult: Result<MLSChatDeclarationDetails, Error>?
     var devices: Result<Int, Error> = .success(1)
     private(set) var documentReads = 0
 
@@ -33,6 +34,18 @@ struct MLSChatCapabilityResolverTests {
     func declarationState(for did: String, pds: URL) async throws -> MLSChatDeclarationState {
       #expect(pds.absoluteString == MLSChatCapabilityResolverTests.pds)
       return try lock.withLock { try declaration.get() }
+    }
+
+    func declarationDetails(for did: String, pds: URL) async throws -> MLSChatDeclarationDetails {
+      #expect(pds.absoluteString == MLSChatCapabilityResolverTests.pds)
+      if let explicit = lock.withLock({ declarationDetailsResult }) {
+        return try explicit.get()
+      }
+      switch try await declarationState(for: did, pds: pds) {
+      case .valid: return .valid(allowIncoming: .all)
+      case .missing: return .missing
+      case .invalid: return .invalid
+      }
     }
 
     func deviceRecordCount(for did: String, pds: URL) async throws -> Int {
@@ -195,5 +208,46 @@ struct MLSChatCapabilityResolverTests {
 
   @Test func defaultTTLIsShort() {
     #expect(MLSChatCapabilityResolver.defaultTTL <= 300)
+  }
+
+  // MARK: - allowIncoming policy (Smart Split 2a)
+
+  @Test func capabilityInfoCachesAllowIncomingPolicyAcrossAllVariants() async {
+    for policy in MLSChatAllowIncomingPolicy.allCases {
+      let clock = Clock()
+      let source = FakeSource(document: .success(Self.document(kem: Self.kemKey)))
+      source.set { $0.declarationDetailsResult = .success(.valid(allowIncoming: policy)) }
+      let resolver = MLSChatCapabilityResolver(source: source, ttl: 60, now: { clock.now })
+
+      let first = await resolver.capabilityInfo(for: Self.did)
+      #expect(first == MLSChatCapabilityInfo(capability: .capable, allowIncoming: policy))
+      #expect(first.isCapable)
+
+      // Within TTL, policy is served from cache without re-reading.
+      source.set { $0.declarationDetailsResult = .success(.valid(allowIncoming: .none)) }
+      clock.advance(30)
+      let cached = await resolver.capabilityInfo(for: Self.did)
+      #expect(cached == first)
+      #expect(source.documentReads == 1)
+    }
+  }
+
+  @Test func capabilityInfoReturnsNilPolicyWhenDeclarationMissingOrInvalid() async {
+    let source = FakeSource(document: .success(Self.document(kem: Self.kemKey)))
+    source.set { $0.declarationDetailsResult = .success(.invalid) }
+    let resolver = MLSChatCapabilityResolver(source: source, ttl: 60)
+    let info = await resolver.capabilityInfo(for: Self.did)
+    #expect(info == MLSChatCapabilityInfo(capability: .incapable(.invalidDeclaration), allowIncoming: nil))
+  }
+
+  @Test func capabilityInfosBatchesMultipleDIDs() async {
+    let source = FakeSource(document: .success(Self.document(kem: Self.kemKey)))
+    source.set { $0.declarationDetailsResult = .success(.valid(allowIncoming: .following)) }
+    let resolver = MLSChatCapabilityResolver(source: source, ttl: 60)
+    let infos = await resolver.capabilityInfos(for: [Self.did, "invalid-did"])
+    #expect(infos[Self.did] == MLSChatCapabilityInfo(capability: .capable, allowIncoming: .following))
+    #expect(
+      infos["invalid-did"]
+        == MLSChatCapabilityInfo(capability: .incapable(.invalidDIDDocument), allowIncoming: nil))
   }
 }

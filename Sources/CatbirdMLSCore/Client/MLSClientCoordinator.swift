@@ -61,6 +61,18 @@ extension OtcInitiatedPairing: @unchecked Sendable {}
 extension OtcPairingPollOutcome: @unchecked Sendable {}
 extension LabyrinthRecoveryPresence: @unchecked Sendable {}
 extension LabyrinthRecoveryMethodInfo: @unchecked Sendable {}
+extension InviteLinkMode: @unchecked Sendable {}
+extension InviteLinkModeDto: @unchecked Sendable {}
+extension InviteLinkPreviewPlaintext: @unchecked Sendable {}
+extension ParsedInviteLinkDto: @unchecked Sendable {}
+extension CreateInviteLinkInput: @unchecked Sendable {}
+extension InviteLinkInfo: @unchecked Sendable {}
+extension InviteLinkPreviewInfo: @unchecked Sendable {}
+extension RedeemInviteLinkOutcomeDto: @unchecked Sendable {}
+extension JoinRequestInfo: @unchecked Sendable {}
+extension OwnJoinRequestInfo: @unchecked Sendable {}
+extension RedeemInviteLinkResult: @unchecked Sendable {}
+extension ResolveJoinRequestResult: @unchecked Sendable {}
 
 /// Aggregated result of restoring archived history across all active and OwnerMailbox threads.
 public struct RestoreAllHistoryReport: Equatable, Sendable {
@@ -95,7 +107,7 @@ public enum MLSAppGroupStorage {
     "repo:blue.catbird.labyrinth.mailboxKeys",
     "repo:blue.catbird.chat.device?action=create",
     "repo:blue.catbird.chat.deviceRevocation?action=create",
-    "space:blue.catbird.labyrinth.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.circleOwnerState&collection=blue.catbird.labyrinth.device&collection=blue.catbird.labyrinth.epoch&collection=blue.catbird.labyrinth.epochMember&collection=blue.catbird.labyrinth.otcSession&collection=blue.catbird.labyrinth.ownerBatch&collection=blue.catbird.labyrinth.readState&collection=blue.catbird.labyrinth.virtualDevice&manage=create&manage=delete",
+    "space:blue.catbird.labyrinth.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.circleOwnerState&collection=blue.catbird.labyrinth.device&collection=blue.catbird.labyrinth.epoch&collection=blue.catbird.labyrinth.epochMember&collection=blue.catbird.labyrinth.inviteLinkSecret&collection=blue.catbird.labyrinth.otcSession&collection=blue.catbird.labyrinth.ownerBatch&collection=blue.catbird.labyrinth.readState&collection=blue.catbird.labyrinth.virtualDevice&manage=create&manage=delete",
     "space:blue.catbird.labyrinth.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.authorRedaction&collection=blue.catbird.labyrinth.batch&collection=blue.catbird.labyrinth.mek",
   ]
 
@@ -1736,6 +1748,109 @@ public final class MLSClientCoordinator {
     let c = client
     return try await runOffMain {
       try c.listCircleOwnerStates()
+    }
+  }
+
+  // MARK: - Group Invite Links & Join Requests (`Spec §5.1–§5.6`, `D1`, `O8`)
+
+  nonisolated public static func parseInviteLinkUrl(
+    _ rawUrlOrFragment: String
+  ) throws -> ParsedInviteLinkDto {
+    try CatbirdMLS.parseInviteLinkUrl(rawUrlOrFragment: rawUrlOrFragment)
+  }
+
+  public func createInviteLink(
+    _ input: CreateInviteLinkInput
+  ) async throws -> InviteLinkInfo {
+    let c = client
+    return try await runOffMain {
+      try c.createInviteLink(input: input)
+    }
+  }
+
+  public func revokeInviteLink(
+    conversationId: String,
+    inviteLinkId: String
+  ) async throws {
+    let c = client
+    try await runOffMain {
+      try c.revokeInviteLink(conversationId: conversationId, inviteLinkId: inviteLinkId)
+    }
+  }
+
+  public func previewInviteLink(
+    _ rawUrlOrFragment: String
+  ) async throws -> InviteLinkPreviewInfo {
+    let c = client
+    return try await runOffMain {
+      try c.previewInviteLink(rawUrlOrFragment: rawUrlOrFragment)
+    }
+  }
+
+  public func listInviteLinks(
+    conversationId: String,
+    includeRevoked: Bool = false
+  ) async throws -> [InviteLinkInfo] {
+    let c = client
+    return try await runOffMain {
+      try c.listInviteLinks(conversationId: conversationId, includeRevoked: includeRevoked)
+    }
+  }
+
+  public func redeemInviteLink(
+    _ rawUrlOrFragment: String
+  ) async throws -> RedeemInviteLinkResult {
+    let c = client
+    return try await runOffMain {
+      try c.redeemInviteLink(rawUrlOrFragment: rawUrlOrFragment)
+    }
+  }
+
+  public func resolveJoinRequest(
+    conversationId: String,
+    joinRequestId: String,
+    approve: Bool
+  ) async throws -> ResolveJoinRequestResult {
+    let c = client
+    return try await runOffMain {
+      try c.resolveJoinRequest(
+        conversationId: conversationId,
+        joinRequestId: joinRequestId,
+        approve: approve
+      )
+    }
+  }
+
+  public func withdrawJoinRequest(
+    conversationId: String,
+    sequencerDid: String,
+    joinRequestId: String
+  ) async throws -> OwnJoinRequestInfo {
+    let c = client
+    return try await runOffMain {
+      try c.withdrawJoinRequest(
+        conversationId: conversationId,
+        sequencerDid: sequencerDid,
+        joinRequestId: joinRequestId
+      )
+    }
+  }
+
+  public func listJoinRequests(
+    conversationId: String
+  ) async throws -> [JoinRequestInfo] {
+    let c = client
+    return try await runOffMain {
+      try c.listJoinRequests(conversationId: conversationId)
+    }
+  }
+
+  public func listOwnJoinRequests(
+    includeResolved: Bool = false
+  ) async throws -> [OwnJoinRequestInfo] {
+    let c = client
+    return try await runOffMain {
+      try c.listOwnJoinRequests(includeResolved: includeResolved)
     }
   }
 
