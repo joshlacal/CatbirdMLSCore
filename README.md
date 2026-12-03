@@ -2,7 +2,7 @@
 
 Thin Swift package over the Rust `catbird-mls` SDK, shared by the Catbird app and its Notification Service Extension (NSE). Rust owns MLS state, SQLCipher storage, sync and Labyrinth backup. This package supplies the Apple side: Keychain storage, App Group paths, the Petrel-backed network transport, NSE push processing and Darwin wake-ups. There is no GRDB layer.
 
-> **Branch status (2026-11-08).** Bookmark `clean-slate-2026-10-31` (`ad63968c` in this repo) remains the last sealed state. The unsealed Task 4 R4 artifact candidate rebuilds the generated interface and all-target Apple XCFramework from exact `catbird-mls@085e8a7435c2b1c61189040e626b680f7572559f` (R4 signed Space denial), `catbird-atproto@49c6fdb00671ffe96e58e3b5ebec7d5e6532f51f`, `labyrinth@f771b9c26558ce6a39ed87c657dc8bd6e331d94a`, `Petrel@f381cb844d33d76ad7ca948698480d381712304b` and `PetrelCatbird@e782e46ca8489c881517186fe0bf1a9c35c99634`. `DevelopmentIntegration/spaces-apple-artifact-manifest.json` is the verified schema-2 receipt (identity `595a2c0aaa3969a2744e1bb69fb76f091742c186a1384cd6ead7b03644faf304`). This candidate awaits independent R4 review and is neither sealed nor release-qualified; rebuild after any source change.
+> **Release status (`v1.5.29`, 2026-12-03).** `main` ships the release-qualified `v1.5.29` Apple `CatbirdMLSFFI.xcframework` built across the 4-shard macOS CI matrix and verified by `DevelopmentIntegration/spaces-apple-artifact-manifest.json`. It includes OpenMLS `0.10.0-rc.1` hybrid post-quantum suite `0x0010` (`MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`), Labyrinth Space history backup & guided recovery (`#39`), named-account logout pin alignment (`#41`), and encrypted group invite-link & join-request APIs (`createInviteLink`, `listInviteLinks`, `previewInviteLink`, `redeemInviteLink`, `revokeInviteLink`, `resolveJoinRequest`, `withdrawJoinRequest`, `listJoinRequests`, `listOwnJoinRequests` in `#42`).
 
 ## Documentation
 
@@ -34,7 +34,7 @@ Spaces-backed chat needs the OAuth scopes in `MLSAppGroupStorage.requiredSpacesS
 
 ## Building
 
-`Package.swift` uses the sibling `Petrel` and `PetrelCatbird` checkouts when they exist and selects `Sources/CatbirdMLSFFI.xcframework` when its protocol marker is valid. Set `CATBIRD_MLS_LOCAL_INTEGRATION=0` to force the pinned remote revisions and the public `v1.5.21` binary instead. That binary does **not** match the checked-in `Sources/CatbirdMLS/CatbirdMLS.swift` interface, so on this branch a working build needs a locally rebuilt framework.
+`Package.swift` uses the sibling `Petrel` and `PetrelCatbird` checkouts when they exist and selects `Sources/CatbirdMLSFFI.xcframework` when its protocol marker is valid. Set `CATBIRD_MLS_LOCAL_INTEGRATION=0` to resolve the pinned remote Swift packages and the published `v1.5.29` XCFramework release verified against `Sources/CatbirdMLS/CatbirdMLS.swift` and `DevelopmentIntegration/spaces-apple-artifact-manifest.json`.
 
 ```sh
 # Rebuild from sibling catbird-mls, catbird-atproto and Labyrinth sources (all Apple targets)
