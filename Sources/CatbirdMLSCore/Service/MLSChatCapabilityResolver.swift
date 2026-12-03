@@ -44,9 +44,37 @@ public enum MLSChatCapability: Sendable, Equatable {
   }
 }
 
+/// Parsed `blue.catbird.chat.declaration.allowIncoming` policy (`2a`).
+public enum MLSChatAllowIncomingPolicy: String, Sendable, Equatable, CaseIterable, Codable {
+  case all
+  case following
+  case none
+}
+
+/// Full cached capability and incoming-invite policy result for viewer-aware Smart Split (`2a`).
+public struct MLSChatCapabilityInfo: Sendable, Equatable {
+  public let capability: MLSChatCapability
+  public let allowIncoming: MLSChatAllowIncomingPolicy?
+
+  public init(capability: MLSChatCapability, allowIncoming: MLSChatAllowIncomingPolicy?) {
+    self.capability = capability
+    self.allowIncoming = allowIncoming
+  }
+
+  public var isCapable: Bool { capability.isCapable }
+}
+
 /// The state of an account's `blue.catbird.chat.declaration/self` record.
 public enum MLSChatDeclarationState: Sendable, Equatable {
   case valid
+  case missing
+  case invalid
+}
+
+/// Detailed state of an account's `blue.catbird.chat.declaration/self` record including its parsed
+/// `allowIncoming` policy.
+public enum MLSChatDeclarationDetails: Sendable, Equatable {
+  case valid(allowIncoming: MLSChatAllowIncomingPolicy)
   case missing
   case invalid
 }
@@ -58,9 +86,21 @@ public protocol MLSChatCapabilitySource: Sendable {
   func didDocument(for did: String) async throws -> DIDDocument
   /// The account's chat declaration, read from `pds`.
   func declarationState(for did: String, pds: URL) async throws -> MLSChatDeclarationState
+  /// The account's chat declaration and parsed `allowIncoming` policy, read from `pds`.
+  func declarationDetails(for did: String, pds: URL) async throws -> MLSChatDeclarationDetails
   /// The number of device records in the account's complete device listing on `pds`.
   /// Throws when the listing cannot be read to its end.
   func deviceRecordCount(for did: String, pds: URL) async throws -> Int
+}
+
+public extension MLSChatCapabilitySource {
+  func declarationDetails(for did: String, pds: URL) async throws -> MLSChatDeclarationDetails {
+    switch try await declarationState(for: did, pds: pds) {
+    case .valid: return .valid(allowIncoming: .all)
+    case .missing: return .missing
+    case .invalid: return .invalid
+    }
+  }
 }
 
 /// The error a source throws when a device listing could not be read completely.
@@ -81,13 +121,13 @@ public actor MLSChatCapabilityResolver {
   public static let shared = MLSChatCapabilityResolver(source: MLSPublicChatCapabilitySource())
 
   private struct Entry {
-    let capability: MLSChatCapability
+    let info: MLSChatCapabilityInfo
     let storedAt: Date
   }
 
   private struct InFlightLookup {
     let id: UUID
-    let task: Task<MLSChatCapability, Never>
+    let task: Task<MLSChatCapabilityInfo, Never>
   }
 
   private let source: any MLSChatCapabilitySource
@@ -95,7 +135,6 @@ public actor MLSChatCapabilityResolver {
   private let now: @Sendable () -> Date
   private var cache: [String: Entry] = [:]
   private var inFlight: [String: InFlightLookup] = [:]
-  private var invalidationEpoch: UInt64 = 0
 
   public init(
     source: any MLSChatCapabilitySource,
@@ -107,79 +146,89 @@ public actor MLSChatCapabilityResolver {
     self.now = now
   }
 
-  /// The capability of `did`. `forceRefresh` reads again even if a fresh answer is cached.
-  public func capability(for did: String, forceRefresh: Bool = false) async -> MLSChatCapability {
+  /// The capability and parsed `allowIncoming` policy of `did`. `forceRefresh` reads again even if
+  /// a fresh answer is cached.
+  public func capabilityInfo(
+    for did: String, forceRefresh: Bool = false
+  ) async -> MLSChatCapabilityInfo {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
     if !forceRefresh {
-      if let entry = cache[key], now().timeIntervalSince(entry.storedAt) < ttl {
-        return entry.capability
-      }
       if let active = inFlight[key] {
         return await active.task.value
       }
+      if let entry = cache[key], now().timeIntervalSince(entry.storedAt) < ttl {
+        return entry.info
+      }
     }
 
-    let startEpoch = invalidationEpoch
     let lookupID = UUID()
     let source = self.source
-    let task = Task<MLSChatCapability, Never> {
+    let task = Task<MLSChatCapabilityInfo, Never> {
       await Self.performLookUp(did: key, source: source)
     }
-    if !forceRefresh {
-      inFlight[key] = InFlightLookup(id: lookupID, task: task)
-    }
+    inFlight[key] = InFlightLookup(id: lookupID, task: task)
 
     let result = await task.value
-    if !forceRefresh, inFlight[key]?.id == lookupID {
-      inFlight.removeValue(forKey: key)
-    }
-
-    // Do not overwrite cache if `invalidate` was called while this lookup was suspended.
-    guard forceRefresh || invalidationEpoch == startEpoch else {
+    // An invalidation or a newer lookup owns the cache after replacing this operation.
+    guard inFlight[key]?.id == lookupID else {
       return result
     }
-    switch result {
+    inFlight.removeValue(forKey: key)
+    switch result.capability {
     case .capable, .incapable:
-      cache[key] = Entry(capability: result, storedAt: now())
+      cache[key] = Entry(info: result, storedAt: now())
     case .unknown:
       cache.removeValue(forKey: key)
     }
     return result
   }
 
-  /// Capabilities for several accounts, read a few at a time.
-  public func capabilities(
+  /// Capabilities and parsed `allowIncoming` policies for several accounts, read a few at a time.
+  public func capabilityInfos(
     for dids: [String], forceRefresh: Bool = false
-  ) async -> [String: MLSChatCapability] {
-    var results: [String: MLSChatCapability] = [:]
+  ) async -> [String: MLSChatCapabilityInfo] {
+    var results: [String: MLSChatCapabilityInfo] = [:]
     let unique = Array(Set(dids))
     var index = 0
     while index < unique.count {
       let batch = unique[index..<min(index + 6, unique.count)]
       index += batch.count
-      await withTaskGroup(of: (String, MLSChatCapability).self) { group in
+      await withTaskGroup(of: (String, MLSChatCapabilityInfo).self) { group in
         for did in batch {
-          group.addTask { (did, await self.capability(for: did, forceRefresh: forceRefresh)) }
+          group.addTask {
+            (did, await self.capabilityInfo(for: did, forceRefresh: forceRefresh))
+          }
         }
-        for await (did, capability) in group {
-          results[did] = capability
+        for await (did, info) in group {
+          results[did] = info
         }
       }
     }
     return results
   }
 
+  /// The capability of `did`. `forceRefresh` reads again even if a fresh answer is cached.
+  public func capability(for did: String, forceRefresh: Bool = false) async -> MLSChatCapability {
+    await capabilityInfo(for: did, forceRefresh: forceRefresh).capability
+  }
+
+  /// Capabilities for several accounts, read a few at a time.
+  public func capabilities(
+    for dids: [String], forceRefresh: Bool = false
+  ) async -> [String: MLSChatCapability] {
+    let infos = await capabilityInfos(for: dids, forceRefresh: forceRefresh)
+    return infos.mapValues(\.capability)
+  }
+
   /// Drops the cached answer for `did`.
   public func invalidate(did: String) {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
-    invalidationEpoch &+= 1
     cache.removeValue(forKey: key)
     inFlight.removeValue(forKey: key)
   }
 
   /// Drops every cached answer, for example after an account switch.
   public func invalidateAll() {
-    invalidationEpoch &+= 1
     cache.removeAll()
     inFlight.removeAll()
   }
@@ -187,41 +236,58 @@ public actor MLSChatCapabilityResolver {
   private static func performLookUp(
     did: String,
     source: any MLSChatCapabilitySource
-  ) async -> MLSChatCapability {
+  ) async -> MLSChatCapabilityInfo {
     guard !did.isEmpty, !did.contains("#"), (try? DID(didString: did)) != nil else {
-      return .incapable(.invalidDIDDocument)
+      return MLSChatCapabilityInfo(capability: .incapable(.invalidDIDDocument), allowIncoming: nil)
     }
     let document: DIDDocument
     do {
       document = try await source.didDocument(for: did)
     } catch {
-      return .unknown(failure(for: error))
+      return MLSChatCapabilityInfo(capability: .unknown(failure(for: error)), allowIncoming: nil)
     }
-    let pds: URL
-    switch evaluate(document: document, did: did) {
-    case .failure(let reason): return .incapable(reason)
-    case .success(let endpoint): pds = endpoint
+    guard document.id == did,
+          let pds = try? MLSPublicPDSReader.currentPDS(in: document, did: did)
+    else {
+      return MLSChatCapabilityInfo(capability: .incapable(.invalidDIDDocument), allowIncoming: nil)
+    }
+    if let reason = kemKeyFailure(in: document, did: did) {
+      let declaration = try? await source.declarationDetails(for: did, pds: pds)
+      if case .some(.valid(let policy)) = declaration {
+        return MLSChatCapabilityInfo(capability: .incapable(reason), allowIncoming: policy)
+      }
+      return MLSChatCapabilityInfo(capability: .incapable(reason), allowIncoming: nil)
     }
     // Issue both independent read-only PDS queries in parallel while preserving exact
     // declaration-before-devices evaluation precedence.
-    async let declTask = source.declarationState(for: did, pds: pds)
+    async let declTask = source.declarationDetails(for: did, pds: pds)
     async let devTask = source.deviceRecordCount(for: did, pds: pds)
+    let allowIncoming: MLSChatAllowIncomingPolicy
     do {
       switch try await declTask {
-      case .valid: break
-      case .missing: return .incapable(.missingDeclaration)
-      case .invalid: return .incapable(.invalidDeclaration)
+      case .valid(let policy):
+        allowIncoming = policy
+      case .missing:
+        return MLSChatCapabilityInfo(
+          capability: .incapable(.missingDeclaration), allowIncoming: nil)
+      case .invalid:
+        return MLSChatCapabilityInfo(
+          capability: .incapable(.invalidDeclaration), allowIncoming: nil)
       }
     } catch {
-      return .unknown(failure(for: error))
+      return MLSChatCapabilityInfo(capability: .unknown(failure(for: error)), allowIncoming: nil)
     }
     do {
       let count = try await devTask
-      return count > 0 ? .capable : .incapable(.noDevices)
+      return count > 0
+        ? MLSChatCapabilityInfo(capability: .capable, allowIncoming: allowIncoming)
+        : MLSChatCapabilityInfo(capability: .incapable(.noDevices), allowIncoming: allowIncoming)
     } catch is MLSChatIncompleteDeviceListing {
-      return .unknown(.incompleteDeviceListing)
+      return MLSChatCapabilityInfo(
+        capability: .unknown(.incompleteDeviceListing), allowIncoming: allowIncoming)
     } catch {
-      return .unknown(failure(for: error))
+      return MLSChatCapabilityInfo(
+        capability: .unknown(failure(for: error)), allowIncoming: allowIncoming)
     }
   }
 
@@ -232,16 +298,23 @@ public actor MLSChatCapabilityResolver {
     guard document.id == did,
           let pds = try? MLSPublicPDSReader.currentPDS(in: document, did: did)
     else { return .failure(.invalidDIDDocument) }
-    let kemMethods = document.verificationMethod.filter {
+    if let reason = kemKeyFailure(in: document, did: did) {
+      return .failure(reason)
+    }
+    return .success(pds)
+  }
+
+  private static func kemKeyFailure(in document: DIDDocument, did: String) -> MLSChatIncapableReason? {
+    let kem = document.verificationMethod.first {
       ($0.id == "#atproto_kem" || $0.id == "\(did)#atproto_kem")
         && $0.type == "Multikey"
         && $0.controller == did
     }
-    guard let kem = kemMethods.first else { return .failure(.missingKEMKey) }
+    guard let kem else { return .missingKEMKey }
     guard !kem.publicKeyMultibase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      return .failure(.emptyKEMKey)
+      return .emptyKEMKey
     }
-    return .success(pds)
+    return nil
   }
 
   static func failure(for error: Error) -> MLSChatCapabilityLookupFailure {
@@ -268,10 +341,26 @@ public struct MLSPublicChatCapabilitySource: MLSChatCapabilitySource {
   }
 
   public func declarationState(for did: String, pds: URL) async throws -> MLSChatDeclarationState {
+    switch try await declarationDetails(for: did, pds: pds) {
+    case .valid: return .valid
+    case .missing: return .missing
+    case .invalid: return .invalid
+    }
+  }
+
+  public func declarationDetails(
+    for did: String, pds: URL
+  ) async throws -> MLSChatDeclarationDetails {
     do {
-      let declaration = try await MLSPublicPDSReader.fetchDeclaration(
+      guard let declaration = try await MLSPublicPDSReader.fetchDeclaration(
         did: did, resolvePDS: { _ in pds })
-      return declaration == nil ? .missing : .valid
+      else {
+        return .missing
+      }
+      guard let policy = MLSChatAllowIncomingPolicy(rawValue: declaration.allowIncoming) else {
+        return .invalid
+      }
+      return .valid(allowIncoming: policy)
     } catch MLSPublicPDSReader.ReaderError.invalidResponse {
       return .invalid
     } catch is DecodingError {

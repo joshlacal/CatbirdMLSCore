@@ -120,8 +120,8 @@ let selectedLocalRelativeFFI: String? = {
 func publishedArtifact() -> Target {
   let target: Target = .binaryTarget(
     name: "CatbirdMLSFFI",
-    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.28/CatbirdMLSFFI.xcframework.zip",
-    checksum: "fa192de37f5b8b1732d8bdb14a802fa2475f763522bcc34f74cbe8b24bb109b2"
+    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.29/CatbirdMLSFFI.xcframework.zip",
+    checksum: "598f0a2f400cea2ab7e36ae5f3c09a83405e06f71f921ee722653fe57235ca23"
   )
   let qualified = readObject(packageRoot.appendingPathComponent("DevelopmentIntegration/spaces-apple-artifact-manifest.json"))
   let selectedInputs = packageRoot.appendingPathComponent("DevelopmentIntegration/spaces-selected-inputs.json")

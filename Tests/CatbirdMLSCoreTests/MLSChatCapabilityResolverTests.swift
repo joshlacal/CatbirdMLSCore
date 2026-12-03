@@ -14,6 +14,7 @@ struct MLSChatCapabilityResolverTests {
     private let lock = NSLock()
     var document: Result<DIDDocument, Error>
     var declaration: Result<MLSChatDeclarationState, Error> = .success(.valid)
+    var declarationDetailsResult: Result<MLSChatDeclarationDetails, Error>?
     var devices: Result<Int, Error> = .success(1)
     private(set) var documentReads = 0
 
@@ -35,6 +36,18 @@ struct MLSChatCapabilityResolverTests {
       return try lock.withLock { try declaration.get() }
     }
 
+    func declarationDetails(for did: String, pds: URL) async throws -> MLSChatDeclarationDetails {
+      #expect(pds.absoluteString == MLSChatCapabilityResolverTests.pds)
+      if let explicit = lock.withLock({ declarationDetailsResult }) {
+        return try explicit.get()
+      }
+      switch try await declarationState(for: did, pds: pds) {
+      case .valid: return .valid(allowIncoming: .all)
+      case .missing: return .missing
+      case .invalid: return .invalid
+      }
+    }
+
     func deviceRecordCount(for did: String, pds: URL) async throws -> Int {
       try lock.withLock { try devices.get() }
     }
@@ -45,6 +58,43 @@ struct MLSChatCapabilityResolverTests {
     private var value = Date(timeIntervalSince1970: 1_800_000_000)
     var now: Date { lock.withLock { value } }
     func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
+  }
+
+  private actor HeldDeclarationSource: MLSChatCapabilitySource {
+    private var firstReply: CheckedContinuation<MLSChatDeclarationDetails, Never>?
+    private var firstReadStarted: CheckedContinuation<Void, Never>?
+    private var reads = 0
+
+    func didDocument(for did: String) async throws -> DIDDocument {
+      MLSChatCapabilityResolverTests.document(kem: MLSChatCapabilityResolverTests.kemKey)
+    }
+
+    func declarationState(for did: String, pds: URL) async throws -> MLSChatDeclarationState {
+      .valid
+    }
+
+    func declarationDetails(for did: String, pds: URL) async throws -> MLSChatDeclarationDetails {
+      reads += 1
+      guard reads == 1 else { return .valid(allowIncoming: .none) }
+      return await withCheckedContinuation { reply in
+        firstReply = reply
+        firstReadStarted?.resume()
+        firstReadStarted = nil
+      }
+    }
+
+    func deviceRecordCount(for did: String, pds: URL) async throws -> Int { 1 }
+
+    func waitForFirstRead() async {
+      if reads == 0 {
+        await withCheckedContinuation { firstReadStarted = $0 }
+      }
+    }
+
+    func completeFirstRead() {
+      firstReply?.resume(returning: .valid(allowIncoming: .all))
+      firstReply = nil
+    }
   }
 
   static func document(kem: String?, kemType: String = "Multikey", pds: String? = pds) -> DIDDocument {
@@ -195,5 +245,90 @@ struct MLSChatCapabilityResolverTests {
 
   @Test func defaultTTLIsShort() {
     #expect(MLSChatCapabilityResolver.defaultTTL <= 300)
+  }
+
+  // MARK: - allowIncoming policy (Smart Split 2a)
+
+  @Test func capabilityInfoCachesAllowIncomingPolicyAcrossAllVariants() async {
+    for policy in MLSChatAllowIncomingPolicy.allCases {
+      let clock = Clock()
+      let source = FakeSource(document: .success(Self.document(kem: Self.kemKey)))
+      source.set { $0.declarationDetailsResult = .success(.valid(allowIncoming: policy)) }
+      let resolver = MLSChatCapabilityResolver(source: source, ttl: 60, now: { clock.now })
+
+      let first = await resolver.capabilityInfo(for: Self.did)
+      #expect(first == MLSChatCapabilityInfo(capability: .capable, allowIncoming: policy))
+      #expect(first.isCapable)
+
+      // Within TTL, policy is served from cache without re-reading.
+      source.set { $0.declarationDetailsResult = .success(.valid(allowIncoming: .none)) }
+      clock.advance(30)
+      let cached = await resolver.capabilityInfo(for: Self.did)
+      #expect(cached == first)
+      #expect(source.documentReads == 1)
+    }
+  }
+
+  @Test func capabilityInfoReturnsNilPolicyWhenDeclarationMissingOrInvalid() async {
+    let source = FakeSource(document: .success(Self.document(kem: Self.kemKey)))
+    source.set { $0.declarationDetailsResult = .success(.invalid) }
+    let resolver = MLSChatCapabilityResolver(source: source, ttl: 60)
+    let info = await resolver.capabilityInfo(for: Self.did)
+    #expect(info == MLSChatCapabilityInfo(capability: .incapable(.invalidDeclaration), allowIncoming: nil))
+  }
+
+  @Test func verifiedOptOutSurvivesIncompleteDeviceListing() async {
+    let source = FakeSource(document: .success(Self.document(kem: Self.kemKey)))
+    source.set {
+      $0.declarationDetailsResult = .success(.valid(allowIncoming: .none))
+      $0.devices = .failure(MLSChatIncompleteDeviceListing())
+    }
+    let resolver = MLSChatCapabilityResolver(source: source)
+    let info = await resolver.capabilityInfo(for: Self.did)
+    #expect(info.capability == .unknown(.incompleteDeviceListing))
+    #expect(info.allowIncoming == MLSChatAllowIncomingPolicy.none)
+  }
+
+  @Test func verifiedOptOutSurvivesMissingKEMKey() async {
+    let source = FakeSource(document: .success(Self.document(kem: nil)))
+    source.set { $0.declarationDetailsResult = .success(.valid(allowIncoming: .none)) }
+    let resolver = MLSChatCapabilityResolver(source: source)
+    let info = await resolver.capabilityInfo(for: Self.did)
+    #expect(info.capability == .incapable(.missingKEMKey))
+    #expect(info.allowIncoming == MLSChatAllowIncomingPolicy.none)
+  }
+
+  @Test func completedOlderLookupCannotOverwriteRefreshedOptOut() async {
+    let source = HeldDeclarationSource()
+    let resolver = MLSChatCapabilityResolver(source: source)
+    let originalLookup = Task { await resolver.capabilityInfo(for: Self.did) }
+    await source.waitForFirstRead()
+    let refresh = await resolver.capabilityInfo(for: Self.did, forceRefresh: true)
+    #expect(refresh.allowIncoming == MLSChatAllowIncomingPolicy.none)
+    await source.completeFirstRead()
+    _ = await originalLookup.value
+    #expect(await resolver.capabilityInfo(for: Self.did).allowIncoming == MLSChatAllowIncomingPolicy.none)
+  }
+
+  @Test func invalidatedForcedLookupCannotRepopulateCache() async {
+    let source = HeldDeclarationSource()
+    let resolver = MLSChatCapabilityResolver(source: source)
+    let refresh = Task { await resolver.capabilityInfo(for: Self.did, forceRefresh: true) }
+    await source.waitForFirstRead()
+    await resolver.invalidate(did: Self.did)
+    await source.completeFirstRead()
+    _ = await refresh.value
+    #expect(await resolver.capabilityInfo(for: Self.did).allowIncoming == MLSChatAllowIncomingPolicy.none)
+  }
+
+  @Test func capabilityInfosBatchesMultipleDIDs() async {
+    let source = FakeSource(document: .success(Self.document(kem: Self.kemKey)))
+    source.set { $0.declarationDetailsResult = .success(.valid(allowIncoming: .following)) }
+    let resolver = MLSChatCapabilityResolver(source: source, ttl: 60)
+    let infos = await resolver.capabilityInfos(for: [Self.did, "invalid-did"])
+    #expect(infos[Self.did] == MLSChatCapabilityInfo(capability: .capable, allowIncoming: .following))
+    #expect(
+      infos["invalid-did"]
+        == MLSChatCapabilityInfo(capability: .incapable(.invalidDIDDocument), allowIncoming: nil))
   }
 }
