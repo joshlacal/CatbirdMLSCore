@@ -10,8 +10,8 @@ private final class SpyPushFetchTransport: PushFetchTransport, @unchecked Sendab
   var entriesToReturn: [FetchedPushEntry] = []
 
   func fetchMissingEntries(
-    conversationId: String,
-    afterSeq: Int64,
+    canonicalQuery: String,
+    readHeaders: [PlatformHttpHeader],
     chatDpopToken: String
   ) throws -> PushFetchBundle {
     lock.lock()
