@@ -250,6 +250,8 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TARGET_DIR="$PWD/target"
+          # Full DWARF pushed the archive past the 2 GiB GitHub release asset limit; line tables keep file:line symbolication.
+          export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
           for target in ${{ matrix.targets }}; do
             echo "Building $target..."
             cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"
