@@ -193,6 +193,7 @@ let package = Package(
     .testTarget(
       name: "CatbirdMLSCoreTests",
       dependencies: ["CatbirdMLSCore", "CatbirdMLS"],
+      resources: [.copy("SignedWakeFixture")],
       swiftSettings: [
         .define("CATBIRD_MLS_CLEAN_SLATE"),
       ]

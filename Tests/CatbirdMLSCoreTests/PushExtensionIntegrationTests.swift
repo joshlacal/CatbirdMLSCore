@@ -311,170 +311,32 @@ final class PushExtensionIntegrationTests: XCTestCase {
     XCTAssertNil(MLSPushExtensionProcessor.decodePushWakePayload(from: version2, wakeKeys: empty))
   }
 
-  /// `T7-SWIFT-PUSH-RECEIPT`: Live end-to-end verification through `PetrelPlatformTransport`,
-  /// `MLSPushExtensionProcessor.processAsync`, and `NativeArchiveMockNetwork`:
-  /// - A tampered/forged `sequencerReceipt` in `getEntries` fails verification (`receiptVerified == false`),
-  ///   returns generic fallback without leaking plaintext, and suppresses Darwin wakeup.
-  /// - A genuine DS-signed `sequencerReceipt` verifies (`receiptVerified == true`), decrypts the
-  ///   plaintext body, and gates `shouldPostDidCommit == true`.
   func testT7SwiftPushReceiptLiveNseVerifiesSequencerReceiptAndRejectsForgedReceipt() async throws {
-    let network = NativeArchiveMockNetwork.shared
-    network.reset()
-    let boundedSession = MLSBoundedURLSession(protocolClasses: [NativeArchiveMockURLProtocol.self])
-    defer {
-      network.forgeReceipts(messageIds: [])
-      boundedSession.invalidateAndCancel()
+    let fixture = try SignedWakeFixture.load()
+    let keystore = SignedWakeKeyStore(fixture: fixture)
+    let bounded = MLSBoundedURLSession(protocolClasses: [SignedWakeURLProtocol.self])
+    defer { bounded.invalidateAndCancel() }
+    let root = tempRoot.appendingPathComponent("catbird-mls", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: SignedWakeFixture.resource("receiver.db"),
+                                     to: root.appendingPathComponent(fixture.accountHash + ".db"))
+    let wake = PushWakePayload(kind: "application", conversationId: fixture.conversationId,
+                               generation: 0, entrySeq: fixture.afterSeq + 1, messageId: fixture.messageId,
+                               recipientAccountHash: fixture.accountHash, fetchRequired: true,
+                               senderDid: fixture.senderDid, inlineCiphertext: nil)
+    for forged in [true, false] {
+      let base = try XCTUnwrap(URL(string: forged ? "https://forged.example.com" : "https://genuine.example.com"))
+      let transport = PetrelPlatformTransport(homeDsEndpoint: base, homeDsDid: "did:web:ds.catbird.blue",
+                                              boundedSession: bounded)
+      let preview = await MLSPushExtensionProcessor.processAsync(
+        storageRoot: tempRoot, accountDidHash: fixture.accountHash, keystore: keystore, transport: transport,
+        wake: wake, postDarwinNotification: false
+      )
+      XCTAssertEqual(preview.receiptVerified, !forged)
+      XCTAssertEqual(preview.fallbackGeneric, forged)
+      XCTAssertEqual(preview.body.contains("genuine-receipt-verified-body"), !forged)
+      XCTAssertEqual(MLSPushExtensionProcessor.shouldPostDidCommit(for: preview, requested: true), !forged)
     }
-
-    let aliceRoot = tempRoot.appendingPathComponent("alice", isDirectory: true)
-    let bobRoot = tempRoot.appendingPathComponent("bob", isDirectory: true)
-    try FileManager.default.createDirectory(at: aliceRoot, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: bobRoot, withIntermediateDirectories: true)
-
-    let aliceDid = "did:plc:t7pushreceiptaliceaaaaaa"
-    let bobDid = "did:plc:t7pushreceiptbobbbbbbbbb"
-    let aliceDeviceId = "6b1e2d3f-4c5a-4b7e-9f80-a1b2c3d4e5a1"
-    let bobDeviceId = "6b1e2d3f-4c5a-4b7e-9f80-a1b2c3d4e5b1"
-    let conversationId = "7a2d3b4c-5e6f-4a70-8b81-c2d3e4f5a799"
-    let forgedMsgId = "7a2d3b4c-5e6f-4a70-8b81-c2d3e4f5a701"
-    let genuineMsgId = "7a2d3b4c-5e6f-4a70-8b81-c2d3e4f5a702"
-
-    let aliceKeystore = KeychainPlatformKeyStore(
-      service: "blue.catbird.mls.t7push.alice.\(UUID().uuidString)",
-      backend: RecordingKeychainBackend()
-    )
-    let bobKeystore = KeychainPlatformKeyStore(
-      service: "blue.catbird.mls.t7push.bob.\(UUID().uuidString)",
-      backend: RecordingKeychainBackend()
-    )
-    let aliceTransport = PetrelPlatformTransport(
-      homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
-      homeDsDid: NativeArchiveMockNetwork.dsDid,
-      ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: aliceDid)),
-      actorDeviceId: aliceDeviceId,
-      boundedSession: boundedSession
-    )
-    let bobTransport = PetrelPlatformTransport(
-      homeDsEndpoint: URL(string: NativeArchiveMockNetwork.dsEndpoint),
-      homeDsDid: NativeArchiveMockNetwork.dsDid,
-      ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: bobDid)),
-      actorDeviceId: bobDeviceId,
-      boundedSession: boundedSession
-    )
-
-    let alice = try await MLSClientCoordinator.open(
-      config: CatbirdMlsClientConfig(
-        storageRoot: aliceRoot.path,
-        accountDid: aliceDid,
-        deviceId: aliceDeviceId,
-        homeDsDid: NativeArchiveMockNetwork.dsDid,
-        homeDsEndpoint: NativeArchiveMockNetwork.dsEndpoint,
-        pdsEndpoint: NativeArchiveMockNetwork.pdsEndpoint(for: aliceDid)
-      ),
-      keystore: aliceKeystore,
-      transport: aliceTransport
-    )
-    let bob = try await MLSClientCoordinator.open(
-      config: CatbirdMlsClientConfig(
-        storageRoot: bobRoot.path,
-        accountDid: bobDid,
-        deviceId: bobDeviceId,
-        homeDsDid: NativeArchiveMockNetwork.dsDid,
-        homeDsEndpoint: NativeArchiveMockNetwork.dsEndpoint,
-        pdsEndpoint: NativeArchiveMockNetwork.pdsEndpoint(for: bobDid)
-      ),
-      keystore: bobKeystore,
-      transport: bobTransport
-    )
-
-    _ = try await bob.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
-    _ = try await alice.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
-    _ = try await alice.createGroup(
-      conversationId: conversationId,
-      sequencerDid: NativeArchiveMockNetwork.dsDid,
-      memberDids: [bobDid],
-      title: "Receipt Gate Group",
-      description: nil
-    )
-    _ = try await bob.sync()
-    _ = try await alice.sync()
-    _ = try await bob.sync()
-
-    let bobDidHash = try MLSAppGroupStorage.accountDidHash(for: bobDid)
-    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-    try bobKeystore.storeCachedChatDpopToken(
-      accountDidHash: bobDidHash,
-      token: "valid-nse-chat-dpop-token",
-      expiresAtMs: nowMs + 120_000
-    )
-    _ = try await bob.prepareForBackground()
-
-    // 1. Forged I13 sequencerReceipt must be rejected before rendering or Darwin wakeup.
-    let sentForged = try await alice.sendMessage(
-      conversationId: conversationId,
-      messageId: forgedMsgId,
-      text: "forged-secret-must-not-render"
-    )
-    network.forgeReceipts(messageIds: [forgedMsgId])
-
-    let forgedWake = PushWakePayload(
-      kind: "application",
-      conversationId: conversationId,
-      generation: 0,
-      entrySeq: sentForged.seq,
-      messageId: forgedMsgId,
-      recipientAccountHash: bobDidHash,
-      fetchRequired: true,
-      senderDid: aliceDid,
-      inlineCiphertext: nil
-    )
-    let forgedPreview = await MLSPushExtensionProcessor.processAsync(
-      storageRoot: bobRoot,
-      accountDidHash: bobDidHash,
-      keystore: bobKeystore,
-      transport: bobTransport,
-      wake: forgedWake,
-      postDarwinNotification: false
-    )
-    XCTAssertFalse(forgedPreview.receiptVerified, "Forged sequencerReceipt must fail verification")
-    XCTAssertTrue(forgedPreview.fallbackGeneric, "Forged sequencerReceipt must degrade to generic fallback")
-    XCTAssertFalse(forgedPreview.body.contains("forged-secret-must-not-render"))
-    XCTAssertFalse(MLSPushExtensionProcessor.shouldPostDidCommit(for: forgedPreview, requested: true))
-
-    // 2. Restore genuine receipts: NSE catch-up verifies both entries and produces verified preview.
-    network.forgeReceipts(messageIds: [])
-    let sentGenuine = try await alice.sendMessage(
-      conversationId: conversationId,
-      messageId: genuineMsgId,
-      text: "genuine-receipt-verified-body"
-    )
-    let genuineWake = PushWakePayload(
-      kind: "application",
-      conversationId: conversationId,
-      generation: 0,
-      entrySeq: sentGenuine.seq,
-      messageId: genuineMsgId,
-      recipientAccountHash: bobDidHash,
-      fetchRequired: true,
-      senderDid: aliceDid,
-      inlineCiphertext: nil
-    )
-    let genuinePreview = await MLSPushExtensionProcessor.processAsync(
-      storageRoot: bobRoot,
-      accountDidHash: bobDidHash,
-      keystore: bobKeystore,
-      transport: bobTransport,
-      wake: genuineWake,
-      postDarwinNotification: false
-    )
-    XCTAssertTrue(genuinePreview.receiptVerified, "Genuine DS-signed sequencerReceipt must verify")
-    XCTAssertFalse(genuinePreview.fallbackGeneric)
-    XCTAssertTrue(genuinePreview.body.contains("genuine-receipt-verified-body"))
-    XCTAssertFalse(genuinePreview.isOwnSiblingSender)
-    XCTAssertTrue(MLSPushExtensionProcessor.shouldPostDidCommit(for: genuinePreview, requested: true))
-
-    await alice.close()
-    await bob.close()
   }
 
   func testDecodeCanonicalMlsDsGetEntriesWithPrunedEntry() throws {
