@@ -4,8 +4,8 @@
     {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "8341e6b87f3841025566202092d669bc9d87c066",
-      "source_jj_commit": "8341e6b87f3841025566202092d669bc9d87c066"
+      "source_git_head": "b3938149bb0fad2edc87a832530fe9c8fb731bd9",
+      "source_jj_commit": "b3938149bb0fad2edc87a832530fe9c8fb731bd9"
     },
     {
       "path": "Petrel",
@@ -28,14 +28,14 @@
     {
       "path": "native-inputs/catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "ebf164ecb9899472204c03d72d97107f94d256e5",
-      "source_jj_commit": "ebf164ecb9899472204c03d72d97107f94d256e5"
+      "source_git_head": "129055dbfe3977f67f1963065891804d634704ef",
+      "source_jj_commit": "129055dbfe3977f67f1963065891804d634704ef"
     },
     {
       "path": "native-inputs/labyrinth",
       "repository": "labyrinth",
-      "source_git_head": "1bb2cf85bdc3c066f0b3af84536bac99d3e6c33d",
-      "source_jj_commit": "1bb2cf85bdc3c066f0b3af84536bac99d3e6c33d"
+      "source_git_head": "baed1e3d3af717f132d8e17c23df4bfa3daa8259",
+      "source_jj_commit": "baed1e3d3af717f132d8e17c23df4bfa3daa8259"
     },
     {
       "path": "native-inputs/Petrel",
@@ -51,6 +51,6 @@
     }
   ],
   "schema_version": 2,
-  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.32 Apple framework was built from the immutable Rust revisions under native-inputs.",
+  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.33 Apple framework was built from the immutable Rust revisions under native-inputs.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
