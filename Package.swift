@@ -120,9 +120,15 @@ let selectedLocalRelativeFFI: String? = {
 func publishedArtifact() -> Target {
   let target: Target = .binaryTarget(
     name: "CatbirdMLSFFI",
-    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.29/CatbirdMLSFFI.xcframework.zip",
-    checksum: "598f0a2f400cea2ab7e36ae5f3c09a83405e06f71f921ee722653fe57235ca23"
+    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.31/CatbirdMLSFFI.xcframework.zip",
+    checksum: "417f03ab55beb4785c2269e74aa653c4f1bdc507a41e1e4eba25e03f316504e3"
   )
+  // SwiftPM evaluates repository revisions through a virtual /Package.swift before
+  // creating a checkout. Only the manifest is materialized for that subprocess.
+  // The checkout evaluation below verifies the same pinned target against its receipts.
+  if #filePath == "/Package.swift", !FileManager.default.fileExists(atPath: #filePath) {
+    return target
+  }
   let qualified = readObject(packageRoot.appendingPathComponent("DevelopmentIntegration/spaces-apple-artifact-manifest.json"))
   let selectedInputs = packageRoot.appendingPathComponent("DevelopmentIntegration/spaces-selected-inputs.json")
   guard let published = readObject(packageRoot.appendingPathComponent("Scripts/ffi-release-inputs.json")),

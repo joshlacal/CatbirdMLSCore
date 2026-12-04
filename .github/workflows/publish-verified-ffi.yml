@@ -21,7 +21,25 @@ concurrency:
   group: publish-verified-ffi
   cancel-in-progress: false
 jobs:
+  public-package:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.final_commit_sha }}
+          persist-credentials: false
+      - name: Evaluate the final Swift package as an external consumer
+        env:
+          CATBIRD_MLS_LOCAL_INTEGRATION: "0"
+          EXPECTED_ARCHIVE_SHA256: ${{ inputs.expected_archive_sha256 }}
+        run: |
+          swift package dump-package > "$RUNNER_TEMP/package.json"
+          jq -e --arg checksum "$EXPECTED_ARCHIVE_SHA256" '
+            [.targets[] | select(.name == "CatbirdMLSFFI" and .type == "binary")]
+            | length == 1 and .[0].checksum == $checksum and (.[0].url | startswith("https://"))
+          ' "$RUNNER_TEMP/package.json"
   publish:
+    needs: public-package
     runs-on: ubuntu-24.04
     permissions:
       contents: write
