@@ -726,6 +726,10 @@ public final class MLSClientCoordinator {
   @ObservationIgnored private let petrelTransport: PetrelPlatformTransport?
   @ObservationIgnored private let observerBridge: CoordinatorObserverBridge
   @ObservationIgnored private let outboxDrainCoalescer = OutboxDrainCoalescer()
+  /// Holds the process awake while a background outbox drain runs and closes storage if the
+  /// system is about to suspend it (`I9`). Replaceable in tests.
+  @ObservationIgnored var backgroundAssertions: any MLSBackgroundAssertionProviding =
+    ProcessInfoBackgroundAssertionProvider()
   @ObservationIgnored private var darwinToken: DarwinNotificationToken?
   @ObservationIgnored private let syncPassQueue = MLSSyncPassQueue()
   @ObservationIgnored public var onChangeCallback: (@MainActor (PlatformChangeEvent) -> Void)?
@@ -1985,18 +1989,29 @@ public final class MLSClientCoordinator {
     let coalescer = outboxDrainCoalescer
     let c = client
     let account = accountDid
+    let assertions = backgroundAssertions
     coalescer.scheduleDrain(
       on: Self.backgroundMaintenanceQueue,
       debounceNanoseconds: 75_000_000,
       maxWaitNanoseconds: 400_000_000,
       isHandleClosed: { c.isHandleClosed() }
     ) {
-      let failures = MLSBackupFlushFailureLog.shared
-      do {
-        let report = try c.flushLabyrinthQueueReport()
-        failures.write(failures.recordFlushReport(report, account: account))
-      } catch {
-        failures.write(failures.failed(error, account: account))
+      // The flush can block on network reads for seconds and then commit; without an
+      // assertion it ran on into suspension mid-commit (0xdead10cc, TestFlight 343).
+      OutboxDrainPass.run(
+        assertions: assertions,
+        coalescer: coalescer,
+        closeStorage: { _ = try? c.prepareForBackground() }
+      ) { wasCutShort in
+        let failures = MLSBackupFlushFailureLog.shared
+        do {
+          let report = try c.flushLabyrinthQueueReport()
+          failures.write(failures.recordFlushReport(report, account: account))
+        } catch {
+          // A pass stopped by suspension is not a backup failure; it runs again on resume.
+          guard !wasCutShort() else { return }
+          failures.write(failures.failed(error, account: account))
+        }
       }
     }
   }
