@@ -129,6 +129,10 @@ private final class SlowMockURLProtocol: URLProtocol, @unchecked Sendable {
         """
         body = Data(json.utf8)
       } else if path == "/xrpc/blue.catbird.chat.getEntries" {
+        XCTAssertEqual(self.request.value(forHTTPHeaderField: "catbird-chat-read"), "fixture-read")
+        XCTAssertEqual(self.request.value(forHTTPHeaderField: "catbird-chat-read-signature"), "fixture-signature")
+        XCTAssertTrue(self.request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer cached-dpop-token-") == true)
+        XCTAssertTrue(URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery?.contains("conversationId=conv%2F") == true)
         let json = """
         {
           "entries": [
@@ -288,8 +292,11 @@ final class MLSConcurrencyFaultLineTests: XCTestCase {
                   continuation.resume(returning: Int(resp.status))
                 case 1:
                   let bundle = try transport.fetchMissingEntries(
-                    conversationId: "conv-\(idx)",
-                    afterSeq: 0,
+                    canonicalQuery: "actorDeviceId=fixture&afterSeq=0&conversationId=conv%2F\(idx)&limit=25",
+                    readHeaders: [
+                      PlatformHttpHeader(name: "catbird-chat-read", value: "fixture-read"),
+                      PlatformHttpHeader(name: "catbird-chat-read-signature", value: "fixture-signature"),
+                    ],
                     chatDpopToken: "cached-dpop-token-\(idx)"
                   )
                   XCTAssertEqual(bundle.entries.count, 1)

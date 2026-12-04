@@ -59,3 +59,7 @@ __pycache__/
 /_trash/
 
 _site/
+
+# Synthetic, time-sensitive enrolled receiver exported by the Rust test harness.
+/Tests/CatbirdMLSCoreTests/SignedWakeFixture/receiver.db
+/Tests/CatbirdMLSCoreTests/SignedWakeFixture/wake.json

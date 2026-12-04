@@ -540,14 +540,14 @@ private final class UniFFINonThrowingPushFetchTransportProxy: PushFetchTransport
   }
 
   func fetchMissingEntries(
-    conversationId: String,
-    afterSeq: Int64,
+    canonicalQuery: String,
+    readHeaders: [PlatformHttpHeader],
     chatDpopToken: String
   ) throws -> PushFetchBundle {
     do {
       return try inner.fetchMissingEntries(
-        conversationId: conversationId,
-        afterSeq: afterSeq,
+        canonicalQuery: canonicalQuery,
+        readHeaders: readHeaders,
         chatDpopToken: chatDpopToken
       )
     } catch {

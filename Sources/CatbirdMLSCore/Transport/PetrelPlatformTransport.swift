@@ -55,7 +55,6 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   private let homeDsEndpoint: URL?
   private let homeDsDid: String
   private let ownPdsEndpoint: URL?
-  private let actorDeviceId: String?
   private let boundedSession: MLSBoundedURLSession
   private let allowLoopbackForTesting: Bool
   private let httpOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)?
@@ -76,7 +75,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     homeDsEndpoint: URL? = URL(string: "https://chat.catbird.blue"),
     homeDsDid: String = "did:web:chat.catbird.blue",
     ownPdsEndpoint: URL? = nil,
-    actorDeviceId: String? = nil,
+    actorDeviceId _: String? = nil,
     allowLoopbackForTesting: Bool = false,
     httpOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)? = nil
   ) {
@@ -85,7 +84,6 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     self.homeDsEndpoint = homeDsEndpoint
     self.homeDsDid = Self.stripDidFragment(homeDsDid)
     self.ownPdsEndpoint = ownPdsEndpoint
-    self.actorDeviceId = actorDeviceId?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.boundedSession = .shared
     self.allowLoopbackForTesting = allowLoopbackForTesting
     self.httpOverride = httpOverride
@@ -100,7 +98,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     homeDsEndpoint: URL? = URL(string: "https://chat.catbird.blue"),
     homeDsDid: String = "did:web:chat.catbird.blue",
     ownPdsEndpoint: URL? = nil,
-    actorDeviceId: String? = nil,
+    actorDeviceId _: String? = nil,
     boundedSession: MLSBoundedURLSession,
     allowLoopbackForTesting: Bool = false,
     httpOverride: (@Sendable (PlatformHttpRequest) throws -> PlatformHttpResponse)? = nil,
@@ -113,7 +111,6 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     self.homeDsEndpoint = homeDsEndpoint
     self.homeDsDid = Self.stripDidFragment(homeDsDid)
     self.ownPdsEndpoint = ownPdsEndpoint
-    self.actorDeviceId = actorDeviceId?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.boundedSession = boundedSession
     self.allowLoopbackForTesting = allowLoopbackForTesting
     self.httpOverride = httpOverride
@@ -639,8 +636,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   // MARK: - PushFetchTransport (Zero OAuth Refresh, I10 < 2s Budget)
 
   public func fetchMissingEntries(
-    conversationId: String,
-    afterSeq: Int64,
+    canonicalQuery: String,
+    readHeaders: [PlatformHttpHeader],
     chatDpopToken: String
   ) throws -> PushFetchBundle {
     try Self.mapCallbackError {
@@ -656,21 +653,25 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
         try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(base)
       }
 
-      var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
-      components?.path = "/xrpc/blue.catbird.chat.getEntries"
-      var queryItems = [
-        URLQueryItem(name: "conversationId", value: conversationId),
-        URLQueryItem(name: "afterSeq", value: String(afterSeq)),
-      ]
-      if let actorDeviceId = self.actorDeviceId, !actorDeviceId.isEmpty {
-        queryItems.append(URLQueryItem(name: "actorDeviceId", value: actorDeviceId))
+      let endpoint = base.appendingPathComponent("xrpc/blue.catbird.chat.getEntries")
+      guard !canonicalQuery.isEmpty,
+            let url = URL(string: endpoint.absoluteString + "?" + canonicalQuery),
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            components.fragment == nil,
+            components.percentEncodedQuery == canonicalQuery else {
+        throw CatbirdMLS.MlsError.InvalidInput(message: "Malformed signed getEntries query")
       }
-      components?.queryItems = queryItems
-      guard let url = components?.url else {
-        throw CatbirdMLS.MlsError.InvalidInput(message: "Malformed getEntries URL")
+      let expected: Set<String> = ["catbird-chat-read", "catbird-chat-read-signature"]
+      guard readHeaders.count == expected.count,
+            Set(readHeaders.map { $0.name.lowercased() }) == expected,
+            readHeaders.allSatisfy({ !$0.value.isEmpty }) else {
+        throw CatbirdMLS.MlsError.InvalidInput(message: "Missing signed getEntries proof")
       }
 
       var req = URLRequest(url: url)
+      for header in readHeaders {
+        req.setValue(header.value, forHTTPHeaderField: header.name)
+      }
       req.httpMethod = "GET"
       req.timeoutInterval = 1.5
       let authHeader: String

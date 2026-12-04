@@ -2430,12 +2430,12 @@ public func FfiConverterTypePlatformTransport_lower(_ value: PlatformTransport) 
  */
 public protocol PushFetchTransport: AnyObject {
     /**
-     * Fetch sequenced `chat.entries` with `seq > after_seq` (and optional `metadata_snapshots`).
+     * Fetch getEntries at the configured service with this exact query, signed headers, and cached authorization.
      */
-    func fetchMissingEntries(conversationId: String, afterSeq: Int64, chatDpopToken: String) throws -> PushFetchBundle
+    func fetchMissingEntries(canonicalQuery: String, readHeaders: [PlatformHttpHeader], chatDpopToken: String) throws -> PushFetchBundle
 
     /**
-     * Fetch DID-rooted authorized ATProto chat device keys for `did` (`I4` / `F-02`).
+     * Legacy callback retained for host compatibility. The foreground SDK verifies repository proofs.
      */
     func getAuthorizedDeviceKeys(did: String, chatDpopToken: String?) throws -> [AuthorizedPeerDeviceKey]
 }
@@ -2493,19 +2493,19 @@ open class PushFetchTransportImpl:
     }
 
     /**
-     * Fetch sequenced `chat.entries` with `seq > after_seq` (and optional `metadata_snapshots`).
+     * Fetch getEntries at the configured service with this exact query, signed headers, and cached authorization.
      */
-    open func fetchMissingEntries(conversationId: String, afterSeq: Int64, chatDpopToken: String) throws -> PushFetchBundle {
+    open func fetchMissingEntries(canonicalQuery: String, readHeaders: [PlatformHttpHeader], chatDpopToken: String) throws -> PushFetchBundle {
         return try FfiConverterTypePushFetchBundle.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_pushfetchtransport_fetch_missing_entries(self.uniffiClonePointer(),
-                                                                                  FfiConverterString.lower(conversationId),
-                                                                                  FfiConverterInt64.lower(afterSeq),
+                                                                                  FfiConverterString.lower(canonicalQuery),
+                                                                                  FfiConverterSequenceTypePlatformHttpHeader.lower(readHeaders),
                                                                                   FfiConverterString.lower(chatDpopToken), $0)
         })
     }
 
     /**
-     * Fetch DID-rooted authorized ATProto chat device keys for `did` (`I4` / `F-02`).
+     * Legacy callback retained for host compatibility. The foreground SDK verifies repository proofs.
      */
     open func getAuthorizedDeviceKeys(did: String, chatDpopToken: String?) throws -> [AuthorizedPeerDeviceKey] {
         return try FfiConverterSequenceTypeAuthorizedPeerDeviceKey.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
@@ -2523,8 +2523,8 @@ private enum UniffiCallbackInterfacePushFetchTransport {
     static var vtable: UniffiVTableCallbackInterfacePushFetchTransport = .init(
         fetchMissingEntries: { (
             uniffiHandle: UInt64,
-            conversationId: RustBuffer,
-            afterSeq: Int64,
+            canonicalQuery: RustBuffer,
+            readHeaders: RustBuffer,
             chatDpopToken: RustBuffer,
             uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
@@ -2535,8 +2535,8 @@ private enum UniffiCallbackInterfacePushFetchTransport {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return try uniffiObj.fetchMissingEntries(
-                    conversationId: FfiConverterString.lift(conversationId),
-                    afterSeq: FfiConverterInt64.lift(afterSeq),
+                    canonicalQuery: FfiConverterString.lift(canonicalQuery),
+                    readHeaders: FfiConverterSequenceTypePlatformHttpHeader.lift(readHeaders),
                     chatDpopToken: FfiConverterString.lift(chatDpopToken)
                 )
             }
@@ -10338,11 +10338,18 @@ public func FfiConverterTypeProposeResult_lower(_ value: ProposeResult) -> RustB
 public struct PushFetchBundle {
     public var entries: [FetchedPushEntry]
     public var metadataSnapshot: FetchedMetadataSnapshot?
+    /**
+     * Legacy transport hints. Device authorization uses repository-proven directory rows.
+     */
     public var authorizedDeviceKeys: [AuthorizedPeerDeviceKey]
 
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
-    public init(entries: [FetchedPushEntry], metadataSnapshot: FetchedMetadataSnapshot?, authorizedDeviceKeys: [AuthorizedPeerDeviceKey]) {
+    public init(entries: [FetchedPushEntry], metadataSnapshot: FetchedMetadataSnapshot?,
+                /* 
+                    * Legacy transport hints. Device authorization uses repository-proven directory rows.
+                    */ authorizedDeviceKeys: [AuthorizedPeerDeviceKey])
+    {
         self.entries = entries
         self.metadataSnapshot = metadataSnapshot
         self.authorizedDeviceKeys = authorizedDeviceKeys
@@ -18218,10 +18225,10 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_platformtransport_disconnect_realtime_stream() != 46630 {
         return InitializationResult.apiChecksumMismatch
     }
-    if uniffi_catbird_mls_checksum_method_pushfetchtransport_fetch_missing_entries() != 49059 {
+    if uniffi_catbird_mls_checksum_method_pushfetchtransport_fetch_missing_entries() != 34839 {
         return InitializationResult.apiChecksumMismatch
     }
-    if uniffi_catbird_mls_checksum_method_pushfetchtransport_get_authorized_device_keys() != 40674 {
+    if uniffi_catbird_mls_checksum_method_pushfetchtransport_get_authorized_device_keys() != 18012 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_pushkeystore_load_db_key() != 20734 {
