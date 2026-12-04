@@ -2435,7 +2435,7 @@ public protocol PushFetchTransport: AnyObject {
     func fetchMissingEntries(conversationId: String, afterSeq: Int64, chatDpopToken: String) throws -> PushFetchBundle
 
     /**
-     * Fetch DID-rooted authorized ATProto chat device keys for `did` (`I4` / `F-02`).
+     * Legacy callback retained for host compatibility. The foreground SDK verifies repository proofs.
      */
     func getAuthorizedDeviceKeys(did: String, chatDpopToken: String?) throws -> [AuthorizedPeerDeviceKey]
 }
@@ -2505,7 +2505,7 @@ open class PushFetchTransportImpl:
     }
 
     /**
-     * Fetch DID-rooted authorized ATProto chat device keys for `did` (`I4` / `F-02`).
+     * Legacy callback retained for host compatibility. The foreground SDK verifies repository proofs.
      */
     open func getAuthorizedDeviceKeys(did: String, chatDpopToken: String?) throws -> [AuthorizedPeerDeviceKey] {
         return try FfiConverterSequenceTypeAuthorizedPeerDeviceKey.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
@@ -10338,11 +10338,18 @@ public func FfiConverterTypeProposeResult_lower(_ value: ProposeResult) -> RustB
 public struct PushFetchBundle {
     public var entries: [FetchedPushEntry]
     public var metadataSnapshot: FetchedMetadataSnapshot?
+    /**
+     * Legacy transport hints. Device authorization uses repository-proven directory rows.
+     */
     public var authorizedDeviceKeys: [AuthorizedPeerDeviceKey]
 
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
-    public init(entries: [FetchedPushEntry], metadataSnapshot: FetchedMetadataSnapshot?, authorizedDeviceKeys: [AuthorizedPeerDeviceKey]) {
+    public init(entries: [FetchedPushEntry], metadataSnapshot: FetchedMetadataSnapshot?,
+                /* 
+                    * Legacy transport hints. Device authorization uses repository-proven directory rows.
+                    */ authorizedDeviceKeys: [AuthorizedPeerDeviceKey])
+    {
         self.entries = entries
         self.metadataSnapshot = metadataSnapshot
         self.authorizedDeviceKeys = authorizedDeviceKeys
@@ -18221,7 +18228,7 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_pushfetchtransport_fetch_missing_entries() != 49059 {
         return InitializationResult.apiChecksumMismatch
     }
-    if uniffi_catbird_mls_checksum_method_pushfetchtransport_get_authorized_device_keys() != 40674 {
+    if uniffi_catbird_mls_checksum_method_pushfetchtransport_get_authorized_device_keys() != 18012 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_pushkeystore_load_db_key() != 20734 {
