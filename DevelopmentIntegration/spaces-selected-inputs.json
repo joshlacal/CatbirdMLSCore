@@ -4,8 +4,8 @@
     {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "05813f977fb5d71d9a573fa705c88ecfa1f5474f",
-      "source_jj_commit": "05813f977fb5d71d9a573fa705c88ecfa1f5474f"
+      "source_git_head": "be99525a7495cc13fe2d05317371e73c91e7aef0",
+      "source_jj_commit": "be99525a7495cc13fe2d05317371e73c91e7aef0"
     },
     {
       "path": "Petrel",
@@ -16,20 +16,20 @@
     {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "18902305a2ea0032778b5d0021ed755785a27eaf",
-      "source_jj_commit": "18902305a2ea0032778b5d0021ed755785a27eaf"
+      "source_git_head": "526cff74605c80df51c977f26ccb6acf260238d9",
+      "source_jj_commit": "526cff74605c80df51c977f26ccb6acf260238d9"
     },
     {
       "path": "native-inputs/catbird-atproto",
       "repository": "catbird-atproto",
-      "source_git_head": "a74db5ccd43ed9a0a3e6a068bbbfb4014c838b46",
-      "source_jj_commit": "a74db5ccd43ed9a0a3e6a068bbbfb4014c838b46"
+      "source_git_head": "f47fb6e7a75af9fa2d0c7c994391ea8382e5b0f7",
+      "source_jj_commit": "f47fb6e7a75af9fa2d0c7c994391ea8382e5b0f7"
     },
     {
       "path": "native-inputs/catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "ec3f699a6e7576c51372868dd08882d5281365ab",
-      "source_jj_commit": "ec3f699a6e7576c51372868dd08882d5281365ab"
+      "source_git_head": "c74b84d5bc0f25ccb5039a6d71625cb902ae563d",
+      "source_jj_commit": "c74b84d5bc0f25ccb5039a6d71625cb902ae563d"
     },
     {
       "path": "native-inputs/labyrinth",
@@ -46,11 +46,11 @@
     {
       "path": "native-inputs/PetrelCatbird",
       "repository": "PetrelCatbird-rust",
-      "source_git_head": "18902305a2ea0032778b5d0021ed755785a27eaf",
-      "source_jj_commit": "18902305a2ea0032778b5d0021ed755785a27eaf"
+      "source_git_head": "526cff74605c80df51c977f26ccb6acf260238d9",
+      "source_jj_commit": "526cff74605c80df51c977f26ccb6acf260238d9"
     }
   ],
   "schema_version": 2,
-  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.36 Apple framework was built from the immutable Rust revisions under native-inputs.",
+  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.37 Apple framework was built from the immutable Rust revisions under native-inputs.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
