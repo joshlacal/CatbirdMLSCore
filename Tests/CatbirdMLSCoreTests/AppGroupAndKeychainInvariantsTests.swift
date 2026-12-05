@@ -183,6 +183,39 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     XCTAssertEqual(actual.isExcludedFromBackup, true)
   }
 
+  func testIncrementalProtectionPassCoversNewAndReplacedEntries() throws {
+    let db = tempRoot.appendingPathComponent("acct.db")
+    try Data([0]).write(to: db)
+    try MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: tempRoot)
+
+    // A file created after the full pass (as SQLite creates -wal) is protected incrementally.
+    let wal = tempRoot.appendingPathComponent("acct.db-wal")
+    try Data([1]).write(to: wal)
+    try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: tempRoot)
+    XCTAssertEqual(try wal.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+    // Deleted and recreated under the same name: a new file identity, so protected again.
+    try FileManager.default.removeItem(at: wal)
+    try Data([2]).write(to: wal)
+    var unprotected = URL(fileURLWithPath: wal.path)
+    var cleared = URLResourceValues()
+    cleared.isExcludedFromBackup = false
+    try unprotected.setResourceValues(cleared)
+    try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: tempRoot)
+    XCTAssertEqual(try URL(fileURLWithPath: wal.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    XCTAssertEqual(try URL(fileURLWithPath: db.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+  }
+
+  func testIncrementalProtectionPassWithoutPriorFullPassRunsFullPass() throws {
+    let dir = tempRoot.appendingPathComponent("fresh-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("x.db")
+    try Data([0]).write(to: file)
+    try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+    XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    XCTAssertEqual(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+  }
+
   func testI8KeychainPlatformKeyStoreUsesAfterFirstUnlockThisDeviceOnlyAndDidHash() throws {
     let backend = RecordingKeychainBackend()
     let keystore = KeychainPlatformKeyStore(
