@@ -214,6 +214,9 @@ public enum MLSAppGroupStorage {
   #endif
   private static let protectionResourceKeySet = Set(protectionResourceKeys)
 
+  /// Full `I8` pass: the directory and every entry in it. Run at storage preparation, coordinator
+  /// open, resume, and after rare operations that create files. It also records each entry's
+  /// identity so `applyProtectionAttributesToNewEntries(in:)` can skip files already covered.
   public static func applyProtectionAttributes(toDirectoryAndContents mlsDir: URL) throws {
     try ensureExcludedFromBackupAndCompleteUntilFirstAuth(at: mlsDir)
     guard let entries = try? FileManager.default.contentsOfDirectory(
@@ -222,10 +225,77 @@ public enum MLSAppGroupStorage {
     ) else {
       return
     }
+    var seen: [String: ProtectedFileIdentity] = [:]
     for entry in entries {
-      try? ensureExcludedFromBackupAndCompleteUntilFirstAuth(at: entry)
+      do {
+        try ensureExcludedFromBackupAndCompleteUntilFirstAuth(at: entry)
+        if let identity = ProtectedFileIdentity(path: entry.path) {
+          seen[entry.lastPathComponent] = identity
+        }
+      } catch {
+        // Left out of `seen`, so the next incremental pass retries it.
+      }
+    }
+    protectedEntriesLock.withLock { protectedEntries[mlsDir.standardizedFileURL.path] = seen }
+  }
+
+  /// Incremental `I8` pass for hot paths such as every `sync()`: protects only entries that did
+  /// not exist, or were replaced (new inode or birth time, as when SQLite deletes and recreates
+  /// the WAL and shared-memory files), since the last pass over `mlsDir`. Costs one `readdir`
+  /// plus one `lstat` per entry when nothing changed. Without a prior full pass in this process
+  /// it runs one.
+  public static func applyProtectionAttributesToNewEntries(in mlsDir: URL) throws {
+    let key = mlsDir.standardizedFileURL.path
+    guard let known = protectedEntriesLock.withLock({ protectedEntries[key] }) else {
+      try applyProtectionAttributes(toDirectoryAndContents: mlsDir)
+      return
+    }
+    let names = try FileManager.default.contentsOfDirectory(atPath: mlsDir.path)
+    var current: [String: ProtectedFileIdentity] = [:]
+    current.reserveCapacity(names.count)
+    var changed = names.count != known.count
+    for name in names {
+      let entry = mlsDir.appendingPathComponent(name)
+      guard let identity = ProtectedFileIdentity(path: entry.path) else { continue }
+      if known[name] == identity {
+        current[name] = identity
+        continue
+      }
+      changed = true
+      do {
+        try ensureExcludedFromBackupAndCompleteUntilFirstAuth(at: entry)
+        current[name] = identity
+      } catch {
+        // Not recorded, so the next pass retries it.
+      }
+    }
+    if changed {
+      protectedEntriesLock.withLock { protectedEntries[key] = current }
     }
   }
+
+  /// What makes a directory entry the same file for the incremental pass.
+  struct ProtectedFileIdentity: Equatable, Sendable {
+    let inode: UInt64
+    let birthSeconds: Int
+    let birthNanoseconds: Int
+
+    init?(path: String) {
+      var info = stat()
+      guard lstat(path, &info) == 0 else { return nil }
+      inode = UInt64(info.st_ino)
+      #if canImport(Darwin)
+      birthSeconds = Int(info.st_birthtimespec.tv_sec)
+      birthNanoseconds = Int(info.st_birthtimespec.tv_nsec)
+      #else
+      birthSeconds = Int(info.st_ctim.tv_sec)
+      birthNanoseconds = Int(info.st_ctim.tv_nsec)
+      #endif
+    }
+  }
+
+  private static let protectedEntriesLock = NSLock()
+  nonisolated(unsafe) private static var protectedEntries: [String: [String: ProtectedFileIdentity]] = [:]
 
   private static func ensureExcludedFromBackupAndCompleteUntilFirstAuth(at url: URL) throws {
     let existing = try? url.resourceValues(forKeys: protectionResourceKeySet)
@@ -1006,13 +1076,13 @@ public final class MLSClientCoordinator {
     do {
       synced = try await runOffMain {
         let count = try c.sync()
-        if count > 0 {
-          try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
-        }
+        // Incremental I8 pass: one readdir and an lstat per entry unless SQLite created or
+        // replaced a file, so it runs on every pass rather than only when rows changed.
+        try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
         return count
       }
     } catch CatbirdMLS.MlsError.SyncIncomplete(let message) {
-      try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir) }
+      try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir) }
       scheduleBackgroundOutboxDrain()
       throw CatbirdMLS.MlsError.SyncIncomplete(message: message)
     }
@@ -1931,6 +2001,8 @@ public final class MLSClientCoordinator {
   public func resumeFromBackground() async throws {
     let c = client
     let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    // Mint the first sync's getConversations/getEntries tokens while the SQLite handle reopens.
+    petrelTransport?.warmForegroundReadServiceAuthIfNeeded()
     try await runOffMain {
       try c.resumeFromBackground()
       try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)

@@ -64,8 +64,9 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   private let lock = NSLock()
   private var webSocketTask: URLSessionWebSocketTask?
   private var webSocketSession: URLSession?
-  private var prewarmedSendServiceAuth: PrewarmedServiceAuthSlot?
-  private var inFlightSendWarmTask: Task<Bool, Never>?
+  /// Single-use pre-warmed tokens, at most one per `lxm` NSID.
+  private var prewarmedServiceAuth: [String: PrewarmedServiceAuthSlot] = [:]
+  private var inFlightWarmTasks: [String: Task<Bool, Never>] = [:]
   private var prewarmGeneration: UInt64 = 0
   private var cachedPersonalSpaceRoute: CachedPersonalSpaceRoute?
 
@@ -179,46 +180,76 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   /// Safe to call repeatedly on room entry and composer focus: no-op when no `ATProtoClient` is
   /// attached, when a `<38s` token is already warm, or when a warm-up task is already in flight.
   public func warmSendServiceAuthIfNeeded() {
-    _ = ensureSendServiceAuthWarmTask()
+    _ = ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID)
   }
 
   /// Awaits completion of a single-use (`<40s`) `sendMessage` service-auth pre-warm if needed.
   @discardableResult
   public func warmSendServiceAuthNow() async -> Bool {
-    guard let task = ensureSendServiceAuthWarmTask() else {
+    guard let task = ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID) else {
       return hasFreshPrewarmedSendServiceAuth
     }
     return await task.value
   }
+
+  /// Pre-warms one single-use token each for the read calls the first sync after a foreground
+  /// transition makes (`getConversations`, `getEntries`), so that sync does not wait on a PDS
+  /// `getServiceAuth` round trip. Same rules as the `sendMessage` slot: `<38s` age, atomic pop,
+  /// `lxm`-scoped, never reused. Never runs inside an app extension (`I10`: the NSE must not
+  /// mint or refresh credentials it does not need).
+  public func warmForegroundReadServiceAuthIfNeeded() {
+    guard !Self.isRunningInAppExtension else { return }
+    for nsid in Self.foregroundWarmReadNSIDs {
+      _ = ensureServiceAuthWarmTask(nsid: nsid)
+    }
+  }
+
+  /// `lxm`s whose single-use token may be pre-warmed on foreground.
+  static let foregroundWarmReadNSIDs: [String] = [
+    "blue.catbird.chat.getConversations",
+    "blue.catbird.chat.getEntries",
+  ]
+
+  private static let isRunningInAppExtension: Bool = Bundle.main.bundleURL.pathExtension == "appex"
 
   /// Evicts any pre-warmed service-auth token, cancels in-flight warm-up tasks, and clears
   /// cached Space PDS routing (called on background transition, sign-out, account switch, or close).
   public func invalidatePrewarmedServiceAuth() {
     lock.lock()
     prewarmGeneration &+= 1
-    prewarmedSendServiceAuth = nil
+    prewarmedServiceAuth.removeAll()
     cachedPersonalSpaceRoute = nil
-    let task = inFlightSendWarmTask
-    inFlightSendWarmTask = nil
+    let tasks = Array(inFlightWarmTasks.values)
+    inFlightWarmTasks.removeAll()
     lock.unlock()
-    task?.cancel()
+    for task in tasks { task.cancel() }
   }
 
   internal var hasFreshPrewarmedSendServiceAuth: Bool {
+    hasFreshPrewarmedServiceAuth(nsid: Self.sendMessageNSID)
+  }
+
+  internal func hasFreshPrewarmedServiceAuth(nsid: String) -> Bool {
     let nowNs = uptimeNanosecondsProvider()
     lock.lock()
     defer { lock.unlock() }
-    guard let slot = prewarmedSendServiceAuth else { return false }
+    guard let slot = prewarmedServiceAuth[nsid] else { return false }
     if nowNs >= slot.mintedAtUptimeNs,
        (nowNs - slot.mintedAtUptimeNs) < Self.maxPrewarmedServiceAuthAgeNanoseconds
     {
       return true
     }
-    prewarmedSendServiceAuth = nil
+    prewarmedServiceAuth[nsid] = nil
     return false
   }
 
-  private func ensureSendServiceAuthWarmTask(ifGeneration expectedGeneration: UInt64? = nil) -> Task<Bool, Never>? {
+  /// The in-flight warm-up for `nsid`, if any, so a request can await it instead of minting a
+  /// second token for the same `lxm` while the first is still on its way.
+  private func inFlightWarmTask(nsid: String) -> Task<Bool, Never>? {
+    lock.withLock { inFlightWarmTasks[nsid] }
+  }
+
+  private func ensureServiceAuthWarmTask(nsid: String, ifGeneration expectedGeneration: UInt64? = nil) -> Task<Bool, Never>? {
     guard atProtoClient != nil || serviceAuthMinter != nil else { return nil }
     let nowNs = uptimeNanosecondsProvider()
     lock.lock()
@@ -226,16 +257,16 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       lock.unlock()
       return nil
     }
-    if let existing = prewarmedSendServiceAuth {
+    if let existing = prewarmedServiceAuth[nsid] {
       if nowNs >= existing.mintedAtUptimeNs,
          (nowNs - existing.mintedAtUptimeNs) < Self.maxPrewarmedServiceAuthAgeNanoseconds
       {
         lock.unlock()
         return nil
       }
-      prewarmedSendServiceAuth = nil
+      prewarmedServiceAuth[nsid] = nil
     }
-    if let inFlight = inFlightSendWarmTask {
+    if let inFlight = inFlightWarmTasks[nsid] {
       lock.unlock()
       return inFlight
     }
@@ -244,17 +275,17 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     let task = Task.detached(priority: .userInitiated) { [weak self] () -> Bool in
       guard let self, !Task.isCancelled else { return false }
       do {
-        let minted = try await self.mintServiceAuthToken(aud: configuredAud, nsid: Self.sendMessageNSID)
+        let minted = try await self.mintServiceAuthToken(aud: configuredAud, nsid: nsid)
         guard !Task.isCancelled else { return false }
         let receivedAtNs = self.uptimeNanosecondsProvider()
         return self.lock.withLock {
-          if self.inFlightSendWarmTask != nil, self.prewarmGeneration == capturedGeneration {
-            self.inFlightSendWarmTask = nil
+          if self.inFlightWarmTasks[nsid] != nil, self.prewarmGeneration == capturedGeneration {
+            self.inFlightWarmTasks[nsid] = nil
             guard receivedAtNs >= nowNs,
                   receivedAtNs - nowNs < Self.maxPrewarmedServiceAuthAgeNanoseconds
             else { return false }
-            if self.prewarmedSendServiceAuth == nil {
-              self.prewarmedSendServiceAuth = PrewarmedServiceAuthSlot(
+            if self.prewarmedServiceAuth[nsid] == nil {
+              self.prewarmedServiceAuth[nsid] = PrewarmedServiceAuthSlot(
                 token: minted.token,
                 accountDid: minted.accountDid,
                 aud: configuredAud,
@@ -268,30 +299,30 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       } catch {
         self.lock.withLock {
           if self.prewarmGeneration == capturedGeneration {
-            self.inFlightSendWarmTask = nil
+            self.inFlightWarmTasks[nsid] = nil
           }
         }
         return false
       }
     }
-    inFlightSendWarmTask = task
+    inFlightWarmTasks[nsid] = task
     lock.unlock()
     return task
   }
 
-  /// Atomically removes and validates the single pre-warmed `sendMessage` service-auth token.
+  /// Atomically removes and validates the single pre-warmed service-auth token for `nsid`.
   /// Unconditionally clears the slot on first touch so a `jti` can NEVER be returned twice (`ENFORCE_JTI=true`).
-  private func popPrewarmedSendServiceAuthToken(
+  private func popPrewarmedServiceAuthToken(
+    nsid: String,
     expectedAccountDid: String?,
     expectedAud: String
   ) -> String? {
     let nowNs = uptimeNanosecondsProvider()
     lock.lock()
-    guard let slot = prewarmedSendServiceAuth else {
+    guard let slot = prewarmedServiceAuth.removeValue(forKey: nsid) else {
       lock.unlock()
       return nil
     }
-    prewarmedSendServiceAuth = nil
     lock.unlock()
 
     guard !slot.token.isEmpty,
@@ -480,8 +511,25 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
             } else {
               activeDid = boundAccountDid
             }
-            if let popped = self.popPrewarmedSendServiceAuthToken(
+            if let popped = self.popPrewarmedServiceAuthToken(
+              nsid: nsid,
               expectedAccountDid: activeDid,
+              expectedAud: configuredHomeDsDid
+            ) {
+              token = popped
+            } else {
+              token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
+            }
+          } else if Self.foregroundWarmReadNSIDs.contains(nsid) {
+            // A foreground warm-up already on its way is awaited rather than raced with a
+            // second mint. The popped token still passes the bound-account check: the slot
+            // records the account that minted it, compared against the bound account here.
+            if let inFlight = self.inFlightWarmTask(nsid: nsid) {
+              _ = await inFlight.value
+            }
+            if let popped = self.popPrewarmedServiceAuthToken(
+              nsid: nsid,
+              expectedAccountDid: boundAccountDid,
               expectedAud: configuredHomeDsDid
             ) {
               token = popped
@@ -542,14 +590,14 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
           timeoutSeconds: 25.0
         )
         if replenishSendWarmup, http.statusCode < 400 {
-          _ = self.ensureSendServiceAuthWarmTask(ifGeneration: generation)
+          _ = self.ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID, ifGeneration: generation)
         }
         return Self.makePlatformHttpResponse(data: data, http: http)
       case let .performOverride(authedRawRequest, replenishSendWarmup):
         guard let httpOverride = self.httpOverride else { break }
         let response = try httpOverride(authedRawRequest)
         if replenishSendWarmup, response.status < 400 {
-          _ = self.ensureSendServiceAuthWarmTask(ifGeneration: generation)
+          _ = self.ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID, ifGeneration: generation)
         }
         return response
       case let .completed(directResponse):
