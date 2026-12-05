@@ -6,7 +6,7 @@ Guidance for Claude Code when working in CatbirdMLSCore.
 
 CatbirdMLSCore is the thin Swift host layer over the Rust `catbird-mls` SDK (UniFFI `CatbirdMlsClient`), shared by the Catbird app and its Notification Service Extension (NSE). Rust owns MLS/OpenMLS state, the SQLCipher database, sync, the Labyrinth archive and push decryption. This package supplies only what needs Apple APIs: Keychain, App Group paths and file protection, the Petrel-backed HTTP transport, NSE entry points and Darwin notifications. There is no GRDB, no Swift MLS state and no Swift-side database schema.
 
-Release status (2026-12-05): `v1.5.35` is the published release-qualified Apple XCFramework on `main`. Its native sources, generated interface and archive are recorded in `Scripts/ffi-release-inputs.json`. Rebuild after any source change (see [FFI workflow](#ffi-workflow)).
+Release status (2026-12-05): `v1.5.36` is the published release-qualified Apple XCFramework on `main`. Its native sources, generated interface and archive are recorded in `Scripts/ffi-release-inputs.json`. Rebuild after any source change (see [FFI workflow](#ffi-workflow)).
 
 ## Commands
 
@@ -74,7 +74,7 @@ Never boot or touch the `iPhone 18 Pro Max` simulator (`51D953A5-461C-42C0-A947-
 3. Regenerate and verify `DevelopmentIntegration/spaces-apple-artifact-manifest.json` (commands in [DevelopmentIntegration/README.md](DevelopmentIntegration/README.md)).
 4. Run the tests through `DevelopmentIntegration/run-local.sh`.
 
-`Package.swift` selects the FFI in this order: `CATBIRD_MLS_FFI_PATH` (must name a marker-verified local or simulator framework, otherwise evaluation stops), then a marker-verified `Sources/CatbirdMLSFFI.xcframework`, then a marker-verified `Sources/CatbirdMLSFFISimulator.xcframework`, then the public `v1.5.35` release. `CATBIRD_MLS_LOCAL_INTEGRATION=0` skips the sibling packages and the automatic local-framework selection. The `v1.5.35` binary matches the checked-in interface (`Scripts/ffi-release-inputs.json` records its generated Swift hash and source commits, and `Package.swift` checks them). Any interface change needs a new immutable release built with it, because UniFFI checksums include callback metadata. Publishing is a release gate that needs Josh's approval.
+`Package.swift` selects the FFI in this order: `CATBIRD_MLS_FFI_PATH` (must name a marker-verified local or simulator framework, otherwise evaluation stops), then a marker-verified `Sources/CatbirdMLSFFI.xcframework`, then a marker-verified `Sources/CatbirdMLSFFISimulator.xcframework`, then the public `v1.5.36` release. `CATBIRD_MLS_LOCAL_INTEGRATION=0` skips the sibling packages and the automatic local-framework selection. The `v1.5.36` binary matches the checked-in interface (`Scripts/ffi-release-inputs.json` records its generated Swift hash and source commits, and `Package.swift` checks them). Any interface change needs a new immutable release built with it, because UniFFI checksums include callback metadata. Publishing is a release gate that needs Josh's approval.
 
 Frameworks from `rebuild-ffi.sh` are built without `catbird-mls`'s `sim` feature: `buggify!` compiles to `false`, planted bugs never activate, and SQLite runs on its default VFS. The deterministic seams fall back to the system clock and OS entropy.
 
