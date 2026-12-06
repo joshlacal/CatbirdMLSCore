@@ -598,6 +598,11 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func approveDeviceWithKey(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws
 
+    /**
+     * This device's unused key-package count, read with a signed own-device inventory request.
+     */
+    func availableKeyPackageCount() throws -> UInt64
+
     func buildSignedPushGatewayRegistration(gatewayUrl: String, appId: String, pushKey: String, enabled: Bool) throws -> SignedPushGatewayRegistration
 
     func cancelOtcPairing() throws
@@ -922,6 +927,15 @@ open class CatbirdMlsClient:
                                                                                   FfiConverterData.lower(targetSignaturePublicKey),
                                                                                   FfiConverterInt64.lower(targetAuthGeneration), $0)
         }
+    }
+
+    /**
+     * This device's unused key-package count, read with a signed own-device inventory request.
+     */
+    open func availableKeyPackageCount() throws -> UInt64 {
+        return try FfiConverterUInt64.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_available_key_package_count(self.uniffiClonePointer(), $0)
+        })
     }
 
     open func buildSignedPushGatewayRegistration(gatewayUrl: String, appId: String, pushKey: String, enabled: Bool) throws -> SignedPushGatewayRegistration {
@@ -9539,14 +9553,25 @@ public struct PendingGroupCreationStatus {
     public var state: PendingGroupCreationState
     public var retryAtMs: Int64?
     public var lastErrorCode: String?
+    /**
+     * What the delivery service last answered a replayed attempt (HTTP status and error code,
+     * or `transport` when no answer arrived), so a stuck creation can say what refused it.
+     */
+    public var lastServerRefusal: String?
 
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
-    public init(conversationId: String, state: PendingGroupCreationState, retryAtMs: Int64?, lastErrorCode: String?) {
+    public init(conversationId: String, state: PendingGroupCreationState, retryAtMs: Int64?, lastErrorCode: String?,
+                /* 
+                    * What the delivery service last answered a replayed attempt (HTTP status and error code,
+                    * or `transport` when no answer arrived), so a stuck creation can say what refused it.
+                    */ lastServerRefusal: String? = nil)
+    {
         self.conversationId = conversationId
         self.state = state
         self.retryAtMs = retryAtMs
         self.lastErrorCode = lastErrorCode
+        self.lastServerRefusal = lastServerRefusal
     }
 }
 
@@ -9564,6 +9589,9 @@ extension PendingGroupCreationStatus: Equatable, Hashable {
         if lhs.lastErrorCode != rhs.lastErrorCode {
             return false
         }
+        if lhs.lastServerRefusal != rhs.lastServerRefusal {
+            return false
+        }
         return true
     }
 
@@ -9572,6 +9600,7 @@ extension PendingGroupCreationStatus: Equatable, Hashable {
         hasher.combine(state)
         hasher.combine(retryAtMs)
         hasher.combine(lastErrorCode)
+        hasher.combine(lastServerRefusal)
     }
 }
 
@@ -9585,7 +9614,8 @@ public struct FfiConverterTypePendingGroupCreationStatus: FfiConverterRustBuffer
                 conversationId: FfiConverterString.read(from: &buf),
                 state: FfiConverterTypePendingGroupCreationState.read(from: &buf),
                 retryAtMs: FfiConverterOptionInt64.read(from: &buf),
-                lastErrorCode: FfiConverterOptionString.read(from: &buf)
+                lastErrorCode: FfiConverterOptionString.read(from: &buf),
+                lastServerRefusal: FfiConverterOptionString.read(from: &buf)
             )
     }
 
@@ -9594,6 +9624,7 @@ public struct FfiConverterTypePendingGroupCreationStatus: FfiConverterRustBuffer
         FfiConverterTypePendingGroupCreationState.write(value.state, into: &buf)
         FfiConverterOptionInt64.write(value.retryAtMs, into: &buf)
         FfiConverterOptionString.write(value.lastErrorCode, into: &buf)
+        FfiConverterOptionString.write(value.lastServerRefusal, into: &buf)
     }
 }
 
@@ -17914,6 +17945,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_approve_device_with_key() != 48294 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_available_key_package_count() != 35492 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_build_signed_push_gateway_registration() != 29444 {
