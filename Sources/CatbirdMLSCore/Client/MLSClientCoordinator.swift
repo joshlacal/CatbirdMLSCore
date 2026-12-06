@@ -1133,6 +1133,16 @@ public final class MLSClientCoordinator {
     }
   }
 
+  /// This device's unused key-package count, read from the delivery service with a signed
+  /// own-device inventory request. Unlike `availablePackageCount` in an unsigned device list,
+  /// this reflects what the server holds for this device under its current signing key.
+  public func availableKeyPackageCount() async throws -> UInt64 {
+    let c = client
+    return try await runOffMain {
+      try c.availableKeyPackageCount()
+    }
+  }
+
   /// One `sync` pass, then its post-sync work: file protection and the outbox drain. A
   /// `SyncIncomplete` still synced every conversation it does not name, so that work runs before
   /// the error is rethrown. Concurrent callers coalesce onto the in-flight pass (or a single
