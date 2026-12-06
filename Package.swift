@@ -120,8 +120,8 @@ let selectedLocalRelativeFFI: String? = {
 func publishedArtifact() -> Target {
   let target: Target = .binaryTarget(
     name: "CatbirdMLSFFI",
-    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.37/CatbirdMLSFFI.xcframework.zip",
-    checksum: "a2aa37c2381a48bb85ecd7fd01a12af4a7ff4a8a02469cb7b055a2e0766e1b02"
+    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.38/CatbirdMLSFFI.xcframework.zip",
+    checksum: "8830951b78168b927f1535c22b81bf24cab260029cb905a16f43f19cdccd3d1a"
   )
   // SwiftPM evaluates repository revisions through a virtual /Package.swift before
   // creating a checkout. Only the manifest is materialized for that subprocess.
