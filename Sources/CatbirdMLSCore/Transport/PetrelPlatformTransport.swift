@@ -132,9 +132,18 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   /// opened for. `bound == nil` (extensions, tests, token-override transports) checks nothing.
   static func requireBoundAccount(active: String, bound: String?) throws {
     guard let bound else { return }
-    guard active.caseInsensitiveCompare(bound) == .orderedSame else {
+    guard isSameCanonicalDid(active, bound) else {
       throw AuthError.noActiveAccount
     }
+  }
+
+  private static func isSameCanonicalDid(_ lhs: String, _ rhs: String) -> Bool {
+    guard let canonicalLhs = try? MLSAppGroupStorage.canonicalizeAccountDid(lhs),
+          let canonicalRhs = try? MLSAppGroupStorage.canonicalizeAccountDid(rhs)
+    else {
+      return false
+    }
+    return canonicalLhs == canonicalRhs
   }
 
   // A failed Swift callback cannot return a flat Rust error through UniFFI 0.28.

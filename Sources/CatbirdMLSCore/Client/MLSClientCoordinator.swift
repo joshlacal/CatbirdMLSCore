@@ -114,7 +114,12 @@ public enum MLSAppGroupStorage {
   private static let didHashCacheLock = NSLock()
   nonisolated(unsafe) private static var cachedDidHashes: [String: (canonical: String, hash: String)] = [:]
 
-  /// Canonicalize an ATProto DID (`did:plc:...` or `did:web:...`) before hashing (`I8`).
+  /// Canonicalize an ATProto bare DID (`did:plc:...` or `did:web:<hostname>`) before hashing (`I8`, `acf_7ca33f3c`).
+  ///
+  /// Matches Rust `catbird_mls::client::config::normalize_account_did` 100%:
+  /// - Rejects `#` fragments, `?` queries, `%` percent-encoding, non-ASCII, and internal whitespace/control bytes;
+  /// - Rejects uppercase characters in `did:plc:` method-specific identifiers;
+  /// - Rejects path-based or port-bearing `did:web:` (`:` or `/`) and lowercases only `did:web:<hostname>`.
   public static func canonicalizeAccountDid(_ rawDid: String) throws -> String {
     didHashCacheLock.lock()
     if let cached = cachedDidHashes[rawDid] {
@@ -124,26 +129,65 @@ public enum MLSAppGroupStorage {
     didHashCacheLock.unlock()
 
     let trimmed = rawDid.trimmingCharacters(in: .whitespacesAndNewlines)
-    let bare = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-      .first
-      .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-    let parts = bare.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+    guard !trimmed.isEmpty,
+          trimmed.utf8.count <= 2048,
+          trimmed.utf8.allSatisfy({ byte in
+            byte > 0x20 && byte < 0x7F && byte != 0x23 && byte != 0x3F && byte != 0x25
+          })
+    else {
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid ATProto account DID: \(rawDid)")
+    }
+
+    let parts = trimmed.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
     guard parts.count == 3 else {
       throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid ATProto account DID: \(rawDid)")
     }
-    let scheme = parts[0].lowercased()
-    let method = parts[1].lowercased()
+    let scheme = String(parts[0])
+    let method = String(parts[1])
     let rawSpecific = String(parts[2])
-    guard scheme == "did", !method.isEmpty, !rawSpecific.isEmpty else {
+    guard scheme.lowercased() == "did", !method.isEmpty, !rawSpecific.isEmpty else {
       throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid ATProto account DID: \(rawDid)")
     }
-    let specific: String
-    if method == "web" || method == "plc" {
-      specific = rawSpecific.lowercased()
-    } else {
-      specific = rawSpecific
+
+    switch method.lowercased() {
+    case "plc":
+      guard scheme == "did",
+            method == "plc",
+            rawSpecific.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) })
+      else {
+        throw CatbirdMLS.MlsError.InvalidInput(
+          message: "did:plc account DID must be canonical lowercase ASCII: \(rawDid)"
+        )
+      }
+      return "did:plc:\(rawSpecific)"
+    case "web":
+      guard !rawSpecific.contains(":"), !rawSpecific.contains("/") else {
+        throw CatbirdMLS.MlsError.InvalidInput(
+          message: "Path-based or port-bearing did:web is not supported in ATProto: \(rawDid)"
+        )
+      }
+      let hostLower = rawSpecific.lowercased()
+      let labels = hostLower.split(separator: ".", omittingEmptySubsequences: false)
+      let validHost = !labels.isEmpty
+        && hostLower.utf8.count <= 253
+        && labels.allSatisfy { label in
+          !label.isEmpty
+            && label.utf8.count <= 63
+            && !label.hasPrefix("-")
+            && !label.hasSuffix("-")
+            && label.utf8.allSatisfy {
+              ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2D
+            }
+        }
+      guard validHost else {
+        throw CatbirdMLS.MlsError.InvalidInput(
+          message: "Invalid did:web hostname in account DID: \(rawDid)"
+        )
+      }
+      return "did:web:\(hostLower)"
+    default:
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Unsupported ATProto DID method: \(rawDid)")
     }
-    return "\(scheme):\(method):\(specific)"
   }
 
   public static func accountDidHash(for accountDid: String) throws -> String {
@@ -366,12 +410,15 @@ public enum MLSPushExtensionProcessor {
     guard let rawConvo = (dict["conversationId"] as? String)
             ?? (dict["conversation_id"] as? String)
             ?? (dict["convo_id"] as? String),
+          let canonicalConvo = KeychainPlatformKeyStore.canonicalUUIDv4(
+            rawConvo.trimmingCharacters(in: .whitespacesAndNewlines)
+          ),
           let rawHash = (dict["recipientAccountHash"] as? String)
             ?? (dict["recipient_account_hash"] as? String)
-            ?? (dict["recipient_account"] as? String),
-          !rawConvo.isEmpty,
-          !rawHash.isEmpty
+            ?? (dict["recipient_account"] as? String)
     else { return nil }
+    let normalizedHash = rawHash.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard isHex64Lowercase(normalizedHash) else { return nil }
 
     let kind = (dict["wakeKind"] as? String)
       ?? (dict["wake_kind"] as? String)
@@ -405,11 +452,11 @@ public enum MLSPushExtensionProcessor {
 
     return PushWakePayload(
       kind: kind,
-      conversationId: rawConvo,
+      conversationId: canonicalConvo,
       generation: generation,
       entrySeq: entrySeq,
       messageId: messageId,
-      recipientAccountHash: rawHash.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      recipientAccountHash: normalizedHash,
       fetchRequired: fetchRequired,
       senderDid: senderDid,
       inlineCiphertext: inlineCiphertext
@@ -440,14 +487,17 @@ public enum MLSPushExtensionProcessor {
       appId = record.appId
       recipientAccountHash = computedHash
     }
+    guard isHex64Lowercase(recipientAccountHash) else { return nil }
 
     guard let opened = try? PushWakeEnvelope.open(catbird, keys: keys, appId: appId),
-          !opened.header.conversationId.isEmpty
+          let canonicalConvo = KeychainPlatformKeyStore.canonicalUUIDv4(
+            opened.header.conversationId.trimmingCharacters(in: .whitespacesAndNewlines)
+          )
     else { return nil }
 
     return PushWakePayload(
       kind: opened.header.wakeKind,
-      conversationId: opened.header.conversationId,
+      conversationId: canonicalConvo,
       generation: opened.header.generation,
       entrySeq: opened.header.seq,
       messageId: "msg-\(opened.header.seq)",
@@ -456,6 +506,12 @@ public enum MLSPushExtensionProcessor {
       senderDid: nil,
       inlineCiphertext: opened.ciphertext
     )
+  }
+
+  private static func isHex64Lowercase(_ raw: String) -> Bool {
+    raw.utf8.count == 64 && raw.utf8.allSatisfy {
+      ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66)
+    }
   }
 
   private static func unwrapDictionary(_ value: Any?) -> [String: Any]? {
@@ -535,27 +591,47 @@ public enum MLSPushExtensionProcessor {
     postDarwinNotification: Bool = true
   ) -> NotificationPreview {
     do {
+      let normalizedCallerHash = accountDidHash
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      let normalizedRecipientHash = wake.recipientAccountHash
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      guard isHex64Lowercase(normalizedCallerHash),
+            normalizedCallerHash == normalizedRecipientHash,
+            let canonicalConvo = KeychainPlatformKeyStore.canonicalUUIDv4(
+              wake.conversationId.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+      else {
+        throw CatbirdMLS.MlsError.InvalidInput(
+          message: "Push wake account hash or UUIDv4 conversationId failed validation"
+        )
+      }
+      var normalizedWake = wake
+      normalizedWake.conversationId = canonicalConvo
+      normalizedWake.recipientAccountHash = normalizedCallerHash
+
       let mlsDir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRoot)
       let safeTransport = transport.map { UniFFINonThrowingPushFetchTransportProxy(inner: $0) }
       var preview = try processPushNotification(
         storageRoot: storageRoot.path,
-        accountDidHash: accountDidHash,
+        accountDidHash: normalizedCallerHash,
         keystore: keystore,
         transport: safeTransport,
-        wake: wake
+        wake: normalizedWake
       )
       if let safeTransport,
          safeTransport.didFailFetch,
          preview.fallbackGeneric,
-         !wake.fetchRequired,
-         wake.inlineCiphertext != nil
+         !normalizedWake.fetchRequired,
+         normalizedWake.inlineCiphertext != nil
       {
         preview = try processPushNotification(
           storageRoot: storageRoot.path,
-          accountDidHash: accountDidHash,
+          accountDidHash: normalizedCallerHash,
           keystore: keystore,
           transport: nil,
-          wake: wake
+          wake: normalizedWake
         )
       }
       try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: mlsDir)

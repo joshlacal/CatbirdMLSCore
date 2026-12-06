@@ -224,14 +224,37 @@ struct MLSChatCapabilityResolverTests {
     #expect(await resolver.capability(for: Self.did, forceRefresh: true) == .capable)
   }
 
-  @Test func unknownAnswerIsNeverCached() async {
+  @Test func unknownAnswerUsesShortNegativeTTLAndCanBeDisabled() async {
     let clock = Clock()
     let source = FakeSource(document: .failure(URLError(.timedOut)))
-    let resolver = MLSChatCapabilityResolver(source: source, ttl: 60, now: { clock.now })
+    let resolver = MLSChatCapabilityResolver(
+      source: source,
+      ttl: 60,
+      unknownTTL: 20,
+      now: { clock.now }
+    )
     #expect(await resolver.capability(for: Self.did) == .unknown(.network))
     source.set { $0.document = .success(Self.document(kem: Self.kemKey)) }
+    // Within unknownTTL, the transient failure stays cached to damp retry storms.
+    #expect(await resolver.capability(for: Self.did) == .unknown(.network))
+    #expect(source.documentReads == 1)
+    // Once unknownTTL elapses, the resolver retries and observes recovery.
+    clock.advance(21)
     #expect(await resolver.capability(for: Self.did) == .capable)
     #expect(source.documentReads == 2)
+
+    // Passing unknownTTL: 0 disables negative caching.
+    let uncachedSource = FakeSource(document: .failure(URLError(.timedOut)))
+    let uncached = MLSChatCapabilityResolver(
+      source: uncachedSource,
+      ttl: 60,
+      unknownTTL: 0,
+      now: { clock.now }
+    )
+    #expect(await uncached.capability(for: Self.did) == .unknown(.network))
+    uncachedSource.set { $0.document = .success(Self.document(kem: Self.kemKey)) }
+    #expect(await uncached.capability(for: Self.did) == .capable)
+    #expect(uncachedSource.documentReads == 2)
   }
 
   @Test func invalidateDropsTheCachedAnswer() async {
