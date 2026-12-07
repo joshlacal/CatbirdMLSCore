@@ -69,7 +69,7 @@ struct MLSBackupFlushFailureLogTests {
     #expect(log.failed(Failure(description: "xrpc 404"), account: "did:plc:b") == nil)
   }
 
-  @Test("Non-flushed reports leave last outcome untouched; only .flushed records success or recovery")
+  @Test("Non-flushed reports never fabricate timestamps; .idleFresh clears stale zero-queue failures honestly")
   func recordFlushReportOnlyRecordsFlushedState() {
     let log = MLSBackupFlushFailureLog()
     let account = "did:plc:honestflush"
@@ -86,6 +86,16 @@ struct MLSBackupFlushFailureLogTests {
       #expect(log.lastOutcome(account: account) == nil)
     }
 
+    // Fresh account that failed before any .flushed: .idleFresh clears the stale failure back to nil
+    // without fabricating a fake "Completed" timestamp.
+    let noPriorSuccessAccount = "did:plc:failedthenidle"
+    #expect(log.failed(Failure(description: "stale peer leaf"), account: noPriorSuccessAccount, at: t1) == .failure("stale peer leaf"))
+    #expect(
+      log.recordFlushReport(LabyrinthFlushReport(state: .idleFresh, flushedCount: 0), account: noPriorSuccessAccount, at: t2)
+        == .recovered
+    )
+    #expect(log.lastOutcome(account: noPriorSuccessAccount) == nil)
+
     // Real .flushed sync records a completion timestamp.
     let flushedReport = LabyrinthFlushReport(state: .flushed, flushedCount: 2)
     #expect(log.recordFlushReport(flushedReport, account: account, at: t2) == nil)
@@ -98,14 +108,24 @@ struct MLSBackupFlushFailureLogTests {
       #expect(log.lastOutcome(account: account) == MLSBackupFlushOutcome(failure: nil, date: t2))
     }
 
-    // After a failure, no-op reports do NOT clear the failure; only .flushed recovers.
+    // After a failure, .notEstablished and .disabled do NOT clear the failure.
     #expect(log.failed(Failure(description: "xrpc 503"), account: account, at: t4) == .failure("xrpc 503"))
-    for state in [LabyrinthFlushState.notEstablished, .disabled, .idleFresh] {
+    for state in [LabyrinthFlushState.notEstablished, .disabled] {
       let report = LabyrinthFlushReport(state: state, flushedCount: 0)
       #expect(log.recordFlushReport(report, account: account, at: t5) == nil)
       #expect(log.lastOutcome(account: account) == MLSBackupFlushOutcome(failure: "xrpc 503", date: t4))
     }
 
+    // .idleFresh confirms the archive is established, fresh, and has 0 pending items -> clears
+    // the stale failure and restores the last genuine .flushed timestamp (t2), never fabricating t5.
+    #expect(
+      log.recordFlushReport(LabyrinthFlushReport(state: .idleFresh, flushedCount: 0), account: account, at: t5)
+        == .recovered
+    )
+    #expect(log.lastOutcome(account: account) == MLSBackupFlushOutcome(failure: nil, date: t2))
+
+    // A subsequent failure recovers to the new timestamp on .flushed.
+    #expect(log.failed(Failure(description: "xrpc 503"), account: account, at: t4) == .failure("xrpc 503"))
     let recoveredReport = LabyrinthFlushReport(state: .flushed, flushedCount: 0)
     #expect(log.recordFlushReport(recoveredReport, account: account, at: t5) == .recovered)
     #expect(log.lastOutcome(account: account) == MLSBackupFlushOutcome(failure: nil, date: t5))

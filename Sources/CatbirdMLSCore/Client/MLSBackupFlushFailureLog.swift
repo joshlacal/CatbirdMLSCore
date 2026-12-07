@@ -28,6 +28,7 @@ final class MLSBackupFlushFailureLog: @unchecked Sendable {
 
   private let lock = NSLock()
   private var lastFailure: [String: String] = [:]
+  private var lastSuccessDate: [String: Date] = [:]
   private var outcomes: [String: MLSBackupFlushOutcome] = [:]
   private let logger = Logger(subsystem: "blue.catbird", category: "LabyrinthBackup")
 
@@ -53,20 +54,44 @@ final class MLSBackupFlushFailureLog: @unchecked Sendable {
   func succeeded(account: String = "", at date: Date = Date()) -> Entry? {
     lock.lock()
     defer { lock.unlock() }
+    lastSuccessDate[account] = date
     outcomes[account] = MLSBackupFlushOutcome(failure: nil, date: date)
     guard lastFailure.removeValue(forKey: account) != nil else { return nil }
     return .recovered
   }
 
-  /// Records an honest flush report. Only `.flushed` records a completion timestamp;
-  /// `.idleFresh`, `.notEstablished`, and `.disabled` leave prior state untouched.
+  /// Records an honest flush report.
+  ///
+  /// - `.flushed`: records a genuine completion timestamp and recovers from any prior failure.
+  /// - `.idleFresh`: confirms the archive is enabled, established, fresh, and has zero pending
+  ///   items. Leaves healthy/fresh accounts untouched (never fabricating a "Completed" timestamp),
+  ///   and clears any stale prior failure by restoring the last genuine `.flushed` timestamp (or
+  ///   `nil` if none occurred in this process).
+  /// - `.notEstablished` / `.disabled`: leaves prior state untouched so setup/disable failures
+  ///   are never masked.
   func recordFlushReport(
     _ report: LabyrinthFlushReport,
     account: String = "",
     at date: Date = Date()
   ) -> Entry? {
-    guard report.state == .flushed else { return nil }
-    return succeeded(account: account, at: date)
+    switch report.state {
+    case .flushed:
+      return succeeded(account: account, at: date)
+    case .idleFresh:
+      lock.lock()
+      defer { lock.unlock() }
+      let hadFailure = outcomes[account]?.failure != nil || lastFailure[account] != nil
+      guard hadFailure else { return nil }
+      lastFailure.removeValue(forKey: account)
+      if let previousSuccess = lastSuccessDate[account] {
+        outcomes[account] = MLSBackupFlushOutcome(failure: nil, date: previousSuccess)
+      } else {
+        outcomes.removeValue(forKey: account)
+      }
+      return .recovered
+    case .notEstablished, .disabled:
+      return nil
+    }
   }
 
   /// Clears stored outcome and failure state for one account (used by tests).
@@ -75,6 +100,7 @@ final class MLSBackupFlushFailureLog: @unchecked Sendable {
     defer { lock.unlock() }
     outcomes.removeValue(forKey: account)
     lastFailure.removeValue(forKey: account)
+    lastSuccessDate.removeValue(forKey: account)
   }
 
   /// How this account's most recent flush ended; nil when none has run in this process.
