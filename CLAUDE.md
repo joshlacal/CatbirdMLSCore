@@ -6,7 +6,7 @@ Guidance for Claude Code when working in CatbirdMLSCore.
 
 CatbirdMLSCore is the thin Swift host layer over the Rust `catbird-mls` SDK (UniFFI `CatbirdMlsClient`), shared by the Catbird app and its Notification Service Extension (NSE). Rust owns MLS/OpenMLS state, the SQLCipher database, sync, the Labyrinth archive and push decryption. This package supplies only what needs Apple APIs: Keychain, App Group paths and file protection, the Petrel-backed HTTP transport, NSE entry points and Darwin notifications. There is no GRDB, no Swift MLS state and no Swift-side database schema.
 
-Release status (2026-12-06): `v1.5.40` is the published release-qualified Apple XCFramework on `main`. Its native sources, generated interface and archive are recorded in `Scripts/ffi-release-inputs.json`. Rebuild after any source change (see [FFI workflow](#ffi-workflow)).
+Release status (2026-12-07): `v1.5.41` is the published release-qualified Apple XCFramework on `main`. Its native sources, generated interface and archive are recorded in `Scripts/ffi-release-inputs.json`. Rebuild after any source change (see [FFI workflow](#ffi-workflow)).
 
 ## Commands
 
