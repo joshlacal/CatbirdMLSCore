@@ -130,4 +130,203 @@ struct MLSRealtimeStreamAndCoordinatorTests {
     #expect(MLSClientCoordinator.isMissingAtprotoKemMessage("native_space_writer_missing_atproto_kem"))
     #expect(!MLSClientCoordinator.isMissingAtprotoKemMessage("RateLimited"))
   }
+
+  @Test("MLSKeyPackageReplenishmentPolicy sizes automatic and forced batches within server limits")
+  func keyPackageReplenishmentPolicySizing() {
+    // Exhausted or low-water devices top up to default target (20).
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 0) == 20)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 4) == 16)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 9) == 11)
+
+    // At or above low-water threshold (10) -> automatic pass uploads 0.
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 10) == 0)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(available: 25) == 0)
+
+    // Forced pass tops up to custom target and honors minimum fresh batch when already full.
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(
+      available: 4,
+      lowWaterThreshold: 25,
+      targetCount: 25,
+      force: true,
+      minimumUploadCountWhenForced: 4
+    ) == 21)
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(
+      available: 25,
+      lowWaterThreshold: 25,
+      targetCount: 25,
+      force: true,
+      minimumUploadCountWhenForced: 4
+    ) == 4)
+
+    // Batch size never exceeds Rust's single-request cap (32).
+    #expect(MLSKeyPackageReplenishmentPolicy.uploadCount(
+      available: 0,
+      lowWaterThreshold: 50,
+      targetCount: 50,
+      force: true,
+      minimumUploadCountWhenForced: 4
+    ) == 32)
+  }
+
+  @Test("MLSKeyPackageReplenishmentCoalescer coalesces bursts, enforces cooldown, and lets forced passes bypass cooldown")
+  @MainActor
+  func keyPackageReplenishmentCoalescingAndCooldown() async throws {
+    @MainActor
+    final class FakeHarness {
+      var clockNow = ContinuousClock.now
+      var serverCount: UInt64 = 0
+      var fetchCalls = 0
+      var uploadCalls: [UInt32] = []
+    }
+    let state = FakeHarness()
+    let coalescer = MLSKeyPackageReplenishmentCoalescer(now: { state.clockNow })
+
+    // 1. Two concurrent non-forced callers coalesce into a single upload pass.
+    let firstTask = Task { @MainActor in
+      try await coalescer.ensureReplenished(
+        lowWaterThreshold: 10,
+        targetCount: 20,
+        cooldown: .seconds(60),
+        force: false,
+        minimumUploadCountWhenForced: 0,
+        isPendingApproval: { false },
+        fetchAvailableCount: {
+          state.fetchCalls += 1
+          try? await Task.sleep(for: .milliseconds(20))
+          return state.serverCount
+        },
+        replenish: { count in
+          state.uploadCalls.append(count)
+          state.serverCount += UInt64(count)
+          return count
+        }
+      )
+    }
+    let secondTask = Task { @MainActor in
+      try await coalescer.ensureReplenished(
+        lowWaterThreshold: 10,
+        targetCount: 20,
+        cooldown: .seconds(60),
+        force: false,
+        minimumUploadCountWhenForced: 0,
+        isPendingApproval: { false },
+        fetchAvailableCount: {
+          state.fetchCalls += 1
+          return state.serverCount
+        },
+        replenish: { count in
+          state.uploadCalls.append(count)
+          state.serverCount += UInt64(count)
+          return count
+        }
+      )
+    }
+
+    let r1 = try await firstTask.value
+    let r2 = try await secondTask.value
+    #expect(r1 == r2)
+    #expect(r1 == MLSKeyPackageReplenishmentResult(
+      availableBefore: 0,
+      uploadedCount: 20,
+      availableAfter: 20,
+      skippedByCooldown: false
+    ))
+    #expect(state.uploadCalls == [20])
+    #expect(state.fetchCalls == 2) // 1 before + 1 after
+
+    // 2. Immediate follow-up automatic call within cooldown skips network completely.
+    state.clockNow = state.clockNow.advanced(by: .seconds(15))
+    let cooled = try await coalescer.ensureReplenished(
+      lowWaterThreshold: 10,
+      targetCount: 20,
+      cooldown: .seconds(60),
+      force: false,
+      minimumUploadCountWhenForced: 0,
+      isPendingApproval: { false },
+      fetchAvailableCount: {
+        state.fetchCalls += 1
+        return state.serverCount
+      },
+      replenish: { count in
+        state.uploadCalls.append(count)
+        return count
+      }
+    )
+    #expect(cooled.skippedByCooldown)
+    #expect(cooled.availableAfter == 20)
+    #expect(state.fetchCalls == 2)
+    #expect(state.uploadCalls == [20])
+
+    // 3. Forced call bypasses cooldown and uploads a fresh batch.
+    state.serverCount = 4
+    let forced = try await coalescer.ensureReplenished(
+      lowWaterThreshold: 25,
+      targetCount: 25,
+      cooldown: .seconds(60),
+      force: true,
+      minimumUploadCountWhenForced: 4,
+      isPendingApproval: { false },
+      fetchAvailableCount: {
+        state.fetchCalls += 1
+        return state.serverCount
+      },
+      replenish: { count in
+        state.uploadCalls.append(count)
+        state.serverCount += UInt64(count)
+        return count
+      }
+    )
+    #expect(!forced.skippedByCooldown)
+    #expect(forced.availableBefore == 4)
+    #expect(forced.uploadedCount == 21)
+    #expect(forced.availableAfter == 25)
+    #expect(state.uploadCalls == [20, 21])
+
+    // 4. After cooldown elapses and inventory drops below low-water again, automatic pass replenishes.
+    state.clockNow = state.clockNow.advanced(by: .seconds(61))
+    state.serverCount = 2
+    let afterCooldown = try await coalescer.ensureReplenished(
+      lowWaterThreshold: 10,
+      targetCount: 20,
+      cooldown: .seconds(60),
+      force: false,
+      minimumUploadCountWhenForced: 0,
+      isPendingApproval: { false },
+      fetchAvailableCount: {
+        state.fetchCalls += 1
+        return state.serverCount
+      },
+      replenish: { count in
+        state.uploadCalls.append(count)
+        state.serverCount += UInt64(count)
+        return count
+      }
+    )
+    #expect(!afterCooldown.skippedByCooldown)
+    #expect(afterCooldown.availableBefore == 2)
+    #expect(afterCooldown.uploadedCount == 18)
+    #expect(afterCooldown.availableAfter == 20)
+    #expect(state.uploadCalls == [20, 21, 18])
+
+    // 5. Pending-approval device skips upload cleanly without calling replenish.
+    state.clockNow = state.clockNow.advanced(by: .seconds(61))
+    let pending = try await coalescer.ensureReplenished(
+      lowWaterThreshold: 10,
+      targetCount: 20,
+      cooldown: .seconds(60),
+      force: false,
+      minimumUploadCountWhenForced: 0,
+      isPendingApproval: { true },
+      fetchAvailableCount: {
+        state.fetchCalls += 1
+        return 0
+      },
+      replenish: { count in
+        state.uploadCalls.append(count)
+        return count
+      }
+    )
+    #expect(pending.uploadedCount == 0)
+    #expect(state.uploadCalls == [20, 21, 18])
+  }
 }

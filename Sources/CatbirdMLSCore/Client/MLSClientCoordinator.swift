@@ -854,6 +854,157 @@ final class MLSSyncPassQueue {
   }
 }
 
+/// Outcome of a key-package inventory check and optional replenishment upload.
+public struct MLSKeyPackageReplenishmentResult: Sendable, Equatable {
+  public let availableBefore: UInt64
+  public let uploadedCount: UInt32
+  public let availableAfter: UInt64
+  public let skippedByCooldown: Bool
+
+  public init(
+    availableBefore: UInt64,
+    uploadedCount: UInt32,
+    availableAfter: UInt64,
+    skippedByCooldown: Bool
+  ) {
+    self.availableBefore = availableBefore
+    self.uploadedCount = uploadedCount
+    self.availableAfter = availableAfter
+    self.skippedByCooldown = skippedByCooldown
+  }
+}
+
+/// Pure sizing and cooldown policy for automatic and forced key-package replenishment.
+public enum MLSKeyPackageReplenishmentPolicy {
+  /// Matches `KEY_PACKAGE_LOW_THRESHOLD` in Rust and `ChatCheckup.lowKeyPackageCount`.
+  public static let defaultLowWaterThreshold: UInt64 = 10
+  /// Healthy server-side unused key-package pool size per device (server cap is 1000).
+  public static let defaultTargetCount: UInt64 = 20
+  /// Maximum packages uploaded in a single `replenishKeyPackages` request (matches Rust `.clamp(1, 32)`).
+  public static let maxBatchSize: UInt32 = 32
+  /// Minimum interval between automatic (non-forced) inventory checks.
+  public static let defaultCheckCooldown: Duration = .seconds(60)
+
+  /// Computes how many fresh key packages to upload for a given server-reported unused count.
+  public static func uploadCount(
+    available: UInt64,
+    lowWaterThreshold: UInt64 = defaultLowWaterThreshold,
+    targetCount: UInt64 = defaultTargetCount,
+    force: Bool = false,
+    minimumUploadCountWhenForced: UInt32 = 0
+  ) -> UInt32 {
+    let effectiveTarget = max(targetCount, lowWaterThreshold)
+    let deficit: UInt64 = effectiveTarget > available ? (effectiveTarget - available) : 0
+    if force {
+      let requested = max(deficit, UInt64(minimumUploadCountWhenForced))
+      guard requested > 0 else { return 0 }
+      return UInt32(min(requested, UInt64(maxBatchSize)))
+    }
+    guard available < lowWaterThreshold else { return 0 }
+    let needed = max(deficit, 1)
+    return UInt32(min(needed, UInt64(maxBatchSize)))
+  }
+}
+
+@MainActor
+final class MLSKeyPackageReplenishmentCoalescer {
+  private let now: () -> ContinuousClock.Instant
+  private var inFlightTask: Task<MLSKeyPackageReplenishmentResult, Error>?
+  private var lastCheckAt: ContinuousClock.Instant?
+  private var lastKnownAvailable: UInt64?
+
+  init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    self.now = now
+  }
+
+  func reset() {
+    inFlightTask?.cancel()
+    inFlightTask = nil
+    lastCheckAt = nil
+    lastKnownAvailable = nil
+  }
+
+  func ensureReplenished(
+    lowWaterThreshold: UInt64,
+    targetCount: UInt64,
+    cooldown: Duration,
+    force: Bool,
+    minimumUploadCountWhenForced: UInt32,
+    isPendingApproval: @escaping @MainActor () async throws -> Bool,
+    fetchAvailableCount: @escaping @MainActor () async throws -> UInt64,
+    replenish: @escaping @MainActor (UInt32) async throws -> UInt32
+  ) async throws -> MLSKeyPackageReplenishmentResult {
+    if force {
+      while let existing = inFlightTask {
+        _ = try? await existing.value
+      }
+    } else if let existing = inFlightTask {
+      return try await existing.value
+    }
+
+    if !force,
+       let lastCheck = lastCheckAt,
+       lastCheck.duration(to: now()) < cooldown {
+      let cached = lastKnownAvailable ?? lowWaterThreshold
+      return MLSKeyPackageReplenishmentResult(
+        availableBefore: cached,
+        uploadedCount: 0,
+        availableAfter: cached,
+        skippedByCooldown: true
+      )
+    }
+
+    let task = Task<MLSKeyPackageReplenishmentResult, Error> { @MainActor in
+      if (try? await isPendingApproval()) == true {
+        try Task.checkCancellation()
+        self.lastCheckAt = self.now()
+        self.lastKnownAvailable = 0
+        return MLSKeyPackageReplenishmentResult(
+          availableBefore: 0,
+          uploadedCount: 0,
+          availableAfter: 0,
+          skippedByCooldown: false
+        )
+      }
+
+      let before = try await fetchAvailableCount()
+      try Task.checkCancellation()
+      let batch = MLSKeyPackageReplenishmentPolicy.uploadCount(
+        available: before,
+        lowWaterThreshold: lowWaterThreshold,
+        targetCount: targetCount,
+        force: force,
+        minimumUploadCountWhenForced: minimumUploadCountWhenForced
+      )
+
+      var uploaded: UInt32 = 0
+      var after = before
+      if batch > 0 {
+        uploaded = try await replenish(batch)
+        try Task.checkCancellation()
+        after = (try? await fetchAvailableCount()) ?? (before + UInt64(uploaded))
+      }
+
+      self.lastCheckAt = self.now()
+      self.lastKnownAvailable = after
+      return MLSKeyPackageReplenishmentResult(
+        availableBefore: before,
+        uploadedCount: uploaded,
+        availableAfter: after,
+        skippedByCooldown: false
+      )
+    }
+
+    inFlightTask = task
+    defer {
+      if inFlightTask == task {
+        inFlightTask = nil
+      }
+    }
+    return try await task.value
+  }
+}
+
 /// `@MainActor` `@Observable` coordinator wrapping the single Rust `CatbirdMlsClient` (`Spec §4`, `§6.3`, `I8`, `I9`, `I11`, `I15`).
 @MainActor
 @Observable
@@ -881,6 +1032,7 @@ public final class MLSClientCoordinator {
   @ObservationIgnored private let syncPassQueue = MLSSyncPassQueue()
   @ObservationIgnored private var conversationSyncQueues: [String: MLSSyncPassQueue] = [:]
   @ObservationIgnored private var inFlightListDevicesTask: Task<[RegisteredDeviceInfo], Error>?
+  @ObservationIgnored private let keyPackageReplenisher = MLSKeyPackageReplenishmentCoalescer()
   @ObservationIgnored private var realtimeStream: MLSRealtimeStreamController?
   @ObservationIgnored public var onChangeCallback: (@MainActor (PlatformChangeEvent) -> Void)?
 
@@ -1145,6 +1297,42 @@ public final class MLSClientCoordinator {
     return try await runOffMain {
       try c.availableKeyPackageCount()
     }
+  }
+
+  /// Checks this device's server-side unused key-package inventory and uploads a fresh batch
+  /// whenever available packages drop below `lowWaterThreshold` (or when `force == true`).
+  ///
+  /// Concurrent non-forced callers coalesce onto one in-flight pass and respect `cooldown`
+  /// (`60s` by default) so startup/resume bursts never spam `mls-ds`. Forced callers (Chat
+  /// Checkup, low-inventory push notifications, or E2E `refresh-key-packages`) wait for any
+  /// in-flight pass to settle, then bypass cooldown.
+  @discardableResult
+  public func ensureKeyPackagesReplenishedIfNeeded(
+    lowWaterThreshold: UInt64 = MLSKeyPackageReplenishmentPolicy.defaultLowWaterThreshold,
+    targetCount: UInt64 = MLSKeyPackageReplenishmentPolicy.defaultTargetCount,
+    cooldown: Duration = MLSKeyPackageReplenishmentPolicy.defaultCheckCooldown,
+    force: Bool = false,
+    minimumUploadCountWhenForced: UInt32 = 0
+  ) async throws -> MLSKeyPackageReplenishmentResult {
+    try await keyPackageReplenisher.ensureReplenished(
+      lowWaterThreshold: lowWaterThreshold,
+      targetCount: targetCount,
+      cooldown: cooldown,
+      force: force,
+      minimumUploadCountWhenForced: minimumUploadCountWhenForced,
+      isPendingApproval: { [weak self] in
+        guard let self else { throw CancellationError() }
+        return try await self.isDevicePendingApproval()
+      },
+      fetchAvailableCount: { [weak self] in
+        guard let self else { throw CancellationError() }
+        return try await self.availableKeyPackageCount()
+      },
+      replenish: { [weak self] count in
+        guard let self else { throw CancellationError() }
+        return try await self.replenishKeyPackages(count: count)
+      }
+    )
   }
 
   /// One `sync` pass, then its post-sync work: file protection and the outbox drain. A
@@ -2263,6 +2451,7 @@ public final class MLSClientCoordinator {
 
   public func signOutAndWipe() async throws {
     stopRealtimeStream()
+    keyPackageReplenisher.reset()
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
@@ -2276,6 +2465,7 @@ public final class MLSClientCoordinator {
 
   public func close() async {
     stopRealtimeStream()
+    keyPackageReplenisher.reset()
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
