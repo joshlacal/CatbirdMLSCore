@@ -594,6 +594,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func advanceReadState(conversationId: String, candidateSeq: UInt64) throws -> MailboxReadStateRecord
 
+    func applyRealtimeEventFrame(frameBytes: Data) throws -> UInt32
+
     func approveDevice(targetDeviceId: String) throws
 
     func approveDeviceWithKey(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws
@@ -673,6 +675,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func isHandleClosed() -> Bool
 
+    func labyrinthBackupUnavailableReason() throws -> String?
+
     func labyrinthRecoveryPresence() throws -> LabyrinthRecoveryPresence
 
     func labyrinthStatus() throws -> LabyrinthBackupStatus
@@ -720,6 +724,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func prepareForBackground() throws -> BackgroundCheckpointReport
 
     func prepareLabyrinthArchive() throws -> LabyrinthBackupStatus?
+
+    func prepareSubscriptionTicket() throws -> String
 
     func previewInviteLink(rawUrlOrFragment: String) throws -> InviteLinkPreviewInfo
 
@@ -782,6 +788,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func startOtcPairingWithGeneratedCode() throws -> OtcInitiatedPairing
 
     func sync() throws -> UInt32
+
+    func syncConversation(conversationId: String) throws -> UInt32
 
     func unsendMessage(conversationId: String, messageId: String) throws -> UInt32
 
@@ -910,6 +918,13 @@ open class CatbirdMlsClient:
             uniffi_catbird_mls_fn_method_catbirdmlsclient_advance_read_state(self.uniffiClonePointer(),
                                                                              FfiConverterString.lower(conversationId),
                                                                              FfiConverterUInt64.lower(candidateSeq), $0)
+        })
+    }
+
+    open func applyRealtimeEventFrame(frameBytes: Data) throws -> UInt32 {
+        return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_apply_realtime_event_frame(self.uniffiClonePointer(),
+                                                                                     FfiConverterData.lower(frameBytes), $0)
         })
     }
 
@@ -1177,6 +1192,12 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func labyrinthBackupUnavailableReason() throws -> String? {
+        return try FfiConverterOptionString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_labyrinth_backup_unavailable_reason(self.uniffiClonePointer(), $0)
+        })
+    }
+
     open func labyrinthRecoveryPresence() throws -> LabyrinthRecoveryPresence {
         return try FfiConverterTypeLabyrinthRecoveryPresence.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_labyrinth_recovery_presence(self.uniffiClonePointer(), $0)
@@ -1337,6 +1358,12 @@ open class CatbirdMlsClient:
     open func prepareLabyrinthArchive() throws -> LabyrinthBackupStatus? {
         return try FfiConverterOptionTypeLabyrinthBackupStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_prepare_labyrinth_archive(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func prepareSubscriptionTicket() throws -> String {
+        return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_prepare_subscription_ticket(self.uniffiClonePointer(), $0)
         })
     }
 
@@ -1559,6 +1586,13 @@ open class CatbirdMlsClient:
     open func sync() throws -> UInt32 {
         return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_sync(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func syncConversation(conversationId: String) throws -> UInt32 {
+        return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_sync_conversation(self.uniffiClonePointer(),
+                                                                            FfiConverterString.lower(conversationId), $0)
         })
     }
 
@@ -17941,6 +17975,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_advance_read_state() != 30573 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_apply_realtime_event_frame() != 26532 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_approve_device() != 6630 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18049,6 +18086,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_is_handle_closed() != 20885 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_labyrinth_backup_unavailable_reason() != 46433 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_labyrinth_recovery_presence() != 40371 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18119,6 +18159,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_prepare_labyrinth_archive() != 16705 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_prepare_subscription_ticket() != 36588 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_preview_invite_link() != 47508 {
@@ -18212,6 +18255,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_sync() != 27939 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_sync_conversation() != 15333 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_unsend_message() != 31177 {

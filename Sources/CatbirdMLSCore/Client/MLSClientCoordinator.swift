@@ -867,6 +867,7 @@ public final class MLSClientCoordinator {
   public private(set) var changeRevision: UInt64 = 0
   public private(set) var lastChangeEvent: PlatformChangeEvent?
   public private(set) var isClosedForSession: Bool = false
+  public private(set) var isRealtimeStreamConnected: Bool = false
 
   @ObservationIgnored private let client: CatbirdMlsClient
   @ObservationIgnored private let petrelTransport: PetrelPlatformTransport?
@@ -878,6 +879,9 @@ public final class MLSClientCoordinator {
     ProcessInfoBackgroundAssertionProvider()
   @ObservationIgnored private var darwinToken: DarwinNotificationToken?
   @ObservationIgnored private let syncPassQueue = MLSSyncPassQueue()
+  @ObservationIgnored private var conversationSyncQueues: [String: MLSSyncPassQueue] = [:]
+  @ObservationIgnored private var inFlightListDevicesTask: Task<[RegisteredDeviceInfo], Error>?
+  @ObservationIgnored private var realtimeStream: MLSRealtimeStreamController?
   @ObservationIgnored public var onChangeCallback: (@MainActor (PlatformChangeEvent) -> Void)?
 
   public var isHandleClosed: Bool {
@@ -1178,6 +1182,121 @@ public final class MLSClientCoordinator {
     return synced
   }
 
+  /// Reconciles a single conversation using 1-RTT `getEntries?includeState=true` without opening
+  /// a new `getConversations` inventory session on `mls-ds`. Concurrent callers for the same
+  /// conversation coalesce via a per-conversation `MLSSyncPassQueue`.
+  @discardableResult
+  public func syncConversation(conversationId: String) async throws -> UInt32 {
+    let queue: MLSSyncPassQueue
+    if let existing = conversationSyncQueues[conversationId] {
+      queue = existing
+    } else {
+      let created = MLSSyncPassQueue()
+      conversationSyncQueues[conversationId] = created
+      queue = created
+    }
+    return try await queue.schedule {
+      try await self.performSingleConversationSyncPass(conversationId: conversationId)
+    }.value
+  }
+
+  private func performSingleConversationSyncPass(conversationId: String) async throws -> UInt32 {
+    let c = client
+    let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    let synced = try await runOffMain {
+      let count = try c.syncConversation(conversationId: conversationId)
+      try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+      return count
+    }
+    if synced > 0 {
+      scheduleBackgroundOutboxDrain()
+    }
+    return synced
+  }
+
+  /// Mints a signed one-use `blue.catbird.chat.subscribeEvents` ticket JSON string by reusing the
+  /// client's live inventory session (`{"wsUrl","endpoint","ticket","cursor","expiresAt"}`).
+  public func prepareSubscriptionTicket() async throws -> String {
+    let c = client
+    return try await runOffMain {
+      try c.prepareSubscriptionTicket()
+    }
+  }
+
+  /// Decodes and applies one `blue.catbird.chat.subscribeEvents` DAG-CBOR or JSON frame off-main.
+  @discardableResult
+  public func applyRealtimeEventFrame(frameBytes: Data) async throws -> UInt32 {
+    let c = client
+    let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    let applied = try await runOffMain {
+      let count = try c.applyRealtimeEventFrame(frameBytes: frameBytes)
+      if count > 0 {
+        try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+      }
+      return count
+    }
+    if applied > 0 {
+      scheduleBackgroundOutboxDrain()
+    }
+    return applied
+  }
+
+  /// Starts the live `subscribeEvents` WebSocket stream for this account (idempotent).
+  /// Stopped automatically on `prepareForBackground`, `close`, `signOutAndWipe`, and `deleteAccountData`.
+  public func startRealtimeStream() {
+    guard !isHandleClosed else { return }
+    if realtimeStream == nil {
+      let c = client
+      let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+      #if DEBUG
+      let allowLoopback = true
+      #else
+      let allowLoopback = false
+      #endif
+      realtimeStream = MLSRealtimeStreamController(
+        allowLoopbackPlaintext: allowLoopback,
+        prepareTicket: {
+          try await withCheckedThrowingContinuation { continuation in
+            Self.ffiDispatchQueue.async {
+              continuation.resume(with: Result { try c.prepareSubscriptionTicket() })
+            }
+          }
+        },
+        applyFrame: { frameBytes in
+          try await withCheckedThrowingContinuation { continuation in
+            Self.ffiDispatchQueue.async {
+              continuation.resume(with: Result {
+                let count = try c.applyRealtimeEventFrame(frameBytes: frameBytes)
+                if count > 0 {
+                  try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+                }
+                return count
+              })
+            }
+          }
+        },
+        isHandleClosed: { [weak self] in
+          self?.isHandleClosed ?? true
+        },
+        onAppliedEvents: { [weak self] applied in
+          if applied > 0 {
+            self?.scheduleBackgroundOutboxDrain()
+          }
+        },
+        onConnectionStateChanged: { [weak self] connected in
+          self?.isRealtimeStreamConnected = connected
+        }
+      )
+    }
+    realtimeStream?.start()
+  }
+
+  /// Stops the live `subscribeEvents` WebSocket stream if running.
+  public func stopRealtimeStream() {
+    realtimeStream?.stop()
+    isRealtimeStreamConnected = false
+  }
+
   public func listConversations(
     beforeUpdatedMs: Int64? = nil,
     limit: UInt32 = 50
@@ -1367,6 +1486,22 @@ public final class MLSClientCoordinator {
     }
   }
 
+  /// Returns a non-nil reason (containing `"LabyrinthMissingAtprotoKem"`) when this account's DID
+  /// document lacks `#atproto_kem` so Spaces encrypted backups are unavailable on the account's PDS,
+  /// or `nil` when backups are supported or cannot be proven unsupported.
+  public func labyrinthBackupUnavailableReason() async throws -> String? {
+    let c = client
+    let reason = try await runOffMain {
+      try c.labyrinthBackupUnavailableReason()
+    }
+    if let reason, Self.isMissingAtprotoKemMessage(reason) {
+      outboxDrainCoalescer.suppressMissingAtprotoKem(forSeconds: Self.missingAtprotoKemCooldownSeconds)
+    } else {
+      outboxDrainCoalescer.clearMissingAtprotoKemSuppression()
+    }
+    return reason
+  }
+
   public func labyrinthRecoveryPresence() async throws -> LabyrinthRecoveryPresence {
     let c = client
     return try await runOffMain {
@@ -1377,7 +1512,9 @@ public final class MLSClientCoordinator {
   public func prepareLabyrinthArchive() async throws -> LabyrinthBackupStatus? {
     let c = client
     let account = accountDid
+    let coalescer = outboxDrainCoalescer
     let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    coalescer.clearMissingAtprotoKemSuppression()
     return try await runOffMain {
       let failures = MLSBackupFlushFailureLog.shared
       do {
@@ -1388,6 +1525,9 @@ public final class MLSClientCoordinator {
         }
         return status
       } catch {
+        if Self.isMissingAtprotoKemError(error) {
+          coalescer.suppressMissingAtprotoKem(forSeconds: Self.missingAtprotoKemCooldownSeconds)
+        }
         failures.write(failures.failed(error, account: account))
         throw error
       }
@@ -1399,7 +1539,9 @@ public final class MLSClientCoordinator {
   public func startFreshLabyrinthBackup() async throws -> LabyrinthBackupStatus {
     let c = client
     let account = accountDid
+    let coalescer = outboxDrainCoalescer
     let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    coalescer.clearMissingAtprotoKemSuppression()
     return try await runOffMain {
       let failures = MLSBackupFlushFailureLog.shared
       do {
@@ -1408,6 +1550,9 @@ public final class MLSClientCoordinator {
         failures.write(failures.succeeded(account: account))
         return status
       } catch {
+        if Self.isMissingAtprotoKemError(error) {
+          coalescer.suppressMissingAtprotoKem(forSeconds: Self.missingAtprotoKemCooldownSeconds)
+        }
         failures.write(failures.failed(error, account: account))
         throw error
       }
@@ -1586,6 +1731,7 @@ public final class MLSClientCoordinator {
     let coalescer = outboxDrainCoalescer
     let account = accountDid
     coalescer.cancelPendingScheduledDrain()
+    coalescer.clearMissingAtprotoKemSuppression()
     return try await runOffMain {
       let failures = MLSBackupFlushFailureLog.shared
       do {
@@ -1593,6 +1739,9 @@ public final class MLSClientCoordinator {
         failures.write(failures.recordFlushReport(report, account: account))
         return report
       } catch {
+        if Self.isMissingAtprotoKemError(error) {
+          coalescer.suppressMissingAtprotoKem(forSeconds: Self.missingAtprotoKemCooldownSeconds)
+        }
         failures.write(failures.failed(error, account: account))
         throw error
       }
@@ -1726,10 +1875,22 @@ public final class MLSClientCoordinator {
   }
 
   public func listDevices() async throws -> [RegisteredDeviceInfo] {
-    let c = client
-    return try await runOffMain {
-      try c.listDevices()
+    if let existing = inFlightListDevicesTask {
+      return try await existing.value
     }
+    let c = client
+    let task = Task<[RegisteredDeviceInfo], Error> {
+      try await self.runOffMain {
+        try c.listDevices()
+      }
+    }
+    inFlightListDevicesTask = task
+    defer {
+      if inFlightListDevicesTask == task {
+        inFlightListDevicesTask = nil
+      }
+    }
+    return try await task.value
   }
 
   @discardableResult
@@ -1743,6 +1904,7 @@ public final class MLSClientCoordinator {
   }
 
   public func deleteAccountData() async throws {
+    stopRealtimeStream()
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
@@ -2076,6 +2238,7 @@ public final class MLSClientCoordinator {
 
   @discardableResult
   public func prepareForBackground() async throws -> BackgroundCheckpointReport {
+    stopRealtimeStream()
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     let c = client
@@ -2099,6 +2262,7 @@ public final class MLSClientCoordinator {
   }
 
   public func signOutAndWipe() async throws {
+    stopRealtimeStream()
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
@@ -2111,6 +2275,7 @@ public final class MLSClientCoordinator {
   }
 
   public func close() async {
+    stopRealtimeStream()
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
@@ -2142,8 +2307,20 @@ public final class MLSClientCoordinator {
     MLSBackupFlushFailureLog.shared.lastOutcome(account: accountDid)
   }
 
+  /// Matches Rust's 10-minute cooldown when the account's DID document lacks `#atproto_kem`.
+  nonisolated private static let missingAtprotoKemCooldownSeconds: UInt64 = 600
+
+  nonisolated internal static func isMissingAtprotoKemMessage(_ message: String) -> Bool {
+    message.contains("LabyrinthMissingAtprotoKem")
+      || message.contains("native_space_writer_missing_atproto_kem")
+  }
+
+  nonisolated internal static func isMissingAtprotoKemError(_ error: Error) -> Bool {
+    isMissingAtprotoKemMessage(String(describing: error))
+  }
+
   private func scheduleBackgroundOutboxDrain() {
-    guard !isHandleClosed else { return }
+    guard !isHandleClosed, !outboxDrainCoalescer.isMissingAtprotoKemSuppressed() else { return }
     let coalescer = outboxDrainCoalescer
     let c = client
     let account = accountDid
@@ -2168,6 +2345,9 @@ public final class MLSClientCoordinator {
         } catch {
           // A pass stopped by suspension is not a backup failure; it runs again on resume.
           guard !wasCutShort() else { return }
+          if Self.isMissingAtprotoKemError(error) {
+            coalescer.suppressMissingAtprotoKem(forSeconds: Self.missingAtprotoKemCooldownSeconds)
+          }
           failures.write(failures.failed(error, account: account))
         }
       }
@@ -2211,6 +2391,41 @@ final class OutboxDrainCoalescer: @unchecked Sendable {
   private var pendingWorkItem: DispatchWorkItem?
   private var scheduleGeneration: UInt64 = 0
   private var windowFirstRequestedUptimeNs: UInt64?
+  private var missingAtprotoKemSuppressedUntilUptimeNs: UInt64?
+
+  func suppressMissingAtprotoKem(
+    forSeconds seconds: UInt64,
+    nowUptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
+    lock.lock()
+    let delta = seconds.multipliedReportingOverflow(by: 1_000_000_000)
+    let until = delta.overflow ? UInt64.max : nowUptimeNs.addingReportingOverflow(delta.partialValue).partialValue
+    missingAtprotoKemSuppressedUntilUptimeNs = until
+    needsAnotherPass = false
+    pendingWorkItem?.cancel()
+    pendingWorkItem = nil
+    windowFirstRequestedUptimeNs = nil
+    lock.unlock()
+  }
+
+  func clearMissingAtprotoKemSuppression() {
+    lock.lock()
+    missingAtprotoKemSuppressedUntilUptimeNs = nil
+    lock.unlock()
+  }
+
+  func isMissingAtprotoKemSuppressed(
+    nowUptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let until = missingAtprotoKemSuppressedUntilUptimeNs else { return false }
+    if nowUptimeNs < until {
+      return true
+    }
+    missingAtprotoKemSuppressedUntilUptimeNs = nil
+    return false
+  }
 
   func cancelPendingScheduledDrain() {
     lock.lock()
