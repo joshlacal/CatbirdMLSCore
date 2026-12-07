@@ -79,10 +79,34 @@ struct MLSRealtimeStreamAndCoordinatorTests {
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 2, isRateLimited: false) == .seconds(2))
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 3, isRateLimited: false) == .seconds(4))
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 4, isRateLimited: false) == .seconds(8))
-    #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 5, isRateLimited: false) == .seconds(15))
+    #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 5, isRateLimited: false) == .seconds(16))
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 6, isRateLimited: false) == .seconds(30))
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 20, isRateLimited: false) == .seconds(30))
     #expect(MLSRealtimeStreamController.reconnectDelay(consecutiveFailures: 1, isRateLimited: true) == .seconds(30))
+  }
+
+  @Test("Immediate first-frame failures back off exponentially without resetting on socket open")
+  func immediateFirstFrameFailuresBackOffExponentially() {
+    var backoff = MLSRealtimeReconnectBackoff()
+
+    // Socket connects, then first frame fails decode after 0.4s -> must escalate 1s -> 2s -> 4s -> 8s -> 16s -> 30s.
+    let expected: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30)]
+    for (idx, expectedDelay) in expected.enumerated() {
+      let delay = backoff.recordFailure(connectedFor: .milliseconds(400), isRateLimited: false)
+      #expect(delay == expectedDelay)
+      #expect(backoff.consecutiveFailures == idx + 1)
+    }
+
+    // A frame that decodes & applies cleanly resets the backoff counter.
+    backoff.recordHealthyFrame()
+    #expect(backoff.consecutiveFailures == 0)
+    #expect(backoff.recordFailure(connectedFor: .milliseconds(200), isRateLimited: false) == .seconds(1))
+
+    // Escalate again, then stay cleanly open for >= 10s before an unrelated network drop -> resets to 1s.
+    #expect(backoff.recordFailure(connectedFor: .milliseconds(200), isRateLimited: false) == .seconds(2))
+    #expect(backoff.recordFailure(connectedFor: .milliseconds(200), isRateLimited: false) == .seconds(4))
+    #expect(backoff.recordFailure(connectedFor: .seconds(12), isRateLimited: false) == .seconds(1))
+    #expect(backoff.consecutiveFailures == 1)
   }
 
   @Test("OutboxDrainCoalescer suppresses repeated drains during missing #atproto_kem cooldown")

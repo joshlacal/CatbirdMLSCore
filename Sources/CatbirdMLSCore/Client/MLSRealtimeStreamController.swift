@@ -112,6 +112,47 @@ public struct MLSRealtimeSubscriptionTicket: Equatable, Sendable {
   }
 }
 
+/// Tracks consecutive realtime stream failures so a connection that opens and immediately fails
+/// its first frame still backs off exponentially (`1s -> 2s -> 4s -> 8s -> 16s -> 30s`) instead
+/// of resetting on socket open and looping every second.
+public struct MLSRealtimeReconnectBackoff: Equatable, Sendable {
+  public static let scheduleSeconds: [Int] = [1, 2, 4, 8, 16, 30]
+  public static let rateLimitedSeconds: Int = 30
+  public static let healthyConnectionThreshold: Duration = .seconds(10)
+
+  public private(set) var consecutiveFailures: Int = 0
+
+  public init() {}
+
+  /// Resets the backoff counter once a frame is decoded and applied cleanly.
+  public mutating func recordHealthyFrame() {
+    consecutiveFailures = 0
+  }
+
+  /// Records a disconnect or frame failure and returns the next reconnect delay.
+  /// If the stream remained open without error for at least `healthyConnectionThreshold`,
+  /// the consecutive failure counter resets before calculating the next delay.
+  public mutating func recordFailure(
+    connectedFor elapsed: Duration? = nil,
+    isRateLimited: Bool
+  ) -> Duration {
+    if let elapsed, elapsed >= Self.healthyConnectionThreshold {
+      consecutiveFailures = 0
+    }
+    consecutiveFailures += 1
+    return Self.delay(consecutiveFailures: consecutiveFailures, isRateLimited: isRateLimited)
+  }
+
+  /// Capped exponential reconnect delay. Rate-limited failures back off immediately to 30 seconds.
+  public static func delay(consecutiveFailures: Int, isRateLimited: Bool) -> Duration {
+    if isRateLimited {
+      return .seconds(rateLimitedSeconds)
+    }
+    let idx = min(max(consecutiveFailures - 1, 0), scheduleSeconds.count - 1)
+    return .seconds(scheduleSeconds[idx])
+  }
+}
+
 /// Manages a single authenticated `blue.catbird.chat.subscribeEvents` WebSocket connection for one
 /// `MLSClientCoordinator`.
 ///
@@ -120,8 +161,6 @@ public struct MLSRealtimeSubscriptionTicket: Equatable, Sendable {
 /// JSON frames are forwarded off-main into `applyRealtimeEventFrame(frameBytes:)`.
 @MainActor
 public final class MLSRealtimeStreamController {
-  private static let backoffSeconds: [Int] = [1, 2, 4, 8, 15, 30]
-  private static let rateLimitedBackoffSeconds: Int = 30
   private static let pingInterval: Duration = .seconds(25)
 
   private let logger = Logger(subsystem: "blue.catbird", category: "MLSRealtimeStream")
@@ -136,6 +175,7 @@ public final class MLSRealtimeStreamController {
   private var activeWebSocketTask: URLSessionWebSocketTask?
   private var activeSession: URLSession?
   private var isConnected = false
+  private var connectedSince: ContinuousClock.Instant?
 
   public init(
     allowLoopbackPlaintext: Bool = false,
@@ -155,11 +195,10 @@ public final class MLSRealtimeStreamController {
 
   /// Capped exponential reconnect delay. Rate-limited failures back off immediately to 30 seconds.
   public static func reconnectDelay(consecutiveFailures: Int, isRateLimited: Bool) -> Duration {
-    if isRateLimited {
-      return .seconds(rateLimitedBackoffSeconds)
-    }
-    let idx = min(max(consecutiveFailures - 1, 0), backoffSeconds.count - 1)
-    return .seconds(backoffSeconds[idx])
+    MLSRealtimeReconnectBackoff.delay(
+      consecutiveFailures: consecutiveFailures,
+      isRateLimited: isRateLimited
+    )
   }
 
   public static func isRateLimitedError(_ error: Error) -> Bool {
@@ -195,6 +234,7 @@ public final class MLSRealtimeStreamController {
   private func setConnected(_ connected: Bool) {
     guard isConnected != connected else { return }
     isConnected = connected
+    connectedSince = connected ? ContinuousClock.now : nil
     onConnectionStateChanged(connected)
   }
 
@@ -233,7 +273,7 @@ public final class MLSRealtimeStreamController {
   }
 
   private func runLoop() async {
-    var consecutiveFailures = 0
+    var backoff = MLSRealtimeReconnectBackoff()
     defer {
       closeActiveSocket(code: .goingAway)
       setConnected(false)
@@ -276,7 +316,6 @@ public final class MLSRealtimeStreamController {
 
         while !Task.isCancelled, !isHandleClosed() {
           let message = try await wsTask.receive()
-          consecutiveFailures = 0
           setConnected(true)
 
           let frameBytes: Data
@@ -291,20 +330,28 @@ public final class MLSRealtimeStreamController {
           guard !frameBytes.isEmpty else { continue }
 
           let applied = try await applyFrame(frameBytes)
+          // Only reset reconnect backoff after a frame decodes and applies without error.
+          backoff.recordHealthyFrame()
           if applied > 0 {
             onAppliedEvents(applied)
           }
         }
 
+        let cleanOpenDuration = connectedSince.map { ContinuousClock.now - $0 }
         pingTask?.cancel()
         closeActiveSocket(code: .normalClosure)
         setConnected(false)
+        if !Task.isCancelled, !isHandleClosed() {
+          let delay = backoff.recordFailure(connectedFor: cleanOpenDuration, isRateLimited: false)
+          try? await Task.sleep(for: delay)
+        }
       } catch is CancellationError {
         pingTask?.cancel()
         closeActiveSocket(code: .goingAway)
         setConnected(false)
         break
       } catch {
+        let openDuration = connectedSince.map { ContinuousClock.now - $0 }
         pingTask?.cancel()
         closeActiveSocket(code: .abnormalClosure)
         setConnected(false)
@@ -313,14 +360,13 @@ public final class MLSRealtimeStreamController {
           break
         }
 
-        consecutiveFailures += 1
         let rateLimited = Self.isRateLimitedError(error)
-        let delay = Self.reconnectDelay(
-          consecutiveFailures: consecutiveFailures,
+        let delay = backoff.recordFailure(
+          connectedFor: openDuration,
           isRateLimited: rateLimited
         )
         logger.debug(
-          "MLS realtime stream disconnected (attempt=\(consecutiveFailures, privacy: .public), rateLimited=\(rateLimited, privacy: .public)): \(error.localizedDescription, privacy: .public)"
+          "MLS realtime stream disconnected (attempt=\(backoff.consecutiveFailures, privacy: .public), rateLimited=\(rateLimited, privacy: .public), delay=\(delay, privacy: .public)): \(error.localizedDescription, privacy: .public)"
         )
         try? await Task.sleep(for: delay)
       }
