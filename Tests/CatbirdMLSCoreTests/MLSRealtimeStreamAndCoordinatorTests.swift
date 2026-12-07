@@ -1,5 +1,6 @@
 import CatbirdMLS
 import Foundation
+import os
 import Testing
 @testable import CatbirdMLSCore
 
@@ -328,5 +329,72 @@ struct MLSRealtimeStreamAndCoordinatorTests {
     )
     #expect(pending.uploadedCount == 0)
     #expect(state.uploadCalls == [20, 21, 18])
+  }
+
+  @Test("awaitOneShotPing absorbs duplicate URLSession sendPing callbacks without crashing")
+  func awaitOneShotPingAbsorbsDuplicateCallbacks() async {
+    // 1. Synchronous double-callback (error then nil): returns first outcome (true), never traps.
+    let failedResult = await MLSRealtimeStreamController.awaitOneShotPing { completion in
+      completion(URLError(.networkConnectionLost))
+      completion(nil)
+      completion(URLError(.cancelled))
+    }
+    #expect(failedResult == true)
+
+    // 2. Async double-callback (nil then delayed error, matching socket close mid-pong).
+    let captured = OSAllocatedUnfairLock<(@Sendable (Error?) -> Void)?>(initialState: nil)
+    let okResult = await MLSRealtimeStreamController.awaitOneShotPing { completion in
+      captured.withLock { $0 = completion }
+      DispatchQueue.global().async {
+        completion(nil)
+        completion(URLError(.cancelled))
+      }
+    }
+    #expect(okResult == false)
+
+    // Even a late third invocation after awaitOneShotPing has returned is a safe no-op.
+    captured.withLock { $0 }?(URLError(.timedOut))
+  }
+
+  @Test("awaitOneShotPing terminates cleanly on task cancellation without leaking continuation")
+  func awaitOneShotPingHandlesCancellationWithoutLeak() async {
+    let captured = OSAllocatedUnfairLock<(@Sendable (Error?) -> Void)?>(initialState: nil)
+    let pingStarted = OSAllocatedUnfairLock(initialState: false)
+
+    // 1. Mid-flight cancellation when sendPing never invokes its handler (and fires late after cancel).
+    let inFlightTask = Task {
+      await MLSRealtimeStreamController.awaitOneShotPing { completion in
+        captured.withLock { $0 = completion }
+        pingStarted.withLock { $0 = true }
+      }
+    }
+
+    while !pingStarted.withLock({ $0 }) {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    inFlightTask.cancel()
+    let cancelledResult = await inFlightTask.value
+    #expect(cancelledResult == true)
+
+    // Late duplicate callbacks arriving after cancellation must be absorbed without crashing.
+    if let lateCompletion = captured.withLock({ $0 }) {
+      lateCompletion(URLError(.cancelled))
+      lateCompletion(nil)
+    }
+
+    // 2. Pre-cancelled task resolves immediately without invoking `send` or leaking.
+    let sendInvoked = OSAllocatedUnfairLock(initialState: false)
+    let preCancelledTask = Task {
+      try? await Task.sleep(for: .milliseconds(50))
+      return await MLSRealtimeStreamController.awaitOneShotPing { completion in
+        sendInvoked.withLock { $0 = true }
+        completion(nil)
+      }
+    }
+    preCancelledTask.cancel()
+    let preCancelledResult = await preCancelledTask.value
+    #expect(preCancelledResult == true)
+    let didInvokeSend = sendInvoked.withLock { $0 }
+    #expect(!didInvokeSend)
   }
 }

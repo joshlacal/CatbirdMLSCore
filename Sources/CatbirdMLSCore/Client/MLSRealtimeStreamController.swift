@@ -1,5 +1,6 @@
 import CatbirdMLS
 import Foundation
+import os
 import OSLog
 
 /// Parsed one-use subscription ticket produced by `CatbirdMlsClient.prepareSubscriptionTicket()`.
@@ -215,6 +216,52 @@ public final class MLSRealtimeStreamController {
     return false
   }
 
+  /// Runs a callback-based WebSocket ping once, safely absorbing duplicate completion callbacks
+  /// from `URLSessionWebSocketTask.sendPing(pongReceiveHandler:)` (which can fire twice when
+  /// the socket closes/cancels mid-ping) and task cancellation without double-resuming or
+  /// leaking the `CheckedContinuation`.
+  nonisolated internal static func awaitOneShotPing(
+    send: @escaping @Sendable (@escaping @Sendable (Error?) -> Void) -> Void
+  ) async -> Bool {
+    struct State {
+      var continuation: CheckedContinuation<Bool, Never>?
+      var resolvedResult: Bool?
+    }
+    let state = OSAllocatedUnfairLock(initialState: State())
+
+    let finish: @Sendable (Bool) -> Void = { failed in
+      let pending: CheckedContinuation<Bool, Never>? = state.withLock { current in
+        guard current.resolvedResult == nil else { return nil }
+        current.resolvedResult = failed
+        let cont = current.continuation
+        current.continuation = nil
+        return cont
+      }
+      pending?.resume(returning: failed)
+    }
+
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        let alreadyResolved: Bool? = state.withLock { current in
+          if let resolved = current.resolvedResult {
+            return resolved
+          }
+          current.continuation = continuation
+          return nil
+        }
+        if let alreadyResolved {
+          continuation.resume(returning: alreadyResolved)
+          return
+        }
+        send { error in
+          finish(error != nil)
+        }
+      }
+    } onCancel: {
+      finish(true)
+    }
+  }
+
   public func start() {
     guard streamTask == nil, !isHandleClosed() else { return }
     streamTask = Task { @MainActor [weak self] in
@@ -282,6 +329,7 @@ public final class MLSRealtimeStreamController {
 
     while !Task.isCancelled, !isHandleClosed() {
       var pingTask: Task<Void, Never>?
+      defer { pingTask?.cancel() }
       do {
         let ticketJSON = try await prepareTicket()
         guard !Task.isCancelled, !isHandleClosed() else { break }
@@ -302,10 +350,11 @@ public final class MLSRealtimeStreamController {
           while !Task.isCancelled {
             try? await Task.sleep(for: Self.pingInterval)
             guard !Task.isCancelled, let wsTask else { break }
-            let pingFailed = await withCheckedContinuation { continuation in
-              wsTask.sendPing { error in
-                continuation.resume(returning: error != nil)
-              }
+            let pingFailed = await Self.awaitOneShotPing { completion in
+              wsTask.sendPing(pongReceiveHandler: completion)
+            }
+            if Task.isCancelled {
+              break
             }
             if pingFailed {
               wsTask.cancel(with: .abnormalClosure, reason: nil)
