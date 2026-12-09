@@ -48,7 +48,7 @@ if !forceRemote,
     ),
     .package(
       url: "https://github.com/joshlacal/PetrelCatbird.git",
-      revision: "b96892d1c1b38d5c419a678b1007c3cad8af2875"
+      revision: "8a91d7280496a33fe8be2d2d096230d788d28d45"
     ),
   ]
 }
