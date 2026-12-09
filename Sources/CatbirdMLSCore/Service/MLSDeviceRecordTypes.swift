@@ -9,23 +9,12 @@ public enum MLSWhoCanMessageMe: String, Codable, Sendable {
   case nobody
 }
 
+@PublicInit
 public struct MLSChatPolicy: Sendable, Codable, Equatable {
-  public var allowFollowersBypass: Bool?
-  public var allowFollowingBypass: Bool?
-  public var whoCanMessageMe: MLSWhoCanMessageMe?
-  public var autoExpireDays: Int?
-
-  public init(
-    allowFollowersBypass: Bool? = nil,
-    allowFollowingBypass: Bool? = nil,
-    whoCanMessageMe: MLSWhoCanMessageMe? = nil,
-    autoExpireDays: Int? = nil
-  ) {
-    self.allowFollowersBypass = allowFollowersBypass
-    self.allowFollowingBypass = allowFollowingBypass
-    self.whoCanMessageMe = whoCanMessageMe
-    self.autoExpireDays = autoExpireDays
-  }
+  public var allowFollowersBypass: Bool? = nil
+  public var allowFollowingBypass: Bool? = nil
+  public var whoCanMessageMe: MLSWhoCanMessageMe? = nil
+  public var autoExpireDays: Int? = nil
 }
 
 public struct MLSDeviceVerificationDecision: Sendable {

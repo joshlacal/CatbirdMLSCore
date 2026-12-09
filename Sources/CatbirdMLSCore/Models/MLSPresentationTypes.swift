@@ -171,34 +171,51 @@ public enum MLSRequestState: String, Codable, Sendable, Hashable {
   case pendingOutbound
 }
 
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSConversationModel: Codable, Sendable, Hashable, Identifiable {
   public let conversationID: String
   public let currentUserDID: String
   public let groupID: Data
+  @PublicInitDefault(0)
   public let epoch: Int64
+  @PublicInitDefault(0)
   public let generation: Int64
+  @PublicInitDefault("")
   public let sequencerDID: String
   public let spaceURI: String?
+  @PublicInitDefault(MLSJoinMethod.unknown)
   public let joinMethod: MLSJoinMethod
+  @PublicInitDefault(0)
   public let joinEpoch: Int64
   public let title: String?
   public let description: String?
   public let avatarURL: String?
   public let avatarImageData: Data?
+  @PublicInitDefault(Date())
   public let createdAt: Date
+  @PublicInitDefault(Date())
   public let updatedAt: Date
   public let lastMessageAt: Date?
   public let lastMembershipChangeAt: Date?
+  @PublicInitDefault(0)
   public let unacknowledgedMemberChanges: Int
+  @PublicInitDefault(0)
   public let unreadCount: Int
+  @PublicInitDefault(true)
   public let isActive: Bool
+  @PublicInitDefault(false)
   public let needsRejoin: Bool
+  @PublicInitDefault(false)
   public let needsReset: Bool
+  @PublicInitDefault(false)
   public let isUnrecoverable: Bool
   public let rejoinRequestedAt: Date?
   public let lastRecoveryAttempt: Date?
+  @PublicInitDefault(0)
   public let consecutiveFailures: Int
+  @PublicInitDefault(false)
   public let isPlaceholder: Bool
+  @PublicInitDefault(MLSRequestState.none)
   public let requestState: MLSRequestState
   public let mutedUntil: Date?
   public let pendingNewGroupId: String?
@@ -214,72 +231,6 @@ public struct MLSConversationModel: Codable, Sendable, Hashable, Identifiable {
     if isUnrecoverable { return .unrecoverableLocal }
     if needsRejoin { return .needsRejoin }
     return .healthy
-  }
-
-  public init(
-    conversationID: String,
-    currentUserDID: String,
-    groupID: Data,
-    epoch: Int64 = 0,
-    generation: Int64 = 0,
-    sequencerDID: String = "",
-    spaceURI: String? = nil,
-    joinMethod: MLSJoinMethod = .unknown,
-    joinEpoch: Int64 = 0,
-    title: String? = nil,
-    description: String? = nil,
-    avatarURL: String? = nil,
-    avatarImageData: Data? = nil,
-    createdAt: Date = Date(),
-    updatedAt: Date = Date(),
-    lastMessageAt: Date? = nil,
-    lastMembershipChangeAt: Date? = nil,
-    unacknowledgedMemberChanges: Int = 0,
-    unreadCount: Int = 0,
-    isActive: Bool = true,
-    needsRejoin: Bool = false,
-    needsReset: Bool = false,
-    isUnrecoverable: Bool = false,
-    rejoinRequestedAt: Date? = nil,
-    lastRecoveryAttempt: Date? = nil,
-    consecutiveFailures: Int = 0,
-    isPlaceholder: Bool = false,
-    requestState: MLSRequestState = .none,
-    mutedUntil: Date? = nil,
-    pendingNewGroupId: String? = nil,
-    pendingResetGeneration: Int64? = nil
-  ) {
-    self.conversationID = conversationID
-    self.currentUserDID = currentUserDID
-    self.groupID = groupID
-    self.epoch = epoch
-    self.generation = generation
-    self.sequencerDID = sequencerDID
-    self.spaceURI = spaceURI
-    self.joinMethod = joinMethod
-    self.joinEpoch = joinEpoch
-    self.title = title
-    self.description = description
-    self.avatarURL = avatarURL
-    self.avatarImageData = avatarImageData
-    self.createdAt = createdAt
-    self.updatedAt = updatedAt
-    self.lastMessageAt = lastMessageAt
-    self.lastMembershipChangeAt = lastMembershipChangeAt
-    self.unacknowledgedMemberChanges = unacknowledgedMemberChanges
-    self.unreadCount = unreadCount
-    self.isActive = isActive
-    self.needsRejoin = needsRejoin
-    self.needsReset = needsReset
-    self.isUnrecoverable = isUnrecoverable
-    self.rejoinRequestedAt = rejoinRequestedAt
-    self.lastRecoveryAttempt = lastRecoveryAttempt
-    self.consecutiveFailures = consecutiveFailures
-    self.isPlaceholder = isPlaceholder
-    self.requestState = requestState
-    self.mutedUntil = mutedUntil
-    self.pendingNewGroupId = pendingNewGroupId
-    self.pendingResetGeneration = pendingResetGeneration
   }
 
   public init(row: MLSConversationRow, currentUserDID: String, metadata: MLSGroupMetadataRow? = nil) {
@@ -304,6 +255,7 @@ public struct MLSConversationModel: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSMemberModel: Codable, Sendable, Hashable, Identifiable {
   public enum Role: String, Codable, Sendable, Hashable {
     case member
@@ -317,62 +269,28 @@ public struct MLSMemberModel: Codable, Sendable, Hashable, Identifiable {
   public let did: String
   public let handle: String?
   public let displayName: String?
+  @PublicInitDefault(0)
   public let leafIndex: Int
   public let credentialData: Data?
   public let signaturePublicKey: Data?
+  @PublicInitDefault(Date())
   public let addedAt: Date
+  @PublicInitDefault(Date())
   public let updatedAt: Date
   public let removedAt: Date?
   public let removedBy: String?
   public let removalReason: String?
+  @PublicInitDefault(true)
   public let isActive: Bool
+  @PublicInitDefault(Role.member)
   public let role: Role
   public let capabilitiesData: Data?
   public let avatarURL: String?
 
   public var id: String { memberID }
-
-  public init(
-    memberID: String,
-    conversationID: String,
-    currentUserDID: String,
-    did: String,
-    handle: String? = nil,
-    displayName: String? = nil,
-    leafIndex: Int = 0,
-    credentialData: Data? = nil,
-    signaturePublicKey: Data? = nil,
-    addedAt: Date = Date(),
-    updatedAt: Date = Date(),
-    removedAt: Date? = nil,
-    removedBy: String? = nil,
-    removalReason: String? = nil,
-    isActive: Bool = true,
-    role: Role = .member,
-    capabilitiesData: Data? = nil,
-    avatarURL: String? = nil
-  ) {
-    self.memberID = memberID
-    self.conversationID = conversationID
-    self.currentUserDID = currentUserDID
-    self.did = did
-    self.handle = handle
-    self.displayName = displayName
-    self.leafIndex = leafIndex
-    self.credentialData = credentialData
-    self.signaturePublicKey = signaturePublicKey
-    self.addedAt = addedAt
-    self.updatedAt = updatedAt
-    self.removedAt = removedAt
-    self.removedBy = removedBy
-    self.removalReason = removalReason
-    self.isActive = isActive
-    self.role = role
-    self.capabilitiesData = capabilitiesData
-    self.avatarURL = avatarURL
-  }
 }
 
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSMembershipEventModel: Codable, Sendable, Hashable, Identifiable {
   public enum EventType: String, Codable, Sendable, Hashable {
     case joined
@@ -384,44 +302,26 @@ public struct MLSMembershipEventModel: Codable, Sendable, Hashable, Identifiable
     case deviceRemoved
   }
 
+  @PublicInitDefault(UUID().uuidString)
   public let id: String
   public let conversationID: String
   public let currentUserDID: String
   public let memberDID: String
   public let eventType: EventType
+  @PublicInitDefault(Date())
   public let timestamp: Date
   public let actorDID: String?
   public let epoch: Int64
   public let metadata: Data?
-
-  public init(
-    id: String = UUID().uuidString,
-    conversationID: String,
-    currentUserDID: String,
-    memberDID: String,
-    eventType: EventType,
-    timestamp: Date = Date(),
-    actorDID: String? = nil,
-    epoch: Int64,
-    metadata: Data? = nil
-  ) {
-    self.id = id
-    self.conversationID = conversationID
-    self.currentUserDID = currentUserDID
-    self.memberDID = memberDID
-    self.eventType = eventType
-    self.timestamp = timestamp
-    self.actorDID = actorDID
-    self.epoch = epoch
-    self.metadata = metadata
-  }
 }
 
+@PublicInit
 public struct MLSMessageModel: Codable, Sendable, Hashable, Identifiable {
   public let messageID: String
   public let conversationID: String
   public let currentUserDID: String
   public let senderID: String
+  @PublicInitDefault("")
   public let senderDeviceID: String
   public let plaintextJSON: Data
   public let epoch: Int64
@@ -430,30 +330,6 @@ public struct MLSMessageModel: Codable, Sendable, Hashable, Identifiable {
   public let isOwn: Bool
 
   public var id: String { messageID }
-
-  public init(
-    messageID: String,
-    conversationID: String,
-    currentUserDID: String,
-    senderID: String,
-    senderDeviceID: String = "",
-    plaintextJSON: Data,
-    epoch: Int64,
-    sequenceNumber: Int64,
-    timestamp: Date,
-    isOwn: Bool
-  ) {
-    self.messageID = messageID
-    self.conversationID = conversationID
-    self.currentUserDID = currentUserDID
-    self.senderID = senderID
-    self.senderDeviceID = senderDeviceID
-    self.plaintextJSON = plaintextJSON
-    self.epoch = epoch
-    self.sequenceNumber = sequenceNumber
-    self.timestamp = timestamp
-    self.isOwn = isOwn
-  }
 
   public init(row: MLSMessageRow, currentUserDID: String) {
     self.init(
@@ -508,6 +384,7 @@ public enum MLSDiagnosticEvent: String, Codable, Sendable, CaseIterable {
   case decryptRefused
 }
 
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSDiagnosticRecord: Sendable, Codable, Equatable {
   public let event: MLSDiagnosticEvent
   public let code: String
@@ -516,33 +393,11 @@ public struct MLSDiagnosticRecord: Sendable, Codable, Equatable {
   public let generation: UInt64?
   public let stateVersion: UInt64?
   public let retryAfter: TimeInterval?
+  @PublicInitDefault(Date())
   public let occurredAt: Date
   public let attempt: Int?
+  @PublicInitDefault([String: String]())
   public let detail: [String: String]
-
-  public init(
-    event: MLSDiagnosticEvent,
-    code: String,
-    conversationIDPrefix: String? = nil,
-    epoch: UInt64? = nil,
-    generation: UInt64? = nil,
-    stateVersion: UInt64? = nil,
-    retryAfter: TimeInterval? = nil,
-    occurredAt: Date = Date(),
-    attempt: Int? = nil,
-    detail: [String: String] = [:]
-  ) {
-    self.event = event
-    self.code = code
-    self.conversationIDPrefix = conversationIDPrefix
-    self.epoch = epoch
-    self.generation = generation
-    self.stateVersion = stateVersion
-    self.retryAfter = retryAfter
-    self.occurredAt = occurredAt
-    self.attempt = attempt
-    self.detail = detail
-  }
 }
 
 public enum MLSDiagnostics {
@@ -632,9 +487,12 @@ public enum MLSDiagnostics {
 
 // MARK: - Epoch Key Retention Policy
 
+@PublicInit
 public struct MLSEpochKeyRetentionPolicy: Sendable, Codable, Equatable {
   public let retentionPeriod: TimeInterval
+  @PublicInitDefault(24 * 60 * 60)
   public let cleanupInterval: TimeInterval
+  @PublicInitDefault(false)
   public let deleteCiphertextOnExpiry: Bool
 
   public static let conservative = MLSEpochKeyRetentionPolicy(
@@ -662,14 +520,4 @@ public struct MLSEpochKeyRetentionPolicy: Sendable, Codable, Equatable {
     cleanupInterval: .infinity,
     deleteCiphertextOnExpiry: false
   )
-
-  public init(
-    retentionPeriod: TimeInterval,
-    cleanupInterval: TimeInterval = 24 * 60 * 60,
-    deleteCiphertextOnExpiry: Bool = false
-  ) {
-    self.retentionPeriod = retentionPeriod
-    self.cleanupInterval = cleanupInterval
-    self.deleteCiphertextOnExpiry = deleteCiphertextOnExpiry
-  }
 }

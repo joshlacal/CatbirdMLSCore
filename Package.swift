@@ -2,6 +2,7 @@
 // Clean-slate CatbirdMLSCore manifest: thin Swift wrapper over Rust-owned SQLCipher + OpenMLS SDK.
 // Zero GRDB dependency (I1 / G1).
 
+import CompilerPluginSupport
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -168,12 +169,25 @@ let package = Package(
       targets: ["CatbirdMLSCore"]
     ),
   ],
-  dependencies: sdkDependencies,
+  dependencies: sdkDependencies + [
+    .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
+  ],
   targets: [
+    .macro(
+      name: "CatbirdMLSCoreMacrosPlugin",
+      dependencies: [
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+      ]
+    ),
     .target(
       name: "CatbirdMLSCore",
       dependencies: [
         "CatbirdMLS",
+        "CatbirdMLSCoreMacrosPlugin",
         "Petrel",
         .product(name: "PetrelCatbird", package: "PetrelCatbird"),
       ],
@@ -196,6 +210,13 @@ let package = Package(
       ]
     ),
     ffiTarget,
+    .testTarget(
+      name: "CatbirdMLSCoreMacrosTests",
+      dependencies: [
+        "CatbirdMLSCoreMacrosPlugin",
+        .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax"),
+      ]
+    ),
     .testTarget(
       name: "CatbirdMLSCoreTests",
       dependencies: ["CatbirdMLSCore", "CatbirdMLS"],

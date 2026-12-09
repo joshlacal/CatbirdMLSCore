@@ -8,6 +8,7 @@
 import Foundation
 
 /// Represents a reaction on an MLS message
+@PublicInit
 public struct MLSMessageReaction: Codable, Sendable, Hashable {
   /// ID of the message this reaction is on
   public let messageId: String
@@ -20,16 +21,4 @@ public struct MLSMessageReaction: Codable, Sendable, Hashable {
   
   /// When the reaction was added
   public let reactedAt: Date
-  
-  public init(
-    messageId: String,
-    reaction: String,
-    senderDID: String,
-    reactedAt: Date
-  ) {
-    self.messageId = messageId
-    self.reaction = reaction
-    self.senderDID = senderDID
-    self.reactedAt = reactedAt
-  }
 }

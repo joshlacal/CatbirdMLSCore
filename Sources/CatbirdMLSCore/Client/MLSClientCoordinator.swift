@@ -75,6 +75,7 @@ extension RedeemInviteLinkResult: @unchecked Sendable {}
 extension ResolveJoinRequestResult: @unchecked Sendable {}
 
 /// Aggregated result of restoring archived history across all active and OwnerMailbox threads.
+@PublicInit
 public struct RestoreAllHistoryReport: Equatable, Sendable {
   /// Number of conversations from which at least one archived message was restored.
   public let restoredConversations: Int
@@ -84,18 +85,6 @@ public struct RestoreAllHistoryReport: Equatable, Sendable {
   public let failedConversations: [String: String]
   /// Sequencer DIDs that could not be reached when listing archived threads.
   public let incompleteSequencerDids: [String]
-
-  public init(
-    restoredConversations: Int,
-    restoredMessages: Int,
-    failedConversations: [String: String],
-    incompleteSequencerDids: [String]
-  ) {
-    self.restoredConversations = restoredConversations
-    self.restoredMessages = restoredMessages
-    self.failedConversations = failedConversations
-    self.incompleteSequencerDids = incompleteSequencerDids
-  }
 }
 
 public enum MLSAppGroupStorage {
@@ -855,23 +844,12 @@ final class MLSSyncPassQueue {
 }
 
 /// Outcome of a key-package inventory check and optional replenishment upload.
+@PublicInit
 public struct MLSKeyPackageReplenishmentResult: Sendable, Equatable {
   public let availableBefore: UInt64
   public let uploadedCount: UInt32
   public let availableAfter: UInt64
   public let skippedByCooldown: Bool
-
-  public init(
-    availableBefore: UInt64,
-    uploadedCount: UInt32,
-    availableAfter: UInt64,
-    skippedByCooldown: Bool
-  ) {
-    self.availableBefore = availableBefore
-    self.uploadedCount = uploadedCount
-    self.availableAfter = availableAfter
-    self.skippedByCooldown = skippedByCooldown
-  }
 }
 
 /// Pure sizing and cooldown policy for automatic and forced key-package replenishment.

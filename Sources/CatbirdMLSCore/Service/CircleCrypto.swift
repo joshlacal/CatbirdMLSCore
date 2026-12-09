@@ -65,16 +65,11 @@ extension CircleCryptoError: LocalizedError {
 /// and `keyVersion` come from the verified AAD, never from the record's
 /// unauthenticated fields, so callers should key their caches by these values.
 /// `circleKey` is raw key material: never log it.
+@PublicInit
 public struct OpenedCircleKey: Sendable, Equatable {
   public let circleKey: Data
   public let circleID: String
   public let keyVersion: UInt64
-
-  public init(circleKey: Data, circleID: String, keyVersion: UInt64) {
-    self.circleKey = circleKey
-    self.circleID = circleID
-    self.keyVersion = keyVersion
-  }
 
   init(_ result: CatbirdMLS.CircleKeyOpenResult) {
     self.init(circleKey: result.circleKey, circleID: result.circleId, keyVersion: result.keyVersion)
@@ -96,16 +91,11 @@ extension OpenedCircleKey: CustomStringConvertible, CustomDebugStringConvertible
 /// network fault while resolving the member's epoch chain), so callers should
 /// keep excluded members on the pending re-wrap list and retry later rather than
 /// treating them as permanently removed.
+@PublicInit
 public struct CircleKeyWrapOutcome: Sendable {
   public let recordJSON: String
   public let rkey: String
   public let excluded: [(did: String, reason: String)]
-
-  public init(recordJSON: String, rkey: String, excluded: [(did: String, reason: String)]) {
-    self.recordJSON = recordJSON
-    self.rkey = rkey
-    self.excluded = excluded
-  }
 
   init(_ result: CircleKeyWrapResult) {
     self.init(

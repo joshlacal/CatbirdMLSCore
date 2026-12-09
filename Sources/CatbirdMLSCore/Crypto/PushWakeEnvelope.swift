@@ -61,6 +61,7 @@ public enum PushWakeEnvelope {
   }
 
   /// The sealed header. Member names match the version 1 clear payload.
+  @PublicInit
   public struct Header: Equatable, Sendable {
     public let wakeKind: String
     public let conversationId: String
@@ -68,22 +69,6 @@ public enum PushWakeEnvelope {
     public let seq: Int64
     public let epoch: Int64
     public let fetchRequired: Bool
-
-    public init(
-      wakeKind: String,
-      conversationId: String,
-      generation: Int64,
-      seq: Int64,
-      epoch: Int64,
-      fetchRequired: Bool
-    ) {
-      self.wakeKind = wakeKind
-      self.conversationId = conversationId
-      self.generation = generation
-      self.seq = seq
-      self.epoch = epoch
-      self.fetchRequired = fetchRequired
-    }
   }
 
   public struct Opened: Equatable, Sendable {

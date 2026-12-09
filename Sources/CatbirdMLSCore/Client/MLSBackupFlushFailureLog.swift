@@ -3,15 +3,11 @@ import Foundation
 import OSLog
 
 /// How an account's most recent encrypted-backup flush ended.
+@PublicInit
 public struct MLSBackupFlushOutcome: Equatable, Sendable {
   /// The engine's error text when the flush failed; nil when it succeeded.
   public let failure: String?
   public let date: Date
-
-  public init(failure: String?, date: Date) {
-    self.failure = failure
-    self.date = date
-  }
 }
 
 /// Reports a failed encrypted-backup flush to the device log, and remembers how each

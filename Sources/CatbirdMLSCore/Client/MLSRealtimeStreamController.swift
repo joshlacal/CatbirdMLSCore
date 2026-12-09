@@ -4,16 +4,11 @@ import os
 import OSLog
 
 /// Parsed one-use subscription ticket produced by `CatbirdMlsClient.prepareSubscriptionTicket()`.
+@PublicInit
 public struct MLSRealtimeSubscriptionTicket: Equatable, Sendable {
   public let wsURL: URL
   public let cursor: String?
   public let expiresAt: String?
-
-  public init(wsURL: URL, cursor: String?, expiresAt: String?) {
-    self.wsURL = wsURL
-    self.cursor = cursor
-    self.expiresAt = expiresAt
-  }
 
   private struct RawTicketPayload: Decodable {
     let wsUrl: String?

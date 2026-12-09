@@ -52,14 +52,10 @@ public enum MLSChatAllowIncomingPolicy: String, Sendable, Equatable, CaseIterabl
 }
 
 /// Full cached capability and incoming-invite policy result for viewer-aware Smart Split (`2a`).
+@PublicInit
 public struct MLSChatCapabilityInfo: Sendable, Equatable {
   public let capability: MLSChatCapability
   public let allowIncoming: MLSChatAllowIncomingPolicy?
-
-  public init(capability: MLSChatCapability, allowIncoming: MLSChatAllowIncomingPolicy?) {
-    self.capability = capability
-    self.allowIncoming = allowIncoming
-  }
 
   public var isCapable: Bool { capability.isCapable }
 }

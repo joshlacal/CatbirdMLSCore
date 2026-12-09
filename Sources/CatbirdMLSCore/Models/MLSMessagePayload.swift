@@ -203,26 +203,13 @@ public struct MLSGroupInvitationReference: Codable, Sendable, Hashable {
 }
 
 /// Link/URL preview embed
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSLinkEmbed: Codable, Sendable, Hashable {
   public let url: String
   public let title: String?
   public let description: String?
   public let thumbnailURL: String?
   public let domain: String?
-
-  public init(
-    url: String,
-    title: String? = nil,
-    description: String? = nil,
-    thumbnailURL: String? = nil,
-    domain: String? = nil
-  ) {
-    self.url = url
-    self.title = title
-    self.description = description
-    self.thumbnailURL = thumbnailURL
-    self.domain = domain
-  }
 
   enum CodingKeys: String, CodingKey {
     case url
@@ -234,6 +221,7 @@ public struct MLSLinkEmbed: Codable, Sendable, Hashable {
 }
 
 /// Tenor GIF embed
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSGIFEmbed: Codable, Sendable, Hashable {
   public let tenorURL: String
   public let mp4URL: String
@@ -241,22 +229,6 @@ public struct MLSGIFEmbed: Codable, Sendable, Hashable {
   public let thumbnailURL: String?
   public let width: Int?
   public let height: Int?
-
-  public init(
-    tenorURL: String,
-    mp4URL: String,
-    title: String? = nil,
-    thumbnailURL: String? = nil,
-    width: Int? = nil,
-    height: Int? = nil
-  ) {
-    self.tenorURL = tenorURL
-    self.mp4URL = mp4URL
-    self.title = title
-    self.thumbnailURL = thumbnailURL
-    self.width = width
-    self.height = height
-  }
 
   enum CodingKeys: String, CodingKey {
     case tenorURL = "tenor_url"
@@ -269,6 +241,7 @@ public struct MLSGIFEmbed: Codable, Sendable, Hashable {
 }
 
 /// Bluesky post embed for sharing posts in MLS messages
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSPostEmbed: Codable, Sendable, Hashable {
   public let uri: String
   public let cid: String?
@@ -288,34 +261,6 @@ public struct MLSPostEmbed: Codable, Sendable, Hashable {
     text == nil || authorHandle == nil
   }
 
-  public init(
-    uri: String,
-    cid: String? = nil,
-    authorDid: String,
-    authorHandle: String? = nil,
-    authorDisplayName: String? = nil,
-    authorAvatar: URL? = nil,
-    text: String? = nil,
-    createdAt: Date? = nil,
-    likeCount: Int? = nil,
-    replyCount: Int? = nil,
-    repostCount: Int? = nil,
-    images: [MLSPostImage]? = nil
-  ) {
-    self.uri = uri
-    self.cid = cid
-    self.authorDid = authorDid
-    self.authorHandle = authorHandle
-    self.authorDisplayName = authorDisplayName
-    self.authorAvatar = authorAvatar
-    self.text = text
-    self.createdAt = createdAt
-    self.likeCount = likeCount
-    self.replyCount = replyCount
-    self.repostCount = repostCount
-    self.images = images
-  }
-
   enum CodingKeys: String, CodingKey {
     case uri
     case cid
@@ -333,16 +278,11 @@ public struct MLSPostEmbed: Codable, Sendable, Hashable {
 }
 
 /// Image attachment in a post embed
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSPostImage: Codable, Sendable, Hashable {
   public let thumb: URL
   public let fullsize: URL?
   public let alt: String?
-
-  public init(thumb: URL, fullsize: URL? = nil, alt: String? = nil) {
-    self.thumb = thumb
-    self.fullsize = fullsize
-    self.alt = alt
-  }
 }
 
 // MARK: - Image Embed
@@ -350,6 +290,7 @@ public struct MLSPostImage: Codable, Sendable, Hashable {
 /// A first-class image attachment in MLS DMs.
 /// The image bytes are encrypted separately (AES-256-GCM) and stored as a blob.
 /// This embed carries the decryption key and metadata inside the E2EE MLS message.
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSImageEmbed: Codable, Sendable, Hashable {
   public let blobId: String
   public let key: Data
@@ -361,30 +302,6 @@ public struct MLSImageEmbed: Codable, Sendable, Hashable {
   public let height: Int
   public let altText: String?
   public let blurhash: String?
-
-  public init(
-    blobId: String,
-    key: Data,
-    iv: Data,
-    sha256: String,
-    contentType: String,
-    size: Int,
-    width: Int,
-    height: Int,
-    altText: String? = nil,
-    blurhash: String? = nil
-  ) {
-    self.blobId = blobId
-    self.key = key
-    self.iv = iv
-    self.sha256 = sha256
-    self.contentType = contentType
-    self.size = size
-    self.width = width
-    self.height = height
-    self.altText = altText
-    self.blurhash = blurhash
-  }
 
   enum CodingKeys: String, CodingKey {
     case blobId = "blob_id"
@@ -399,6 +316,7 @@ public struct MLSImageEmbed: Codable, Sendable, Hashable {
 // MARK: - Audio Embed
 
 /// Encrypted voice message attachment
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSAudioEmbed: Codable, Sendable, Hashable {
   public let blobId: String
   public let key: Data
@@ -409,28 +327,6 @@ public struct MLSAudioEmbed: Codable, Sendable, Hashable {
   public let durationMs: UInt64
   public let waveform: [Float]
   public let transcript: String?
-
-  public init(
-    blobId: String,
-    key: Data,
-    iv: Data,
-    sha256: String,
-    contentType: String,
-    size: UInt64,
-    durationMs: UInt64,
-    waveform: [Float],
-    transcript: String? = nil
-  ) {
-    self.blobId = blobId
-    self.key = key
-    self.iv = iv
-    self.sha256 = sha256
-    self.contentType = contentType
-    self.size = size
-    self.durationMs = durationMs
-    self.waveform = waveform
-    self.transcript = transcript
-  }
 
   enum CodingKeys: String, CodingKey {
     case blobId = "blob_id"
@@ -446,6 +342,7 @@ public struct MLSAudioEmbed: Codable, Sendable, Hashable {
 // MARK: - Reaction Payload
 
 /// Encrypted reaction to a message (add or remove emoji)
+@PublicInit
 public struct MLSReactionPayload: Codable, Sendable, Equatable {
   public let messageId: String
   public let emoji: String
@@ -455,64 +352,43 @@ public struct MLSReactionPayload: Codable, Sendable, Equatable {
     case add
     case remove
   }
-
-  public init(messageId: String, emoji: String, action: ReactionAction) {
-    self.messageId = messageId
-    self.emoji = emoji
-    self.action = action
-  }
 }
 
 // MARK: - Edit Payload
 
 /// In-place edit of a previously sent text message.
 /// Wire format: `{"version":1,"messageType":"edit","edit":{"targetMessageId":"<ULID>","newText":"..."}}`
+@PublicInit
 public struct MLSEditPayload: Codable, Sendable, Hashable {
   public let targetMessageId: String
   public let newText: String
-
-  public init(targetMessageId: String, newText: String) {
-    self.targetMessageId = targetMessageId
-    self.newText = newText
-  }
 }
 
 
 // MARK: - Read Receipt Payload
 
 /// Encrypted read receipt for a specific message
+@PublicInit
 public struct MLSReadReceiptPayload: Codable, Sendable, Equatable {
   public let messageId: String
-
-  public init(messageId: String) {
-    self.messageId = messageId
-  }
 }
 
 // MARK: - Delivery Ack Payload
 
 /// Emitted immediately after a device successfully decrypts a message.
 /// Sender DID is proven via MLS credential — not included in payload.
+@PublicInit
 public struct MLSDeliveryAckPayload: Codable, Sendable, Equatable {
   public let messageId: String
-
-  public init(messageId: String) {
-    self.messageId = messageId
-  }
 }
 
 /// Emitted by a recipient device that failed to decrypt or missed a message.
 /// Distinct from MLS group recovery (epoch/tree divergence).
+@PublicInit
 public struct MLSMessageRecoveryRequestPayload: Codable, Sendable, Equatable {
   public let messageId: String
   public let epoch: Int64
   public let sequenceNumber: Int64
-
-  public init(messageId: String, epoch: Int64, sequenceNumber: Int64) {
-    self.messageId = messageId
-    self.epoch = epoch
-    self.sequenceNumber = sequenceNumber
-  }
 }
 
 // MARK: - Typing Payload
@@ -531,24 +407,21 @@ public struct MLSTypingPayload: Codable, Sendable, Equatable {
 // MARK: - Admin Roster Payload
 
 /// Encrypted admin roster distributed via MLS application messages
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSAdminRosterPayload: Codable, Sendable, Equatable {
   public let version: Int
   public let admins: [String]
   public let hash: String?
-
-  public init(version: Int, admins: [String], hash: String? = nil) {
-    self.version = version
-    self.admins = admins
-    self.hash = hash
-  }
 }
 
 // MARK: - Admin Action Payload
 
 /// Admin action notification (E2EE)
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSAdminActionPayload: Codable, Sendable, Equatable {
   public let action: AdminAction
   public let targetDid: String
+  @PublicInitDefault(Date())
   public let timestamp: Date
   public let reason: String?
 
@@ -557,23 +430,16 @@ public struct MLSAdminActionPayload: Codable, Sendable, Equatable {
     case demote
     case remove
   }
-
-  public init(
-    action: AdminAction, targetDid: String, timestamp: Date = Date(), reason: String? = nil
-  ) {
-    self.action = action
-    self.targetDid = targetDid
-    self.timestamp = timestamp
-    self.reason = reason
-  }
 }
 
 // MARK: - Message Payload
 
 /// Encrypted message payload structure for MLS messages
 /// This structure is encoded to JSON and then encrypted
+@PublicInit(defaultOptionalsToNil: true)
 public struct MLSMessagePayload: Codable, Sendable {
   /// Protocol version for future compatibility
+  @PublicInitDefault(1)
   public let version: Int
 
   /// Message type discriminator (required)
@@ -613,38 +479,6 @@ public struct MLSMessagePayload: Codable, Sendable {
   /// Set on a re-sent message to identify which original message this recovers.
   /// Nil on normal messages.
   public let recoveredMessageId: String?
-
-  // MARK: - Memberwise Init
-
-  public init(
-    version: Int = 1,
-    messageType: MLSMessageType,
-    text: String? = nil,
-    embed: MLSEmbedData? = nil,
-    reaction: MLSReactionPayload? = nil,
-    edit: MLSEditPayload? = nil,
-    readReceipt: MLSReadReceiptPayload? = nil,
-    typing: MLSTypingPayload? = nil,
-    adminRoster: MLSAdminRosterPayload? = nil,
-    adminAction: MLSAdminActionPayload? = nil,
-    deliveryAck: MLSDeliveryAckPayload? = nil,
-    recoveryRequest: MLSMessageRecoveryRequestPayload? = nil,
-    recoveredMessageId: String? = nil
-  ) {
-    self.version = version
-    self.messageType = messageType
-    self.text = text
-    self.embed = embed
-    self.reaction = reaction
-    self.edit = edit
-    self.readReceipt = readReceipt
-    self.typing = typing
-    self.adminRoster = adminRoster
-    self.adminAction = adminAction
-    self.deliveryAck = deliveryAck
-    self.recoveryRequest = recoveryRequest
-    self.recoveredMessageId = recoveredMessageId
-  }
 
   // MARK: - Factory Methods
 
