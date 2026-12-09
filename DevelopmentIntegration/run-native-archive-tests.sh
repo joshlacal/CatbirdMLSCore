@@ -20,7 +20,7 @@ mkdir -p "$host/Sources"
 ln -s "$core/../Petrel" "$work/Petrel"
 ln -s "$core/../PetrelCatbird" "$work/PetrelCatbird"
 cp "$core/DevelopmentIntegration/NativeArchiveHost/Package.swift" "$host/"
-cp -R "$core/Sources/CatbirdMLS" "$core/Sources/CatbirdMLSCore" "$host/Sources/"
+cp -R "$core/Sources/CatbirdMLS" "$core/Sources/CatbirdMLSCore" "$core/Sources/CatbirdMLSCoreMacrosPlugin" "$host/Sources/"
 cp -R "$core/Tests" "$host/"
 export CARGO_TARGET_DIR="$work/target"
 export MACOSX_DEPLOYMENT_TARGET=15.0
