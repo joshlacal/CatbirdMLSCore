@@ -15,6 +15,7 @@ xcodebuild docbuild \
   -destination "$DESTINATION" \
   -derivedDataPath .build/docs \
   -skipPackagePluginValidation \
+  -skipMacroValidation \
   -quiet
 
 archive=$(find .build/docs -type d -name "$MODULE.doccarchive" | head -n 1)
