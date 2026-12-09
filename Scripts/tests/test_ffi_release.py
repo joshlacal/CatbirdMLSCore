@@ -106,6 +106,25 @@ class ReleaseGuards(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SDK Petrel pin differs'):
             ffi.preflight(self.root)
 
+    def test_accepts_versioned_sdk_manifest_with_matching_resolved_pin(self):
+        self.write(self.parent / 'PetrelCatbird/Package.swift',
+                   '.package(url: "https://github.com/joshlacal/Petrel.git", .upToNextMinor(from: "3.0.0"))')
+        self.write(self.parent / 'PetrelCatbird/Package.resolved', json.dumps({
+            'pins': [{'identity': 'petrel', 'location': 'https://github.com/joshlacal/Petrel.git',
+                      'state': {'revision': self.revisions['Petrel'], 'version': '3.0.0'}}]
+        }))
+        ffi.preflight(self.root)
+
+    def test_rejects_versioned_sdk_manifest_with_mismatched_resolved_pin(self):
+        self.write(self.parent / 'PetrelCatbird/Package.swift',
+                   '.package(url: "https://github.com/joshlacal/Petrel.git", .upToNextMinor(from: "3.0.0"))')
+        self.write(self.parent / 'PetrelCatbird/Package.resolved', json.dumps({
+            'pins': [{'identity': 'petrel', 'location': 'https://github.com/joshlacal/Petrel.git',
+                      'state': {'revision': 'f' * 40, 'version': '3.0.0'}}]
+        }))
+        with self.assertRaisesRegex(ValueError, 'SDK Petrel pin differs'):
+            ffi.preflight(self.root)
+
     def test_rejects_local_only_manifest(self):
         self.write(self.root / 'Package.swift', ffi.local_manifest(self.manifest()))
         with self.assertRaisesRegex(ValueError, 'public URL'):

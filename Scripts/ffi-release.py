@@ -67,6 +67,30 @@ def dependency_pin(manifest, repository):
     return matches[0]
 
 
+def sdk_dependency_pin(package_dir, repository):
+    manifest = (package_dir / 'Package.swift').read_text()
+    rev_pattern = rf'url:\s*"https://github\.com/joshlacal/{repository}\.git",\s*revision:\s*"([0-9a-f]{{40}})"'
+    rev_matches = re.findall(rev_pattern, manifest)
+    if rev_matches:
+        require(len(rev_matches) == 1, f'Expected one immutable {repository} dependency')
+        return rev_matches[0]
+    ver_pattern = rf'url:\s*"https://github\.com/joshlacal/{repository}\.git",\s*(?:\.upToNextMinor\(from:|from:|exact:)\s*"[^"]+"'
+    ver_matches = re.findall(ver_pattern, manifest)
+    require(len(ver_matches) == 1, f'Expected one immutable {repository} dependency')
+    resolved_path = package_dir / 'Package.resolved'
+    require(resolved_path.is_file(), f'Expected Package.resolved for versioned {repository} dependency')
+    pins = json.loads(resolved_path.read_text()).get('pins', [])
+    expected_url = f'https://github.com/joshlacal/{repository}'
+    matched = [
+        p.get('state', {}).get('revision', '')
+        for p in pins
+        if p.get('identity') == repository.lower()
+        and p.get('location', '').removesuffix('.git') == expected_url
+    ]
+    require(len(matched) == 1 and re.fullmatch(r'[0-9a-f]{40}', matched[0]), f'Expected one pinned {repository} revision in Package.resolved')
+    return matched[0]
+
+
 def local_manifest(manifest):
     patched, count = re.subn(
         r'\.binaryTarget\(\s*name: "CatbirdMLSFFI",\s*url: "[^"]+",\s*checksum: "[0-9a-f]{64}"\s*\)',
@@ -209,8 +233,7 @@ def preflight(root):
     local_manifest(manifest)
     for name in ('Petrel', 'PetrelCatbird'):
         require(dependency_pin(manifest, name) == sources[name], f'Core {name} pin differs from workflow input')
-    sdk_manifest = (root.parent / 'PetrelCatbird/Package.swift').read_text()
-    require(dependency_pin(sdk_manifest, 'Petrel') == sources['Petrel'], 'SDK Petrel pin differs from Core')
+    require(sdk_dependency_pin(root.parent / 'PetrelCatbird', 'Petrel') == sources['Petrel'], 'SDK Petrel pin differs from Core')
     support = root / 'release-support'
     support.mkdir(exist_ok=False)
     bundle_fingerprint = source_bundle_fingerprint(native)
