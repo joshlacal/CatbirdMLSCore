@@ -4,20 +4,20 @@
     {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "78abb001a313052a8a3af344d115e1e91f5780d4",
-      "source_jj_commit": "78abb001a313052a8a3af344d115e1e91f5780d4"
+      "source_git_head": "150e65108a8f7caf93be18c3dd98767299021358",
+      "source_jj_commit": "150e65108a8f7caf93be18c3dd98767299021358"
     },
     {
       "path": "Petrel",
       "repository": "Petrel",
-      "source_git_head": "a9b6f98a3c3174e7c511e05d1354f99025e46503",
-      "source_jj_commit": "a9b6f98a3c3174e7c511e05d1354f99025e46503"
+      "source_git_head": "9b1e1e16025ab040af34f34dbd8b2179d09dade4",
+      "source_jj_commit": "9b1e1e16025ab040af34f34dbd8b2179d09dade4"
     },
     {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "526cff74605c80df51c977f26ccb6acf260238d9",
-      "source_jj_commit": "526cff74605c80df51c977f26ccb6acf260238d9"
+      "source_git_head": "4284c452f16f3f2e8212c7c2578e264325497fe3",
+      "source_jj_commit": "4284c452f16f3f2e8212c7c2578e264325497fe3"
     },
     {
       "path": "native-inputs/catbird-atproto",
@@ -28,8 +28,8 @@
     {
       "path": "native-inputs/catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "7fcd8d197e7e987a8a69e8498056c8a1ae3d529e",
-      "source_jj_commit": "7fcd8d197e7e987a8a69e8498056c8a1ae3d529e"
+      "source_git_head": "5fb3768c496daa188c0e5047ff6b5a788a9c0ef6",
+      "source_jj_commit": "5fb3768c496daa188c0e5047ff6b5a788a9c0ef6"
     },
     {
       "path": "native-inputs/labyrinth",
@@ -51,6 +51,6 @@
     }
   ],
   "schema_version": 2,
-  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.41 Apple framework was built from the immutable Rust revisions under native-inputs.",
+  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.42 Apple framework was built from the immutable Rust revisions under native-inputs.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
