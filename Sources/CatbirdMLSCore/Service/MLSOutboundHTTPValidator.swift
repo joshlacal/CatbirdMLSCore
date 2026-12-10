@@ -643,16 +643,23 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     underlyingSession.invalidateAndCancel()
   }
 
-  func data(for request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
+  /// - Parameter exemptHosts: app-configured first-party hosts (see `MLSAddressPolicyExemption`).
+  ///   An `https` request to one of them skips the resolved-DNS and connected-peer checks.
+  func data(
+    for request: URLRequest,
+    maxBytes: Int,
+    exemptHosts: Set<String> = []
+  ) async throws -> (Data, HTTPURLResponse) {
     precondition(maxBytes > 0, "maxBytes must be positive")
     let session = try session(for: request)
-    if let guards = session.networkGuards {
-      // getaddrinfo blocks; keep it off the cooperative pool.
-      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        DispatchQueue.global(qos: .userInitiated).async {
-          continuation.resume(with: Result { try guards.validateHost(of: request) })
-        }
-      }
+    let guards = Self.activeGuards(session.networkGuards, for: request, exemptHosts: exemptHosts)
+    if let guards {
+      // Resolution counts against the request's own timeout and ends early on cancellation.
+      try await guards.validateHost(
+        of: request,
+        within: request.timeoutInterval,
+        timeoutError: URLError(.timedOut)
+      )
       try Task.checkCancellation()
     }
     let task = session.underlyingSession.dataTask(with: request)
@@ -661,6 +668,7 @@ final class MLSBoundedURLSession: @unchecked Sendable {
         session.sessionDelegate.register(
           taskIdentifier: task.taskIdentifier,
           maxBytes: maxBytes,
+          checksPeer: guards != nil,
           target: .async(continuation)
         )
         task.resume()
@@ -670,31 +678,56 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     }
   }
 
+  /// The guards that apply to `request`: none for a guard-less (stub/fixture) session or for
+  /// an `https`/`wss` request to an app-configured first-party host.
+  private static func activeGuards(
+    _ guards: MLSNetworkGuards?,
+    for request: URLRequest,
+    exemptHosts: Set<String>
+  ) -> MLSNetworkGuards? {
+    guard let guards, !MLSAddressPolicyExemption.covers(request.url, hosts: exemptHosts) else { return nil }
+    return guards
+  }
+
   /// Synchronously executes a bounded, redirect-free HTTP request directly via `URLSession`'s
   /// dedicated `OperationQueue` (`delegateQueue`), without spawning any `Task` or `Task.detached`
   /// onto Swift's bounded cooperative thread pool (`Fault Line 4`).
   func performSync(
     for request: URLRequest,
     maxBytes: Int,
-    timeoutSeconds: TimeInterval
+    timeoutSeconds: TimeInterval,
+    exemptHosts: Set<String> = []
   ) throws -> (Data, HTTPURLResponse) {
     precondition(!Thread.isMainThread, "MLSBoundedURLSession.performSync must never block the main thread")
     precondition(maxBytes > 0, "maxBytes must be positive")
     precondition(timeoutSeconds > 0, "timeoutSeconds must be positive")
 
+    let started = DispatchTime.now()
     let waiter = SyncWaiter()
     let session = try session(for: request)
-    // Runs on the caller's (non-main) thread, like the wait below.
-    try session.networkGuards?.validateHost(of: request)
+    let guards = Self.activeGuards(session.networkGuards, for: request, exemptHosts: exemptHosts)
+    if let guards {
+      // Resolution shares the caller's total budget (the NSE has ~1.6 s): a slow lookup ends
+      // in the timeout error and the request never starts.
+      try guards.validateHost(
+        of: request,
+        within: timeoutSeconds,
+        timeoutError: BoundedFetchError.timedOut(seconds: timeoutSeconds)
+      )
+    }
+    let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000_000
+    let remaining = timeoutSeconds - elapsed
+    guard remaining > 0 else { throw BoundedFetchError.timedOut(seconds: timeoutSeconds) }
     let task = session.underlyingSession.dataTask(with: request)
     session.sessionDelegate.register(
       taskIdentifier: task.taskIdentifier,
       maxBytes: maxBytes,
+      checksPeer: guards != nil,
       target: .sync(waiter)
     )
     task.resume()
 
-    guard let outcome = waiter.wait(timeoutSeconds: timeoutSeconds) else {
+    guard let outcome = waiter.wait(timeoutSeconds: remaining) else {
       session.sessionDelegate.remove(taskIdentifier: task.taskIdentifier)
       task.cancel()
       throw BoundedFetchError.timedOut(seconds: timeoutSeconds)
@@ -822,13 +855,16 @@ final class MLSBoundedURLSession: @unchecked Sendable {
 
     private struct TaskState {
       let maxBytes: Int
+      /// Whether the connected peer must be public. False for guard-less sessions and for
+      /// requests to app-configured first-party hosts.
+      let checksPeer: Bool
       let target: CompletionTarget
       var response: URLResponse?
       var buffer: Data = Data()
       var exceededLimit: Int?
       var completed = false
       var completionError: Error?
-      /// nil until task metrics arrive; only consulted when network guards are set.
+      /// nil until task metrics arrive; only consulted when `checksPeer`.
       var peers: [MLSPublicAddressPolicy.PeerObservation]?
 
       mutating func recordResponse(_ incoming: URLResponse) -> Bool {
@@ -860,10 +896,11 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     func register(
       taskIdentifier: Int,
       maxBytes: Int,
+      checksPeer: Bool,
       target: CompletionTarget
     ) {
       lock.lock()
-      tasks[taskIdentifier] = TaskState(maxBytes: maxBytes, target: target)
+      tasks[taskIdentifier] = TaskState(maxBytes: maxBytes, checksPeer: checksPeer, target: target)
       lock.unlock()
     }
 
@@ -941,7 +978,7 @@ final class MLSBoundedURLSession: @unchecked Sendable {
       lock.lock()
       tasks[task.taskIdentifier]?.completed = true
       tasks[task.taskIdentifier]?.completionError = error
-      let awaitingMetrics = networkGuards != nil && tasks[task.taskIdentifier] != nil
+      let awaitingMetrics = tasks[task.taskIdentifier]?.checksPeer == true
         && tasks[task.taskIdentifier]?.peers == nil
       lock.unlock()
 
@@ -966,7 +1003,7 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     private func finishIfReady(_ task: URLSessionTask) {
       lock.lock()
       guard let current = tasks[task.taskIdentifier], current.completed,
-            networkGuards == nil || current.peers != nil
+            !current.checksPeer || current.peers != nil
       else {
         lock.unlock()
         return
@@ -983,7 +1020,7 @@ final class MLSBoundedURLSession: @unchecked Sendable {
         state.target.fail(error)
         return
       }
-      if networkGuards != nil, !MLSPublicAddressPolicy.peersArePublic(state.peers ?? []) {
+      if state.checksPeer, !MLSPublicAddressPolicy.peersArePublic(state.peers ?? []) {
         state.target.fail(MLSOutboundHTTPValidator.ValidationError.disallowedHost(task.originalRequest?.url?.host ?? ""))
         return
       }

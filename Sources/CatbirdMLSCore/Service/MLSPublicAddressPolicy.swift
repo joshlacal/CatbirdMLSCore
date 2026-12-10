@@ -162,4 +162,80 @@ struct MLSNetworkGuards: Sendable {
     }
     try MLSPublicAddressPolicy.validateResolvedHost(host, resolver: resolver)
   }
+
+  /// `validateHost(of:)` with the blocking lookup on a background queue, waiting at most
+  /// `timeout` seconds. On timeout throws `timeoutError`; the abandoned lookup finishes on its
+  /// own and its answer is discarded.
+  func validateHost(of request: URLRequest, within timeout: TimeInterval, timeoutError: Error) throws {
+    let outcome = ResolutionOutcome()
+    DispatchQueue.global(qos: .userInitiated).async {
+      outcome.finish(Result { try self.validateHost(of: request) })
+    }
+    guard let result = outcome.wait(timeout: timeout) else { throw timeoutError }
+    try result.get()
+  }
+
+  /// Async form of `validateHost(of:within:timeoutError:)`: never blocks a cooperative-pool
+  /// thread, and throws `CancellationError` as soon as the calling task is cancelled.
+  func validateHost(of request: URLRequest, within timeout: TimeInterval, timeoutError: Error) async throws {
+    let outcome = ResolutionOutcome()
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        outcome.onFinish { continuation.resume(with: $0) }
+        DispatchQueue.global(qos: .userInitiated).async {
+          outcome.finish(Result { try self.validateHost(of: request) })
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + max(0, timeout)) {
+          outcome.finish(.failure(timeoutError))
+        }
+      }
+    } onCancel: {
+      outcome.finish(.failure(CancellationError()))
+    }
+  }
+}
+
+/// First result wins: the lookup, the deadline, or cancellation.
+private final class ResolutionOutcome: @unchecked Sendable {
+  private let lock = NSLock()
+  private let semaphore = DispatchSemaphore(value: 0)
+  private var result: Result<Void, Error>?
+  private var handler: (@Sendable (Result<Void, Error>) -> Void)?
+
+  func finish(_ outcome: Result<Void, Error>) {
+    lock.lock()
+    guard result == nil else {
+      lock.unlock()
+      return
+    }
+    result = outcome
+    let handler = self.handler
+    self.handler = nil
+    lock.unlock()
+    semaphore.signal()
+    handler?(outcome)
+  }
+
+  /// Runs `handler` once with the result, immediately if it is already known.
+  func onFinish(_ handler: @escaping @Sendable (Result<Void, Error>) -> Void) {
+    lock.lock()
+    if let result {
+      lock.unlock()
+      handler(result)
+      return
+    }
+    self.handler = handler
+    lock.unlock()
+  }
+
+  /// nil when `timeout` elapses first; the outcome is then fixed so a late answer is dropped.
+  func wait(timeout: TimeInterval) -> Result<Void, Error>? {
+    let nanos = Int(clamping: Int64(max(0, timeout) * 1_000_000_000))
+    _ = semaphore.wait(timeout: .now() + .nanoseconds(nanos))
+    lock.lock()
+    defer { lock.unlock() }
+    if let result { return result }
+    result = .failure(CancellationError())
+    return nil
+  }
 }
