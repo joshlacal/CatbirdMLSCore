@@ -1,0 +1,40 @@
+name: Dependency Guardrails
+
+# Cheap Linux check on Swift package changes (no Xcode, no macOS runner):
+# no dependency may track a mutable branch. Petrel and PetrelCatbird are
+# pinned by exact revision and the FFI binary by URL + checksum in Package.swift.
+
+on:
+  pull_request:
+    paths:
+      - "**/Package.swift"
+      - "**/Package.resolved"
+      - "Scripts/check-branch-pins.py"
+      - ".github/workflows/dependency-guardrails.yml"
+  push:
+    branches: [main]
+    paths:
+      - "**/Package.swift"
+      - "**/Package.resolved"
+      - "Scripts/check-branch-pins.py"
+      - ".github/workflows/dependency-guardrails.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: dependency-guardrails-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Reject mutable branch pins
+        run: python3 Scripts/check-branch-pins.py
