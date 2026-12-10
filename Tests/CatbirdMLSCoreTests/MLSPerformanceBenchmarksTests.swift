@@ -964,7 +964,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
     XCTAssertEqual(lock.withLock { mintCount }, 1)
 
     // 2. Non-sendMessage DS endpoint (getEntries) MUST NOT consume the sendMessage prewarm slot
-    let getEntriesResp = try await Task.detached {
+    let getEntriesResp = try await callFromForeignThread {
       try transport.executeHttp(
         request: PlatformHttpRequest(
           method: "GET",
@@ -973,7 +973,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
           body: nil
         )
       )
-    }.value
+    }
     XCTAssertEqual(getEntriesResp.status, 200)
     XCTAssertTrue(transport.hasFreshPrewarmedSendServiceAuth, "getEntries must not pop sendMessage slot")
     XCTAssertEqual(lock.withLock { mintCount }, 2)
@@ -982,14 +982,16 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
     try await withThrowingTaskGroup(of: UInt16.self) { group in
       for _ in 0..<12 {
         group.addTask {
-          try transport.executeHttp(
-            request: PlatformHttpRequest(
-              method: "POST",
-              url: "https://chat.catbird.blue/xrpc/blue.catbird.chat.sendMessage",
-              headers: [],
-              body: Data("{}".utf8)
-            )
-          ).status
+          try await callFromForeignThread {
+            try transport.executeHttp(
+              request: PlatformHttpRequest(
+                method: "POST",
+                url: "https://chat.catbird.blue/xrpc/blue.catbird.chat.sendMessage",
+                headers: [],
+                body: Data("{}".utf8)
+              )
+            ).status
+          }
         }
       }
       for try await status in group {
@@ -1004,7 +1006,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
     let mintsBeforeExpiry = lock.withLock { mintCount }
     lock.withLock { simulatedNowNs += 39_000_000_000 } // +39s
     XCTAssertFalse(transport.hasFreshPrewarmedSendServiceAuth)
-    let postExpiryResp = try await Task.detached {
+    let postExpiryResp = try await callFromForeignThread {
       try transport.executeHttp(
         request: PlatformHttpRequest(
           method: "POST",
@@ -1013,7 +1015,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
           body: Data("{}".utf8)
         )
       )
-    }.value
+    }
     XCTAssertEqual(postExpiryResp.status, 200)
     XCTAssertGreaterThan(lock.withLock { mintCount }, mintsBeforeExpiry, "Expired (<40s) prewarm slot must re-mint")
 
@@ -1022,7 +1024,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
     _ = await transport.warmSendServiceAuthNow()
     XCTAssertTrue(transport.hasFreshPrewarmedSendServiceAuth)
     lock.withLock { activeDid = bobDid }
-    let wrongAccountResp = try await Task.detached {
+    let wrongAccountResp = try await callFromForeignThread {
       try transport.executeHttp(
         request: PlatformHttpRequest(
           method: "POST",
@@ -1031,7 +1033,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
           body: Data("{}".utf8)
         )
       )
-    }.value
+    }
     XCTAssertEqual(wrongAccountResp.status, 401)
     XCTAssertFalse(transport.hasFreshPrewarmedSendServiceAuth)
     XCTAssertEqual(lock.withLock { replayCount }, 0)

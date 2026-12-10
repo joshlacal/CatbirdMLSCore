@@ -49,7 +49,7 @@ final class ForegroundReadServiceAuthWarmTests: XCTestCase {
   }
 
   private static func fetch(_ transport: PetrelPlatformTransport, _ nsid: String) async throws -> PlatformHttpResponse {
-    try await Task.detached {
+    try await callFromForeignThread {
       try transport.executeHttp(
         request: PlatformHttpRequest(
           method: "GET",
@@ -58,7 +58,7 @@ final class ForegroundReadServiceAuthWarmTests: XCTestCase {
           body: nil
         )
       )
-    }.value
+    }
   }
 
   private func waitUntil(_ condition: () -> Bool) async {
