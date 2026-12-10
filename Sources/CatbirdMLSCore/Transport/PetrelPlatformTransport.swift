@@ -631,6 +631,15 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     return Self.makePlatformHttpResponse(data: data, http: http)
   }
 
+  /// The debug fixture transport routes every connection through its pinned loopback proxy.
+  private static var realtimeStreamNeedsDNSCheck: Bool {
+    #if DEBUG && canImport(Network) && canImport(Security)
+    return DebugFixtureTransport.current == nil
+    #else
+    return true
+    #endif
+  }
+
   public func connectRealtimeStream(homeDsEndpoint: String, cursorSeq: Int64?) throws {
     try Self.mapCallbackError {
       guard let baseURL = URL(string: homeDsEndpoint) else {
@@ -638,6 +647,11 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       }
       if !self.allowLoopbackForTesting {
         try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(baseURL)
+        if Self.realtimeStreamNeedsDNSCheck, let host = baseURL.host {
+          // The WebSocket API reports no connected peer address, so the resolved addresses
+          // are checked here, immediately before connecting.
+          try MLSPublicAddressPolicy.validateResolvedHost(host)
+        }
       }
 
       var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
