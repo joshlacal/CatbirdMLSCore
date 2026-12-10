@@ -717,6 +717,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func pendingGroupCreationStatus(conversationId: String) throws -> PendingGroupCreationStatus?
 
+    func pendingGroupCreations() throws -> [PendingGroupCreationStatus]
+
     func pollOtcPairing(sixDigitCode: String) throws -> OtcPairingPollOutcome
 
     func preCutoverWipeReport() -> PreCutoverWipeReport
@@ -1333,6 +1335,12 @@ open class CatbirdMlsClient:
         return try FfiConverterOptionTypePendingGroupCreationStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_pending_group_creation_status(self.uniffiClonePointer(),
                                                                                         FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
+    open func pendingGroupCreations() throws -> [PendingGroupCreationStatus] {
+        return try FfiConverterSequenceTypePendingGroupCreationStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_pending_group_creations(self.uniffiClonePointer(), $0)
         })
     }
 
@@ -17353,6 +17361,31 @@ private struct FfiConverterSequenceTypeOwnJoinRequestInfo: FfiConverterRustBuffe
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterSequenceTypePendingGroupCreationStatus: FfiConverterRustBuffer {
+    typealias SwiftType = [PendingGroupCreationStatus]
+
+    static func write(_ value: [PendingGroupCreationStatus], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePendingGroupCreationStatus.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PendingGroupCreationStatus] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PendingGroupCreationStatus]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypePendingGroupCreationStatus.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterSequenceTypePendingOtcSessionInfo: FfiConverterRustBuffer {
     typealias SwiftType = [PendingOtcSessionInfo]
 
@@ -18147,6 +18180,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_pending_group_creation_status() != 59446 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_pending_group_creations() != 40191 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_poll_otc_pairing() != 57599 {
