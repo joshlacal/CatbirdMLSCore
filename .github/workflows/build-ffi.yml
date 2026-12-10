@@ -127,7 +127,7 @@ jobs:
   build-slices:
     name: Build Rust slice (${{ matrix.shard }})
     needs: preflight
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     strategy:
       fail-fast: true
@@ -216,7 +216,7 @@ jobs:
 
       - name: Select the Xcode toolchain required by the Swift packages
         run: |
-          sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
           xcodebuild -version
           swift --version
 
@@ -241,9 +241,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             native-inputs/catbird-mls/target
-          key: ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ffi-xcode26.6-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-
+            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-
 
       - name: Build Rust targets for this shard
         working-directory: native-inputs/catbird-mls
@@ -292,7 +292,7 @@ jobs:
   assemble:
     name: Assemble and verify CatbirdMLSFFI.xcframework
     needs: [preflight, build-slices]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -339,7 +339,7 @@ jobs:
 
       - name: Select the Xcode toolchain required by the Swift packages
         run: |
-          sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
           xcodebuild -version
           swift --version
 
