@@ -30,16 +30,15 @@ enum MLSPublicAddressPolicy {
     case 4:
       return isPublicIPv4(bytes)
     case 16:
-      if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
-        return isPublicIPv4(Array(bytes[12..<16]))
+      if bytes[0 ..< 10].allSatisfy({ $0 == 0 }), bytes[10] == 0xFF, bytes[11] == 0xFF {
+        return isPublicIPv4(Array(bytes[12 ..< 16]))
       }
-      if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B
-        && bytes[4..<12].allSatisfy({ $0 == 0 })
-      {
-        return isPublicIPv4(Array(bytes[12..<16]))
+      let isNAT64 = bytes[0 ..< 4].elementsEqual([0x00, 0x64, 0xFF, 0x9B]) && bytes[4 ..< 12].allSatisfy { $0 == 0 }
+      if isNAT64 {
+        return isPublicIPv4(Array(bytes[12 ..< 16]))
       }
-      if bytes[0] == 0x20 && bytes[1] == 0x02 {
-        return isPublicIPv4(Array(bytes[2..<6]))
+      if bytes[0] == 0x20, bytes[1] == 0x02 {
+        return isPublicIPv4(Array(bytes[2 ..< 6]))
       }
       return MLSOutboundHTTPValidator.isPublicUnicastIPv6(bytes)
     default:
@@ -56,7 +55,9 @@ enum MLSPublicAddressPolicy {
 
   static func parseAddress(_ address: String) -> [UInt8]? {
     var literal = address.split(separator: "%", maxSplits: 1).first.map(String.init) ?? address
-    if literal.hasPrefix("[") && literal.hasSuffix("]") { literal = String(literal.dropFirst().dropLast()) }
+    if literal.hasPrefix("["), literal.hasSuffix("]") {
+      literal = String(literal.dropFirst().dropLast())
+    }
     var addr6 = in6_addr()
     if literal.withCString({ inet_pton(AF_INET6, $0, &addr6) }) == 1 {
       return withUnsafeBytes(of: addr6) { Array($0) }
@@ -81,7 +82,9 @@ enum MLSPublicAddressPolicy {
   /// keep treating it as an ordinary network failure.
   static func validateResolvedHost(_ host: String, resolver: Resolver = systemResolve) throws {
     var name = host
-    if name.hasPrefix("[") && name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+    if name.hasPrefix("["), name.hasSuffix("]") {
+      name = String(name.dropFirst().dropLast())
+    }
     if let literal = parseAddress(name) {
       guard isPublicAddress(literal) else { throw MLSOutboundHTTPValidator.ValidationError.disallowedHost(host) }
       return
@@ -139,7 +142,9 @@ enum MLSPublicAddressPolicy {
   static func peersArePublic(_ peers: [PeerObservation]) -> Bool {
     guard !peers.isEmpty else { return false }
     return peers.allSatisfy { peer in
-      if peer.isProxyConnection { return true }
+      if peer.isProxyConnection {
+        return true
+      }
       guard let address = peer.remoteAddress else { return false }
       return isPublicAddressString(address)
     }
@@ -185,13 +190,22 @@ struct MLSNetworkGuards: Sendable {
         DispatchQueue.global(qos: .userInitiated).async {
           outcome.finish(Result { try self.validateHost(of: request) })
         }
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + max(0, timeout)) {
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + Self.boundedSeconds(timeout)) {
           outcome.finish(.failure(timeoutError))
         }
       }
     } onCancel: {
       outcome.finish(.failure(CancellationError()))
     }
+  }
+
+  /// `timeout` as a delay `DispatchTime` can hold: negative and NaN become 0, and anything
+  /// longer than a day (including infinity) becomes a day.
+  static func boundedSeconds(_ timeout: TimeInterval) -> TimeInterval {
+    guard timeout.isFinite else {
+      return timeout > 0 ? 86400 : 0
+    }
+    return min(max(0, timeout), 86400)
   }
 }
 
@@ -230,11 +244,13 @@ private final class ResolutionOutcome: @unchecked Sendable {
 
   /// nil when `timeout` elapses first; the outcome is then fixed so a late answer is dropped.
   func wait(timeout: TimeInterval) -> Result<Void, Error>? {
-    let nanos = Int(clamping: Int64(max(0, timeout) * 1_000_000_000))
+    let nanos = Int(MLSNetworkGuards.boundedSeconds(timeout) * 1_000_000_000)
     _ = semaphore.wait(timeout: .now() + .nanoseconds(nanos))
     lock.lock()
     defer { lock.unlock() }
-    if let result { return result }
+    if let result {
+      return result
+    }
     result = .failure(CancellationError())
     return nil
   }

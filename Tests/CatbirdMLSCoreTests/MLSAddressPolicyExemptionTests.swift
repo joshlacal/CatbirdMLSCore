@@ -1,6 +1,6 @@
+@testable import CatbirdMLSCore
 import Foundation
 import Testing
-@testable import CatbirdMLSCore
 
 @Suite("MLS address policy exemption")
 struct MLSAddressPolicyExemptionTests {
@@ -15,7 +15,7 @@ struct MLSAddressPolicyExemptionTests {
   }
 
   @Test func coversOnlyHTTPSAndWSSOnAListedName() {
-    let hosts: Set<String> = ["chat.catbird.blue"]
+    let hosts: Set = ["chat.catbird.blue"]
     #expect(MLSAddressPolicyExemption.covers(URL(string: "https://CHAT.catbird.blue/xrpc/x"), hosts: hosts))
     #expect(MLSAddressPolicyExemption.covers(URL(string: "wss://chat.catbird.blue/sub"), hosts: hosts))
     #expect(!MLSAddressPolicyExemption.covers(URL(string: "http://chat.catbird.blue/"), hosts: hosts))
@@ -29,19 +29,94 @@ struct MLSAddressPolicyExemptionTests {
   }
 
   @Test func realtimeStreamHostCheckExemptsOnlyTheConfiguredHost() throws {
-    let fakeIP: MLSPublicAddressPolicy.Resolver = { _ in [[198, 18, 0, 1]] }
+    let guards = MLSNetworkGuards(resolver: { _ in [[198, 18, 0, 1]] })
     let configured = MLSAddressPolicyExemption.hosts(forFirstPartyOrigin: URL(string: "https://chat.catbird.blue"))
-    try PetrelPlatformTransport.validateRealtimeStreamHost(
-      URL(string: "https://chat.catbird.blue")!, firstPartyHosts: configured, resolver: fakeIP)
+    let home = try #require(URL(string: "wss://chat.catbird.blue/xrpc/blue.catbird.chat.subscribeEvents"))
+    let other = try #require(URL(string: "wss://ds.example.com/xrpc/blue.catbird.chat.subscribeEvents"))
+    try MLSWebSocketAddressGuard.validate(home, exemptHosts: configured, guards: guards)
     #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("ds.example.com")) {
-      try PetrelPlatformTransport.validateRealtimeStreamHost(
-        URL(string: "https://ds.example.com")!, firstPartyHosts: configured, resolver: fakeIP)
+      try MLSWebSocketAddressGuard.validate(other, exemptHosts: configured, guards: guards)
     }
     // Positive control: with no exemption, the configured host itself is rejected.
     #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("chat.catbird.blue")) {
-      try PetrelPlatformTransport.validateRealtimeStreamHost(
-        URL(string: "https://chat.catbird.blue")!, firstPartyHosts: [], resolver: fakeIP)
+      try MLSWebSocketAddressGuard.validate(home, exemptHosts: [], guards: guards)
     }
+  }
+
+  @Test func realtimeTicketHostCheckRunsAsync() async throws {
+    let guards = MLSNetworkGuards(resolver: { _ in [[10, 0, 0, 7]] })
+    let configured: Set = ["chat.catbird.blue"]
+    let home = try #require(URL(string: "wss://chat.catbird.blue/xrpc/blue.catbird.chat.subscribeEvents?ticket=t"))
+    let other = try #require(URL(string: "wss://ds.example.com/xrpc/blue.catbird.chat.subscribeEvents?ticket=t"))
+    try await MLSWebSocketAddressGuard.validate(home, exemptHosts: configured, guards: guards)
+    await #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("ds.example.com")) {
+      try await MLSWebSocketAddressGuard.validate(other, exemptHosts: configured, guards: guards)
+    }
+  }
+
+  @Test func realtimeHostCheckIsBoundedByItsTimeout() async throws {
+    let guards = MLSNetworkGuards(resolver: { _ in
+      Thread.sleep(forTimeInterval: 2)
+      return [[93, 184, 216, 34]]
+    })
+    let url = try #require(URL(string: "wss://slow.example.com/"))
+    let started = Date()
+    #expect(throws: URLError.self) {
+      try MLSWebSocketAddressGuard.validate(url, exemptHosts: [], guards: guards, timeout: 0.2)
+    }
+    await #expect(throws: URLError.self) {
+      try await MLSWebSocketAddressGuard.validate(url, exemptHosts: [], guards: guards, timeout: 0.2)
+    }
+    #expect(Date().timeIntervalSince(started) < 1.5)
+  }
+
+  @Test func webSocketSessionsRefuseRedirects() throws {
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let url = try #require(URL(string: "https://chat.catbird.blue/"))
+    let task = session.dataTask(with: url)
+    let response = try #require(HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: nil))
+    var followed: URLRequest? = URLRequest(url: url)
+    try MLSWebSocketSessionDelegate(exemptHosts: []).urlSession(
+      session,
+      task: task,
+      willPerformHTTPRedirection: response,
+      newRequest: URLRequest(url: #require(URL(string: "https://10.0.0.1/"))),
+      completionHandler: { followed = $0 }
+    )
+    #expect(followed == nil)
+  }
+
+  @Test func webSocketPeerMustBePublicBeforeOpen() throws {
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let delegate = MLSWebSocketSessionDelegate(exemptHosts: ["chat.catbird.blue"])
+    let other = try #require(URL(string: "wss://ds.example.com/xrpc/blue.catbird.chat.subscribeEvents"))
+    let home = try #require(URL(string: "wss://chat.catbird.blue/xrpc/blue.catbird.chat.subscribeEvents"))
+    let publicPeer = [MLSPublicAddressPolicy.PeerObservation(isProxyConnection: false, remoteAddress: "93.184.216.34")]
+    let privatePeer = [MLSPublicAddressPolicy.PeerObservation(isProxyConnection: false, remoteAddress: "10.0.0.7")]
+
+    let good = session.webSocketTask(with: other)
+    delegate.recordPeers(publicPeer, for: good)
+    #expect(delegate.admitOpen(good))
+
+    let bad = session.webSocketTask(with: other)
+    delegate.recordPeers(privatePeer, for: bad)
+    #expect(!delegate.admitOpen(bad))
+
+    // Fail closed: a socket that opens with no judged peer is refused.
+    let unjudged = session.webSocketTask(with: other)
+    #expect(!delegate.admitOpen(unjudged))
+
+    // The configured home DS is exempt, even when its peer looks private.
+    let exempt = session.webSocketTask(with: home)
+    delegate.recordPeers(privatePeer, for: exempt)
+    #expect(delegate.admitOpen(exempt))
+  }
+
+  @Test(arguments: [(-1.0, 0.0), (0.5, 0.5), (Double.nan, 0.0), (Double.infinity, 86400.0), (1e300, 86400.0)])
+  func resolutionTimeoutsAreBounded(_ input: Double, _ expected: Double) {
+    #expect(MLSNetworkGuards.boundedSeconds(input) == expected)
   }
 }
 
@@ -58,7 +133,9 @@ struct MLSBoundedSessionExemptionTests {
       protocolClasses: [ExemptionStubURLProtocol.self],
       networkGuards: MLSNetworkGuards(
         resolver: { _ in
-          if resolverDelay > 0 { Thread.sleep(forTimeInterval: resolverDelay) }
+          if resolverDelay > 0 {
+            Thread.sleep(forTimeInterval: resolverDelay)
+          }
           return [resolved]
         },
         peerObserver: { _ in [.init(isProxyConnection: false, remoteAddress: peer)] },
@@ -82,7 +159,7 @@ struct MLSBoundedSessionExemptionTests {
     await withCheckedContinuation { continuation in
       DispatchQueue.global().async {
         continuation.resume(returning: Result {
-          try session.performSync(for: request, maxBytes: 1_024, timeoutSeconds: timeout, exemptHosts: exemptHosts)
+          try session.performSync(for: request, maxBytes: 1024, timeoutSeconds: timeout, exemptHosts: exemptHosts)
         })
       }
     }
@@ -94,7 +171,7 @@ struct MLSBoundedSessionExemptionTests {
     ExemptionStubURLProtocol.reset()
     let (data, http) = try await Self.session().data(
       for: Self.request("https://chat.catbird.blue/xrpc/blue.catbird.chat.getOwnDevices"),
-      maxBytes: 1_024,
+      maxBytes: 1024,
       exemptHosts: Self.configured
     )
     #expect(http.statusCode == 200)
@@ -106,7 +183,8 @@ struct MLSBoundedSessionExemptionTests {
     ExemptionStubURLProtocol.reset()
     let outcome = await Self.performSync(
       Self.session(), Self.request("https://chat.catbird.blue/xrpc/blue.catbird.chat.getEntries"),
-      exemptHosts: Self.configured)
+      exemptHosts: Self.configured
+    )
     #expect(try outcome.get().1.statusCode == 200)
     #expect(ExemptionStubURLProtocol.requestCount == 1)
   }
@@ -116,13 +194,14 @@ struct MLSBoundedSessionExemptionTests {
     await #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("pds.example.com")) {
       _ = try await Self.session().data(
         for: Self.request("https://pds.example.com/xrpc/com.atproto.repo.getRecord"),
-        maxBytes: 1_024,
+        maxBytes: 1024,
         exemptHosts: Self.configured
       )
     }
     let outcome = await Self.performSync(
       Self.session(), Self.request("https://pds.example.com/xrpc/com.atproto.repo.getRecord"),
-      exemptHosts: Self.configured)
+      exemptHosts: Self.configured
+    )
     #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("pds.example.com")) { try outcome.get() }
     #expect(ExemptionStubURLProtocol.requestCount == 0)
   }
@@ -132,20 +211,17 @@ struct MLSBoundedSessionExemptionTests {
     ExemptionStubURLProtocol.reset()
     await #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("chat.catbird.blue")) {
       _ = try await Self.session().data(
-        for: Self.request("https://chat.catbird.blue/xrpc/x"), maxBytes: 1_024, exemptHosts: [])
+        for: Self.request("https://chat.catbird.blue/xrpc/x"), maxBytes: 1024, exemptHosts: []
+      )
     }
     #expect(ExemptionStubURLProtocol.requestCount == 0)
   }
 
-  @Test(arguments: [
-    ("https://198.18.0.1/xrpc/x", "198.18.0.1", Set(["198.18.0.1"])),
-    ("http://chat.catbird.blue/xrpc/x", "chat.catbird.blue", Set(["chat.catbird.blue"])),
-    ("https://localhost/xrpc/x", "localhost", Set(["localhost"])),
-  ])
+  @Test(arguments: [("https://198.18.0.1/xrpc/x", "198.18.0.1", Set(["198.18.0.1"])), ("http://chat.catbird.blue/xrpc/x", "chat.catbird.blue", Set(["chat.catbird.blue"])), ("https://localhost/xrpc/x", "localhost", Set(["localhost"]))])
   func exemptSetNeverCoversLiteralsCleartextOrLocalhost(_ link: String, _ host: String, _ exempt: Set<String>) async {
     ExemptionStubURLProtocol.reset()
     await #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost(host)) {
-      _ = try await Self.session().data(for: Self.request(link), maxBytes: 1_024, exemptHosts: exempt)
+      _ = try await Self.session().data(for: Self.request(link), maxBytes: 1024, exemptHosts: exempt)
     }
     #expect(ExemptionStubURLProtocol.requestCount == 0)
   }
@@ -155,17 +231,19 @@ struct MLSBoundedSessionExemptionTests {
   @Test func privatePeerPassesOnlyForTheConfiguredHost() async throws {
     let session = Self.session(resolved: [93, 184, 216, 34], peer: "10.0.0.7")
     let (_, http) = try await session.data(
-      for: Self.request("https://chat.catbird.blue/xrpc/x"), maxBytes: 1_024, exemptHosts: Self.configured)
+      for: Self.request("https://chat.catbird.blue/xrpc/x"), maxBytes: 1024, exemptHosts: Self.configured
+    )
     #expect(http.statusCode == 200)
     await #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("pds.example.com")) {
       _ = try await session.data(
-        for: Self.request("https://pds.example.com/xrpc/x"), maxBytes: 1_024, exemptHosts: Self.configured)
+        for: Self.request("https://pds.example.com/xrpc/x"), maxBytes: 1024, exemptHosts: Self.configured
+      )
     }
     let sync = await Self.performSync(session, Self.request("https://pds.example.com/xrpc/x"), exemptHosts: Self.configured)
     #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("pds.example.com")) { try sync.get() }
     // Positive control: the configured host is peer-checked when the exemption is absent.
     await #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("chat.catbird.blue")) {
-      _ = try await session.data(for: Self.request("https://chat.catbird.blue/xrpc/x"), maxBytes: 1_024, exemptHosts: [])
+      _ = try await session.data(for: Self.request("https://chat.catbird.blue/xrpc/x"), maxBytes: 1024, exemptHosts: [])
     }
   }
 
@@ -176,7 +254,8 @@ struct MLSBoundedSessionExemptionTests {
     let session = Self.session(resolved: [93, 184, 216, 34], peer: "93.184.216.34", resolverDelay: 3)
     let started = Date()
     let outcome = await Self.performSync(
-      session, Self.request("https://pds.example.com/xrpc/x"), timeout: 0.3, exemptHosts: [])
+      session, Self.request("https://pds.example.com/xrpc/x"), timeout: 0.3, exemptHosts: []
+    )
     let elapsed = Date().timeIntervalSince(started)
     #expect(throws: MLSBoundedURLSession.BoundedFetchError.timedOut(seconds: 0.3)) { try outcome.get() }
     #expect(elapsed < 1.5)
@@ -187,7 +266,8 @@ struct MLSBoundedSessionExemptionTests {
     // Positive control for the timeout test: same budget, prompt resolver.
     let session = Self.session(resolved: [93, 184, 216, 34], peer: "93.184.216.34", resolverDelay: 0.05)
     let outcome = await Self.performSync(
-      session, Self.request("https://pds.example.com/xrpc/x"), timeout: 1.6, exemptHosts: [])
+      session, Self.request("https://pds.example.com/xrpc/x"), timeout: 1.6, exemptHosts: []
+    )
     #expect(try outcome.get().1.statusCode == 200)
   }
 
@@ -197,7 +277,8 @@ struct MLSBoundedSessionExemptionTests {
     let started = Date()
     await #expect(throws: URLError(.timedOut)) {
       _ = try await session.data(
-        for: Self.request("https://pds.example.com/xrpc/x", timeout: 0.3), maxBytes: 1_024)
+        for: Self.request("https://pds.example.com/xrpc/x", timeout: 0.3), maxBytes: 1024
+      )
     }
     #expect(Date().timeIntervalSince(started) < 1.5)
     #expect(ExemptionStubURLProtocol.requestCount == 0)
@@ -208,7 +289,7 @@ struct MLSBoundedSessionExemptionTests {
     let session = Self.session(resolved: [93, 184, 216, 34], peer: "93.184.216.34", resolverDelay: 3)
     let started = Date()
     let task = Task {
-      try await session.data(for: Self.request("https://pds.example.com/xrpc/x", timeout: 10), maxBytes: 1_024)
+      try await session.data(for: Self.request("https://pds.example.com/xrpc/x", timeout: 10), maxBytes: 1024)
     }
     try? await Task.sleep(for: .milliseconds(100))
     task.cancel()
@@ -221,12 +302,22 @@ struct MLSBoundedSessionExemptionTests {
 private final class ExemptionStubURLProtocol: URLProtocol, @unchecked Sendable {
   static let body = Data(#"{"ok":true}"#.utf8)
   private static let lock = NSLock()
-  nonisolated(unsafe) private static var count = 0
-  static var requestCount: Int { lock.withLock { count } }
-  static func reset() { lock.withLock { count = 0 } }
+  private nonisolated(unsafe) static var count = 0
+  static var requestCount: Int {
+    lock.withLock { count }
+  }
 
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  static func reset() {
+    lock.withLock { count = 0 }
+  }
+
+  override static func canInit(with _: URLRequest) -> Bool {
+    true
+  }
+
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+    request
+  }
 
   override func startLoading() {
     Self.lock.withLock { Self.count += 1 }

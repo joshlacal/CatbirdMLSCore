@@ -55,7 +55,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   private let homeDsEndpoint: URL?
   /// The configured home DS hostname, exempt from the resolved-DNS and connected-peer checks
   /// (`MLSAddressPolicyExemption`). Built only from `homeDsEndpoint` as the app passes it.
-  private let firstPartyHosts: Set<String>
+  let firstPartyHosts: Set<String>
   private let homeDsDid: String
   private let ownPdsEndpoint: URL?
   private let boundedSession: MLSBoundedURLSession
@@ -639,30 +639,6 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     return Self.makePlatformHttpResponse(data: data, http: http)
   }
 
-  /// The debug fixture transport routes every connection through its pinned loopback proxy.
-  private static var realtimeStreamNeedsDNSCheck: Bool {
-    #if DEBUG && canImport(Network) && canImport(Security)
-    return DebugFixtureTransport.current == nil
-    #else
-    return true
-    #endif
-  }
-
-  /// The WebSocket API reports no connected peer address, so the resolved addresses are
-  /// checked immediately before connecting. The configured home DS is exempt; a value Rust
-  /// supplies that equals it by name is the same server. Any other host (e.g. one learned from
-  /// a record or DID document) is checked.
-  static func validateRealtimeStreamHost(
-    _ baseURL: URL,
-    firstPartyHosts: Set<String>,
-    resolver: MLSPublicAddressPolicy.Resolver = MLSPublicAddressPolicy.systemResolve
-  ) throws {
-    guard let host = baseURL.host,
-          !MLSAddressPolicyExemption.covers(baseURL, hosts: firstPartyHosts)
-    else { return }
-    try MLSPublicAddressPolicy.validateResolvedHost(host, resolver: resolver)
-  }
-
   public func connectRealtimeStream(homeDsEndpoint: String, cursorSeq: Int64?) throws {
     try Self.mapCallbackError {
       guard let baseURL = URL(string: homeDsEndpoint) else {
@@ -670,8 +646,10 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       }
       if !self.allowLoopbackForTesting {
         try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(baseURL)
-        if Self.realtimeStreamNeedsDNSCheck {
-          try Self.validateRealtimeStreamHost(baseURL, firstPartyHosts: self.firstPartyHosts)
+        // The configured home DS is exempt; a value Rust supplies that equals it by name is
+        // the same server. Any other host is resolved and checked (MLSWebSocketAddressGuard).
+        if MLSWebSocketAddressGuard.isActive {
+          try MLSWebSocketAddressGuard.validate(baseURL, exemptHosts: self.firstPartyHosts)
         }
       }
 
@@ -699,16 +677,20 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
         guard fixture.permits(baseURL) else { throw URLError(.unsupportedURL) }
         session = try fixture.makeSession()
       } else {
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: config, delegate: self.webSocketDelegate(), delegateQueue: nil)
       }
       #else
-      session = URLSession(configuration: config)
+      session = URLSession(configuration: config, delegate: self.webSocketDelegate(), delegateQueue: nil)
       #endif
       let task = session.webSocketTask(with: wsURL)
       self.webSocketSession = session
       self.webSocketTask = task
       task.resume()
     }
+  }
+
+  private func webSocketDelegate() -> MLSWebSocketSessionDelegate {
+    MLSWebSocketSessionDelegate(exemptHosts: self.firstPartyHosts)
   }
 
   public func disconnectRealtimeStream() throws {

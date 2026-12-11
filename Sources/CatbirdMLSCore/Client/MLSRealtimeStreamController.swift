@@ -166,6 +166,9 @@ public final class MLSRealtimeStreamController {
   private let onAppliedEvents: @MainActor (UInt32) -> Void
   private let onConnectionStateChanged: @MainActor (Bool) -> Void
   private let allowLoopbackPlaintext: Bool
+  /// The app-configured home DS hostnames, exempt from the pre-connect address check
+  /// (`MLSAddressPolicyExemption`). Every other ticket host is resolved and checked.
+  private let addressPolicyExemptHosts: Set<String>
 
   private var streamTask: Task<Void, Never>?
   private var activeWebSocketTask: URLSessionWebSocketTask?
@@ -175,6 +178,7 @@ public final class MLSRealtimeStreamController {
 
   public init(
     allowLoopbackPlaintext: Bool = false,
+    addressPolicyExemptHosts: Set<String> = [],
     prepareTicket: @escaping @Sendable () async throws -> String,
     applyFrame: @escaping @Sendable (Data) async throws -> UInt32,
     isHandleClosed: @escaping @MainActor () -> Bool,
@@ -182,6 +186,7 @@ public final class MLSRealtimeStreamController {
     onConnectionStateChanged: @escaping @MainActor (Bool) -> Void
   ) {
     self.allowLoopbackPlaintext = allowLoopbackPlaintext
+    self.addressPolicyExemptHosts = addressPolicyExemptHosts
     self.prepareTicket = prepareTicket
     self.applyFrame = applyFrame
     self.isHandleClosed = isHandleClosed
@@ -296,6 +301,7 @@ public final class MLSRealtimeStreamController {
     config.timeoutIntervalForResource = 0
     config.waitsForConnectivity = true
     let delegate = WeakWebSocketDelegate(
+      exemptHosts: addressPolicyExemptHosts,
       onOpen: { [weak self] task in
         Task { @MainActor [weak self] in
           guard let self, self.activeWebSocketTask === task else { return }
@@ -333,6 +339,8 @@ public final class MLSRealtimeStreamController {
           fromJSON: ticketJSON,
           allowLoopbackPlaintext: allowLoopbackPlaintext
         )
+
+        try await MLSWebSocketAddressGuard.validateTicketURL(ticket.wsURL, exemptHosts: addressPolicyExemptHosts)
 
         // Native WebSocket upgrade MUST NOT set an Origin header (mls-ds rejects browser Origin on ticket auth).
         let request = URLRequest(url: ticket.wsURL)
@@ -418,23 +426,26 @@ public final class MLSRealtimeStreamController {
   }
 }
 
-private final class WeakWebSocketDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+private final class WeakWebSocketDelegate: MLSWebSocketSessionDelegate, @unchecked Sendable {
   private let onOpen: @Sendable (URLSessionWebSocketTask) -> Void
   private let onClose: @Sendable (URLSessionWebSocketTask) -> Void
 
   init(
+    exemptHosts: Set<String>,
     onOpen: @escaping @Sendable (URLSessionWebSocketTask) -> Void,
     onClose: @escaping @Sendable (URLSessionWebSocketTask) -> Void
   ) {
     self.onOpen = onOpen
     self.onClose = onClose
+    super.init(exemptHosts: exemptHosts)
   }
 
-  func urlSession(
+  override func urlSession(
     _ session: URLSession,
     webSocketTask: URLSessionWebSocketTask,
     didOpenWithProtocol protocol: String?
   ) {
+    guard admitOpen(webSocketTask) else { return }
     onOpen(webSocketTask)
   }
 
@@ -446,4 +457,5 @@ private final class WeakWebSocketDelegate: NSObject, URLSessionWebSocketDelegate
   ) {
     onClose(webSocketTask)
   }
+
 }

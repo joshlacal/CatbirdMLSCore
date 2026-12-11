@@ -67,6 +67,6 @@ enum MLSAddressPolicyExemption {
     else {
       return false
     }
-    return ("a"..."z").contains(first)
+    return ("a" ... "z").contains(first)
   }
 }
