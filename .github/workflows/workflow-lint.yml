@@ -1,0 +1,53 @@
+name: Workflow Lint
+
+# Fast Linux validation for GitHub Actions workflows:
+#   1. actionlint against .github/actionlint.yaml (syntax, expressions, runner labels, shellcheck).
+#   2. Scripts/check-workflow-guardrails.py (40-char SHA pins, concurrency, permissions,
+#      timeout-minutes, and persist-credentials: false on actions/checkout).
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - ".github/actionlint.yaml"
+      - "Scripts/check-workflow-guardrails.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - ".github/actionlint.yaml"
+      - "Scripts/check-workflow-guardrails.py"
+  workflow_dispatch:
+
+concurrency:
+  group: workflow-lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Run actionlint
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/actionlint-$ACTIONLINT_VERSION"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $dir/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/actionlint.tar.gz" -C "$dir" actionlint
+          "$dir/actionlint" -config-file .github/actionlint.yaml
+
+      - name: Enforce workflow security guardrails
+        run: python3 Scripts/check-workflow-guardrails.py
