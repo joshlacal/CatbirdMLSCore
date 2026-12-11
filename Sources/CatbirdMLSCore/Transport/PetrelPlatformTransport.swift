@@ -1173,20 +1173,7 @@ extension PetrelPlatformTransport {
       try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(homeEndpoint)
     }
 
-    let serviceAuthToken: String
-    if atProtoClient != nil || serviceAuthMinter != nil {
-      let minted = try await mintServiceAuthToken(
-        aud: homeDsDid,
-        nsid: Self.labyrinthDeleteAccountDataNSID
-      )
-      try Self.requireBoundAccount(active: minted.accountDid, bound: accountDid)
-      serviceAuthToken = minted.token
-    } else if httpOverride != nil {
-      serviceAuthToken = "test-erasure-capability"
-    } else {
-      throw NetworkError.authenticationRequired
-    }
-
+    let serviceAuthToken = try await resolveErasureServiceAuthToken(forAccountDid: accountDid)
     let issuedAt = Date()
     var components = URLComponents(url: homeEndpoint, resolvingAgainstBaseURL: false)
     components?.path = "/xrpc/\(Self.labyrinthMintErasureCapabilityNSID)"
@@ -1195,46 +1182,16 @@ extension PetrelPlatformTransport {
     }
 
     let bodyData = try JSONSerialization.data(withJSONObject: ["accountDid": accountDid])
-    let status: Int
-    let responseData: Data
-
-    if let httpOverride {
-      let req = PlatformHttpRequest(
-        method: "POST",
-        url: mintURL.absoluteString,
-        headers: [
-          PlatformHttpHeader(name: "Authorization", value: "Bearer \(serviceAuthToken)"),
-          PlatformHttpHeader(name: "Content-Type", value: "application/json"),
-          PlatformHttpHeader(name: "Accept", value: "application/json"),
-          PlatformHttpHeader(name: "Catbird-Require-Erasure-Completion", value: "1"),
-        ],
-        body: bodyData
-      )
-      let response = try httpOverride(req)
-      status = Int(response.status)
-      responseData = response.body
-    } else {
-      var req = URLRequest(url: mintURL)
-      req.httpMethod = "POST"
-      req.httpBody = bodyData
-      req.timeoutInterval = 20.0
-      req.setValue("Bearer \(serviceAuthToken)", forHTTPHeaderField: "Authorization")
-      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      req.setValue("application/json", forHTTPHeaderField: "Accept")
-      req.setValue("1", forHTTPHeaderField: "Catbird-Require-Erasure-Completion")
-      let (data, http) = try await boundedSession.data(
-        for: req,
-        maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes
-      )
-      status = http.statusCode
-      responseData = data
-    }
+    let (status, responseData) = try await performMintErasureRequest(
+      url: mintURL,
+      serviceAuthToken: serviceAuthToken,
+      bodyData: bodyData
+    )
 
     if (200..<300).contains(status),
        let json = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any],
        let rawToken = json["capabilityToken"] as? String,
-       !rawToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    {
+       !rawToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       let expiresAt = Self.parseCapabilityExpiry(json["expiresAt"]) ?? issuedAt.addingTimeInterval(300)
       return LabyrinthErasureCapability(
         accountDid: accountDid,
@@ -1265,6 +1222,57 @@ extension PetrelPlatformTransport {
     )
   }
 
+  private func resolveErasureServiceAuthToken(forAccountDid accountDid: String) async throws -> String {
+    if atProtoClient != nil || serviceAuthMinter != nil {
+      let minted = try await mintServiceAuthToken(
+        aud: homeDsDid,
+        nsid: Self.labyrinthDeleteAccountDataNSID
+      )
+      try Self.requireBoundAccount(active: minted.accountDid, bound: accountDid)
+      return minted.token
+    }
+    if httpOverride != nil {
+      return "test-erasure-capability"
+    }
+    throw NetworkError.authenticationRequired
+  }
+
+  private func performMintErasureRequest(
+    url mintURL: URL,
+    serviceAuthToken: String,
+    bodyData: Data
+  ) async throws -> (status: Int, body: Data) {
+    if let httpOverride {
+      let req = PlatformHttpRequest(
+        method: "POST",
+        url: mintURL.absoluteString,
+        headers: [
+          PlatformHttpHeader(name: "Authorization", value: "Bearer \(serviceAuthToken)"),
+          PlatformHttpHeader(name: "Content-Type", value: "application/json"),
+          PlatformHttpHeader(name: "Accept", value: "application/json"),
+          PlatformHttpHeader(name: "Catbird-Require-Erasure-Completion", value: "1")
+        ],
+        body: bodyData
+      )
+      let response = try httpOverride(req)
+      return (Int(response.status), response.body)
+    }
+    var req = URLRequest(url: mintURL)
+    req.httpMethod = "POST"
+    req.httpBody = bodyData
+    req.timeoutInterval = 20.0
+    req.setValue("Bearer \(serviceAuthToken)", forHTTPHeaderField: "Authorization")
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("application/json", forHTTPHeaderField: "Accept")
+    req.setValue("1", forHTTPHeaderField: "Catbird-Require-Erasure-Completion")
+    let (data, http) = try await boundedSession.data(
+      for: req,
+      maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes,
+      exemptHosts: firstPartyHosts
+    )
+    return (http.statusCode, data)
+  }
+
   /// Best-effort revocation of an unused delivery-service erasure capability when hosted
   /// account deletion fails or is cancelled before PDS deletion succeeds.
   public func revokeLabyrinthErasureCapability(_ capability: LabyrinthErasureCapability) async {
@@ -1286,7 +1294,7 @@ extension PetrelPlatformTransport {
         headers: [
           PlatformHttpHeader(name: "Authorization", value: "Bearer \(capability.capabilityToken)"),
           PlatformHttpHeader(name: "Catbird-Erasure-Capability", value: capability.capabilityToken),
-          PlatformHttpHeader(name: "Content-Type", value: "application/json"),
+          PlatformHttpHeader(name: "Content-Type", value: "application/json")
         ],
         body: bodyData
       )
@@ -1301,7 +1309,11 @@ extension PetrelPlatformTransport {
     req.setValue("Bearer \(capability.capabilityToken)", forHTTPHeaderField: "Authorization")
     req.setValue(capability.capabilityToken, forHTTPHeaderField: "Catbird-Erasure-Capability")
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    _ = try? await boundedSession.data(for: req, maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes)
+    _ = try? await boundedSession.data(
+      for: req,
+      maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes,
+      exemptHosts: firstPartyHosts
+    )
   }
 
   /// Redeems a pre-authorized erasure capability against the Labyrinth delivery service,
@@ -1317,7 +1329,7 @@ extension PetrelPlatformTransport {
         PlatformHttpHeader(name: "Authorization", value: "Bearer \(capability.capabilityToken)"),
         PlatformHttpHeader(name: "Content-Type", value: "application/json"),
         PlatformHttpHeader(name: "Accept", value: "application/json"),
-        PlatformHttpHeader(name: "Catbird-Require-Erasure-Completion", value: "1"),
+        PlatformHttpHeader(name: "Catbird-Require-Erasure-Completion", value: "1")
       ]
       if capability.kind == .deliveryServiceCapability {
         headers.append(PlatformHttpHeader(name: "Catbird-Erasure-Capability", value: capability.capabilityToken))
@@ -1336,7 +1348,8 @@ extension PetrelPlatformTransport {
 
     try await Self.redeemLabyrinthErasureCapabilityStandalone(
       capability,
-      allowLoopbackForTesting: allowLoopbackForTesting
+      allowLoopbackForTesting: allowLoopbackForTesting,
+      exemptHosts: firstPartyHosts
     )
   }
 
@@ -1345,7 +1358,8 @@ extension PetrelPlatformTransport {
   public static func redeemLabyrinthErasureCapabilityStandalone(
     _ capability: LabyrinthErasureCapability,
     session: URLSession? = nil,
-    allowLoopbackForTesting: Bool = false
+    allowLoopbackForTesting: Bool = false,
+    exemptHosts: Set<String> = []
   ) async throws {
     if !allowLoopbackForTesting {
       try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(capability.deliveryServiceEndpoint)
@@ -1379,7 +1393,8 @@ extension PetrelPlatformTransport {
     } else {
       let (data, http) = try await MLSBoundedURLSession.shared.data(
         for: req,
-        maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes
+        maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes,
+        exemptHosts: exemptHosts
       )
       status = http.statusCode
       responseData = data

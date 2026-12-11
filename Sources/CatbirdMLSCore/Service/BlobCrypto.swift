@@ -89,7 +89,7 @@ public enum BlobCrypto {
   public nonisolated static func decryptAsync(
     ciphertext: Data,
     key: Data,
-    iv: Data,
+    iv nonce: Data,
     expectedSHA256: String
   ) async throws -> Data {
     try Task.checkCancellation()
@@ -98,7 +98,7 @@ public enum BlobCrypto {
       return try decrypt(
         ciphertext: ciphertext,
         key: key,
-        iv: iv,
+        iv: nonce,
         expectedSHA256: expectedSHA256
       )
     }

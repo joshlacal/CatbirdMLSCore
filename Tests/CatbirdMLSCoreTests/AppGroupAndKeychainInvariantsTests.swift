@@ -52,8 +52,7 @@ final class RecordingKeychainBackend: KeychainBackend, @unchecked Sendable {
     defer { lock.unlock() }
     recordedCopyMatchingCalls.append(query)
     if query[kSecReturnAttributes as String] as? Bool == true,
-       query[kSecAttrAccount as String] == nil
-    {
+       query[kSecAttrAccount as String] == nil {
       let service = query[kSecAttrService as String] as? String ?? ""
       let partition = isDataProtection(query) ? "dp" : "legacy"
       let prefix = "\(partition)|\(service)|"

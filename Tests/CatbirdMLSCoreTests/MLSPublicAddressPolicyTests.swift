@@ -36,6 +36,11 @@ struct MLSPublicAddressPolicyTests {
     #expect(try !MLSOutboundHTTPValidator.isValidPublicHTTPSServiceEndpoint(#require(URL(string: link))))
   }
 
+  @Test(arguments: ["https://metadata/", "https://intranet/", "https://pds.intranet/", "https://service.lan/", "https://router.home/", "https://api.corp/"])
+  func singleLabelAndLocalSuffixEndpointsAreRejected(_ link: String) throws {
+    #expect(try !MLSOutboundHTTPValidator.isValidPublicHTTPSServiceEndpoint(#require(URL(string: link))))
+  }
+
   @Test func hostResolvingToAnyPrivateAddressIsRejected() {
     let rebinding: MLSPublicAddressPolicy.Resolver = { _ in [[93, 184, 216, 34], [169, 254, 169, 254]] }
     #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedHost("pds.example.com")) {

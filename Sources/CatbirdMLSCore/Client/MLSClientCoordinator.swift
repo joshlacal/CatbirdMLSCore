@@ -1325,13 +1325,13 @@ public final class MLSClientCoordinator {
     maxConcurrentReads: Int = MLSClientCoordinator.defaultBatchReadConcurrency
   ) async -> [String: [String]] {
     guard !conversationIds.isEmpty, !Task.isCancelled else { return [:] }
-    let c = client
+    let mlsClient = client
     return await Self.runBoundedBatch(
       keys: conversationIds,
       maxConcurrent: maxConcurrentReads
     ) { conversationId in
       try? await Self.runOffMainCancellable {
-        try c.listMembers(conversationId: conversationId)
+        try mlsClient.listMembers(conversationId: conversationId)
       }
     }
   }
@@ -1364,7 +1364,7 @@ public final class MLSClientCoordinator {
       conversationIds: uncachedRows.map(\.conversationId),
       maxConcurrentReads: maxConcurrentReads
     )
-    guard !Task.isCancelled else { return resolved }
+    guard !Task.isCancelled, !isHandleClosed else { return resolved }
 
     for row in uncachedRows {
       if let members = fetched[row.conversationId] {
@@ -1614,13 +1614,13 @@ public final class MLSClientCoordinator {
     maxConcurrentReads: Int = MLSClientCoordinator.defaultBatchReadConcurrency
   ) async -> [String: [MessageRow]] {
     guard !conversationIds.isEmpty, !Task.isCancelled else { return [:] }
-    let c = client
+    let mlsClient = client
     return await Self.runBoundedBatch(
       keys: conversationIds,
       maxConcurrent: maxConcurrentReads
     ) { conversationId in
       try? await Self.runOffMainCancellable {
-        try c.listMessages(conversationId: conversationId, beforeSeq: beforeSeq, limit: limit)
+        try mlsClient.listMessages(conversationId: conversationId, beforeSeq: beforeSeq, limit: limit)
       }
     }
   }

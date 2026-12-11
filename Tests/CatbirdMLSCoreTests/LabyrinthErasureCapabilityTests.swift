@@ -5,11 +5,12 @@ import os
 import XCTest
 
 final class LabyrinthErasureCapabilityTests: XCTestCase {
-  func testDescriptionRedactsCapabilityToken() {
+  func testDescriptionRedactsCapabilityToken() throws {
+    let endpoint = try XCTUnwrap(URL(string: "https://chat.catbird.blue"))
     let capability = LabyrinthErasureCapability(
       accountDid: "did:plc:alice123",
       capabilityToken: "super-secret-capability-token",
-      deliveryServiceEndpoint: URL(string: "https://chat.catbird.blue")!,
+      deliveryServiceEndpoint: endpoint,
       deliveryServiceDid: "did:web:chat.catbird.blue",
       expiresAt: Date().addingTimeInterval(120),
       kind: .deliveryServiceCapability
@@ -64,14 +65,8 @@ final class LabyrinthErasureCapabilityTests: XCTestCase {
     XCTAssertTrue(observed.withLock { $0.sawCapabilityHeader })
 
     await transport.revokeLabyrinthErasureCapability(capability)
-    XCTAssertEqual(
-      observed.withLock { $0.paths },
-      [
-        "/xrpc/blue.catbird.labyrinth.mintErasureCapability",
-        "/xrpc/blue.catbird.labyrinth.deleteAccountData",
-        "/xrpc/blue.catbird.labyrinth.revokeErasureCapability",
-      ]
-    )
+    let expectedPaths = ["/xrpc/blue.catbird.labyrinth.mintErasureCapability", "/xrpc/blue.catbird.labyrinth.deleteAccountData", "/xrpc/blue.catbird.labyrinth.revokeErasureCapability"]
+    XCTAssertEqual(observed.withLock { $0.paths }, expectedPaths)
   }
 
   func testMintFallsBackToPreAuthorizedServiceAuthWhenEndpointNotImplemented() async throws {
@@ -79,7 +74,7 @@ final class LabyrinthErasureCapabilityTests: XCTestCase {
       boundAccountDid: "did:plc:alice123",
       homeDsEndpoint: URL(string: "https://chat.catbird.blue"),
       homeDsDid: "did:web:chat.catbird.blue",
-      httpOverride: { request in
+      httpOverride: { _ in
         PlatformHttpResponse(status: 404, headers: [], body: Data(#"{"error":"MethodNotImplemented"}"#.utf8))
       }
     )

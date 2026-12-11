@@ -111,7 +111,7 @@ public final class MLSConversationMemberCache {
   }
 
   /// Extracts and lowercases the root DID from a credential identity (stripping `#device`).
-  nonisolated public static func normalizedRootDID(_ did: String) -> String {
+  public nonisolated static func normalizedRootDID(_ did: String) -> String {
     let root = MLSCredentialBinding.credentialRootDID(did)
     let candidate = root.isEmpty ? did.trimmingCharacters(in: .whitespacesAndNewlines) : root
     return candidate.lowercased()
@@ -119,9 +119,7 @@ public final class MLSConversationMemberCache {
 
   /// Resets all cached entries whenever the active account DID changes.
   public func resetIfNeeded(for userDID: String) {
-    if let existing = accountDID,
-       Self.normalizedRootDID(existing) == Self.normalizedRootDID(userDID)
-    {
+    if let existing = accountDID, Self.normalizedRootDID(existing) == Self.normalizedRootDID(userDID) {
       return
     }
     accountDID = userDID
@@ -194,10 +192,7 @@ public final class MLSConversationMemberCache {
     coveredLimit: UInt32,
     isComplete: Bool
   ) {
-    if let existing = recentSendersByConvoID[conversationID],
-       existing.version == version,
-       (existing.isComplete || (!isComplete && existing.coveredLimit > coveredLimit))
-    {
+    if let existing = recentSendersByConvoID[conversationID], existing.version == version, existing.isComplete || (!isComplete && existing.coveredLimit > coveredLimit) {
       return
     }
     recentSendersByConvoID[conversationID] = CachedRecentSenders(
@@ -239,9 +234,9 @@ public final class MLSConversationMemberCache {
   /// Applies automatic cache invalidation in response to a Rust SDK `PlatformChangeEvent`.
   public func handlePlatformChange(_ event: PlatformChangeEvent) {
     switch event {
-    case .messagesUpdated(let conversationId):
+    case let .messagesUpdated(conversationId):
       invalidateMessages(conversationID: conversationId)
-    case .groupMetadataUpdated(let conversationId):
+    case let .groupMetadataUpdated(conversationId):
       invalidate(conversationID: conversationId)
     case .conversationsUpdated:
       clear()

@@ -277,17 +277,30 @@ enum MLSOutboundHTTPValidator {
       throw ValidationError.disallowedHost(rawHost)
     }
 
-    if normalizedHost == "localhost"
-      || normalizedHost.hasSuffix(".localhost")
-      || normalizedHost == "local"
-      || normalizedHost.hasSuffix(".local")
-      || normalizedHost == "internal"
-      || normalizedHost.hasSuffix(".internal")
-      || normalizedHost == "localdomain"
-      || normalizedHost.hasSuffix(".localdomain")
-      || normalizedHost == "home.arpa"
-      || normalizedHost.hasSuffix(".home.arpa")
-    {
+    let blockedLocalHosts: Set<String> = [
+      "localhost",
+      "local",
+      "internal",
+      "intranet",
+      "lan",
+      "home",
+      "corp",
+      "localdomain",
+      "home.arpa"
+    ]
+    let blockedLocalSuffixes = [
+      ".localhost",
+      ".local",
+      ".internal",
+      ".intranet",
+      ".lan",
+      ".home",
+      ".corp",
+      ".localdomain",
+      ".home.arpa"
+    ]
+    if blockedLocalHosts.contains(normalizedHost)
+      || blockedLocalSuffixes.contains(where: { normalizedHost.hasSuffix($0) }) {
       throw ValidationError.disallowedHost(rawHost)
     }
 
@@ -307,6 +320,10 @@ enum MLSOutboundHTTPValidator {
     }
 
     let labels = normalizedHost.split(separator: ".", omittingEmptySubsequences: false)
+    // Reject single-label hostnames that resolve through local search domains.
+    guard labels.count >= 2 else {
+      throw ValidationError.disallowedHost(rawHost)
+    }
     if let tld = labels.last,
        tld.allSatisfy({ $0.isASCII && $0.isNumber }) || tld.hasPrefix("0x")
     {

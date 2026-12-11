@@ -1,4 +1,4 @@
-@testable import CatbirdMLSCore
+import CatbirdMLSCore
 import CryptoKit
 import Foundation
 import Testing
@@ -63,14 +63,24 @@ struct BlobCryptoTests {
         expectedSHA256: truncatedHash
       )
     }
+    let wrongKey = Data(repeating: 0xFF, count: 32)
+    await #expect(throws: Error.self) {
+      _ = try await BlobCrypto.decryptAsync(
+        ciphertext: encrypted.ciphertext,
+        key: wrongKey,
+        iv: encrypted.iv,
+        expectedSHA256: encrypted.sha256
+      )
+    }
   }
 
   @Test func decryptAsyncRespectsCancellation() async throws {
     let plaintext = Data(repeating: 0xCD, count: 1024)
     let encrypted = try BlobCrypto.encrypt(plaintext: plaintext)
 
-    let task = Task {
-      try await BlobCrypto.decryptAsync(
+    let task = Task<Data, Error> {
+      try await Task.sleep(for: .milliseconds(50))
+      return try await BlobCrypto.decryptAsync(
         ciphertext: encrypted.ciphertext,
         key: encrypted.key,
         iv: encrypted.iv,
@@ -79,10 +89,8 @@ struct BlobCryptoTests {
     }
     task.cancel()
 
-    do {
+    await #expect(throws: CancellationError.self) {
       _ = try await task.value
-    } catch is CancellationError {
-      // Expected when cancelled before completion
     }
   }
 }

@@ -4,6 +4,12 @@ import Foundation
 import XCTest
 
 final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
+  private struct ConcurrencySnapshot {
+    let maxActive: Int
+    let startedCount: Int
+    let ranOffMainThreadCount: Int
+  }
+
   private final class ConcurrencyTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var currentActive = 0
@@ -30,10 +36,14 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
       lock.unlock()
     }
 
-    func snapshot() -> (maxActive: Int, startedCount: Int, ranOffMainThreadCount: Int) {
+    func snapshot() -> ConcurrencySnapshot {
       lock.lock()
       defer { lock.unlock() }
-      return (maxActive, startedCount, ranOffMainThreadCount)
+      return ConcurrencySnapshot(
+        maxActive: maxActive,
+        startedCount: startedCount,
+        ranOffMainThreadCount: ranOffMainThreadCount
+      )
     }
   }
 
@@ -44,14 +54,14 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
     let peerB = "did:plc:peerb000000000000003"
     let cache = MLSConversationMemberCache(accountDID: selfDID)
 
-    let v1 = MLSConversationMemberCache.MemberVersion(
+    let version1 = MLSConversationMemberCache.MemberVersion(
       groupID: Data([0x01, 0x02]),
       epoch: 3,
       generation: 1
     )
-    cache.setMembers(["\(selfDID)#dev-1", "\(peerA)#dev-2"], for: "convo-1", version: v1)
+    cache.setMembers(["\(selfDID)#dev-1", "\(peerA)#dev-2"], for: "convo-1", version: version1)
 
-    XCTAssertEqual(cache.members(for: "convo-1", version: v1), ["\(selfDID)#dev-1", "\(peerA)#dev-2"])
+    XCTAssertEqual(cache.members(for: "convo-1", version: version1), ["\(selfDID)#dev-1", "\(peerA)#dev-2"])
     XCTAssertEqual(cache.conversationIDs(forPeerDID: peerA), ["convo-1"])
     XCTAssertEqual(cache.conversationIDs(forPeerDID: peerA.uppercased()), ["convo-1"])
     XCTAssertTrue(cache.conversationIDs(forPeerDID: selfDID).isEmpty)
@@ -70,8 +80,8 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
     XCTAssertEqual(cache.conversationIDs(forPeerDID: peerB), ["convo-1"])
 
     // Empty member list is never frozen.
-    cache.setMembers([], for: "convo-empty", version: v1)
-    XCTAssertNil(cache.members(for: "convo-empty", version: v1))
+    cache.setMembers([], for: "convo-empty", version: version1)
+    XCTAssertNil(cache.members(for: "convo-empty", version: version1))
   }
 
   @MainActor
@@ -83,7 +93,7 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
     let memberV = MLSConversationMemberCache.MemberVersion(groupID: Data([0x10]), epoch: 1, generation: 0)
     let senderV = MLSConversationMemberCache.RecentSendersVersion(
       groupID: Data([0x10]),
-      updatedAtMs: 1_000,
+      updatedAtMs: 1000,
       lastSeq: 5,
       epoch: 1,
       generation: 0
@@ -123,7 +133,7 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
     let memberV = MLSConversationMemberCache.MemberVersion(groupID: Data([0x20]), epoch: 2, generation: 1)
     let senderV = MLSConversationMemberCache.RecentSendersVersion(
       groupID: Data([0x20]),
-      updatedAtMs: 2_000,
+      updatedAtMs: 2000,
       lastSeq: 10,
       epoch: 2,
       generation: 1
@@ -149,23 +159,23 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
   func testRecentSendersCoveragePreservesDeeperOrCompleteScan() {
     let peerDID = "did:plc:senderpeer0000000001"
     let cache = MLSConversationMemberCache(accountDID: "did:plc:self0000000000000001")
-    let v = MLSConversationMemberCache.RecentSendersVersion(
+    let version = MLSConversationMemberCache.RecentSendersVersion(
       groupID: Data([0x30]),
-      updatedAtMs: 3_000,
+      updatedAtMs: 3000,
       lastSeq: 40,
       epoch: 1,
       generation: 0
     )
 
-    cache.setRecentSenders([peerDID], for: "convo-1", version: v, coveredLimit: 50, isComplete: false)
-    let initial = cache.recentSenders(for: "convo-1", version: v)
+    cache.setRecentSenders([peerDID], for: "convo-1", version: version, coveredLimit: 50, isComplete: false)
+    let initial = cache.recentSenders(for: "convo-1", version: version)
     XCTAssertEqual(initial?.coveredLimit, 50)
     XCTAssertTrue(initial?.covers(limit: 50) == true)
     XCTAssertTrue(initial?.containsSender(peerDID) == true)
 
     // A shallower non-complete scan at the same version does not downgrade the 50-message scan.
-    cache.setRecentSenders([], for: "convo-1", version: v, coveredLimit: 20, isComplete: false)
-    XCTAssertEqual(cache.recentSenders(for: "convo-1", version: v)?.coveredLimit, 50)
+    cache.setRecentSenders([], for: "convo-1", version: version, coveredLimit: 20, isComplete: false)
+    XCTAssertEqual(cache.recentSenders(for: "convo-1", version: version)?.coveredLimit, 50)
   }
 
   private static func isCurrentlyOnMainThread() -> Bool {
@@ -173,7 +183,7 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
   }
 
   func testRunBoundedBatchEnforcesWorkerCapAndRunsOffMainActor() async {
-    let keys = (0..<40).map { "convo-\($0)" }
+    let keys = (0 ..< 40).map { "convo-\($0)" }
     let tracker = ConcurrencyTracker()
     let cap = 4
 
@@ -198,7 +208,7 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
   }
 
   func testRunBoundedBatchRespectsTaskCancellation() async {
-    let keys = (0..<100).map { "convo-\($0)" }
+    let keys = (0 ..< 100).map { "convo-\($0)" }
     let tracker = ConcurrencyTracker()
 
     let task = Task {
