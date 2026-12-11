@@ -4,14 +4,20 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: ffi-artifact-handoff-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   handoff:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - name: Test artifact verification guards
         run: python3 -m unittest discover -s Scripts/tests -p 'test_ffi*.py' -v
       - name: Retrieve the reviewed completed run artifact

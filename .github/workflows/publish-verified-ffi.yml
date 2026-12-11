@@ -23,6 +23,7 @@ concurrency:
 jobs:
   public-package:
     runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -41,6 +42,7 @@ jobs:
   publish:
     needs: public-package
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
       actions: read
@@ -54,6 +56,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ github.event.inputs.final_commit_sha }}
+          persist-credentials: false
       - name: Retrieve the same immutable build artifact
         run: |
           mkdir -p .build/ffi-artifact-work
