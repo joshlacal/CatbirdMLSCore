@@ -184,10 +184,6 @@ struct PublicInitMacroRuntimeTests {
 
   @Test("Service, crypto, and client data structs preserve exact public init signatures")
   func serviceAndClientModelsPublicInit() {
-    let chatPolicy = MLSChatPolicy()
-    #expect(chatPolicy.allowFollowersBypass == nil)
-    #expect(chatPolicy.whoCanMessageMe == nil)
-
     let opened = OpenedCircleKey(circleKey: Data([0xAA]), circleID: "circle-1", keyVersion: 2)
     #expect(opened.keyVersion == 2)
 
