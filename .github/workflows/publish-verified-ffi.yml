@@ -24,7 +24,7 @@ jobs:
   public-package:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.final_commit_sha }}
           persist-credentials: false
@@ -51,7 +51,7 @@ jobs:
       EXPECTED_ARTIFACT_ID: ${{ github.event.inputs.expected_artifact_id }}
       EXPECTED_ARCHIVE_SHA256: ${{ github.event.inputs.expected_archive_sha256 }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.final_commit_sha }}
       - name: Retrieve the same immutable build artifact
@@ -91,7 +91,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > .build/ffi-artifact-work/release-tag.json
           python3 Scripts/ffi-artifacts.py publication
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > .build/ffi-artifact-work/metadata/published-release.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffi-publication-receipt
           path: .build/ffi-artifact-work/metadata/
