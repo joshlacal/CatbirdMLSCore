@@ -76,6 +76,38 @@ public enum BlobCrypto {
 
     return plaintext
   }
+
+  /// Asynchronously decrypt a downloaded blob off the caller's actor (e.g. off `@MainActor`).
+  /// Preserves all `BlobCryptoError` semantics while executing SHA-256 verification and
+  /// AES-256-GCM decryption on the cooperative background thread pool.
+  /// - Parameters:
+  ///   - ciphertext: Encrypted blob bytes (ciphertext + tag, no nonce prefix)
+  ///   - key: AES-256-GCM key (32 bytes)
+  ///   - iv: Nonce (12 bytes)
+  ///   - expectedSHA256: Hex-encoded SHA-256 of the ciphertext for integrity check
+  /// - Returns: Decrypted plaintext bytes
+  public nonisolated static func decryptAsync(
+    ciphertext: Data,
+    key: Data,
+    iv: Data,
+    expectedSHA256: String
+  ) async throws -> Data {
+    try Task.checkCancellation()
+    let task = Task.detached(priority: .userInitiated) {
+      try Task.checkCancellation()
+      return try decrypt(
+        ciphertext: ciphertext,
+        key: key,
+        iv: iv,
+        expectedSHA256: expectedSHA256
+      )
+    }
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
 }
 
 public enum BlobCryptoError: Error, LocalizedError {
