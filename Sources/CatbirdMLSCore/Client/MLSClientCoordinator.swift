@@ -2232,6 +2232,38 @@ public final class MLSClientCoordinator {
     }
   }
 
+  /// Obtains a short-lived, single-use erasure capability from the Labyrinth delivery service
+  /// while the account's OAuth session is still live, before `com.atproto.server.deleteAccount`.
+  /// Does not destroy any remote encrypted chat backups.
+  public func mintHostedAccountErasureCapability() async throws -> LabyrinthErasureCapability {
+    if isHandleClosed {
+      try await resumeFromBackground()
+    }
+    guard try await !isDevicePendingApproval() else {
+      throw CatbirdMLS.MlsError.InvalidState(message: "Device must be enrolled and approved before minting erasure capability")
+    }
+    guard let petrelTransport else {
+      throw CatbirdMLS.MlsError.InvalidState(message: "Labyrinth transport unavailable for erasure capability")
+    }
+    return try await petrelTransport.mintLabyrinthErasureCapability(forAccountDid: accountDid)
+  }
+
+  /// Redeems a pre-authorized erasure capability after `com.atproto.server.deleteAccount`
+  /// succeeds on the hosting PDS, requiring confirmation from every participating delivery service.
+  public func redeemHostedAccountErasureCapability(_ capability: LabyrinthErasureCapability) async throws {
+    if let petrelTransport {
+      try await petrelTransport.redeemLabyrinthErasureCapability(capability)
+    } else {
+      try await PetrelPlatformTransport.redeemLabyrinthErasureCapabilityStandalone(capability)
+    }
+  }
+
+  /// Best-effort revocation of an unused erasure capability when hosted account deletion fails
+  /// or is aborted prior to PDS deletion.
+  public func revokeHostedAccountErasureCapability(_ capability: LabyrinthErasureCapability) async {
+    await petrelTransport?.revokeLabyrinthErasureCapability(capability)
+  }
+
   public func startOtcPairing(sixDigitCode: String) async throws -> OtcInitiatedSession {
     let c = client
     return try await runOffMain {

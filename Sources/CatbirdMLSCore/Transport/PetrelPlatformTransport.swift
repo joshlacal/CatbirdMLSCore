@@ -1159,6 +1159,279 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
 }
 
 extension PetrelPlatformTransport {
+  public static let labyrinthDeleteAccountDataNSID = "blue.catbird.labyrinth.deleteAccountData"
+  public static let labyrinthMintErasureCapabilityNSID = "blue.catbird.labyrinth.mintErasureCapability"
+  public static let labyrinthRevokeErasureCapabilityNSID = "blue.catbird.labyrinth.revokeErasureCapability"
+
+  /// Mints a short-lived, single-use Labyrinth erasure capability while the account's OAuth
+  /// session is still live, before `com.atproto.server.deleteAccount` invalidates PDS credentials.
+  public func mintLabyrinthErasureCapability(forAccountDid accountDid: String) async throws -> LabyrinthErasureCapability {
+    guard let homeEndpoint = homeDsEndpoint else {
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Missing Labyrinth delivery service endpoint")
+    }
+    if !allowLoopbackForTesting {
+      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(homeEndpoint)
+    }
+
+    let serviceAuthToken: String
+    if atProtoClient != nil || serviceAuthMinter != nil {
+      let minted = try await mintServiceAuthToken(
+        aud: homeDsDid,
+        nsid: Self.labyrinthDeleteAccountDataNSID
+      )
+      try Self.requireBoundAccount(active: minted.accountDid, bound: accountDid)
+      serviceAuthToken = minted.token
+    } else if httpOverride != nil {
+      serviceAuthToken = "test-erasure-capability"
+    } else {
+      throw NetworkError.authenticationRequired
+    }
+
+    let issuedAt = Date()
+    var components = URLComponents(url: homeEndpoint, resolvingAgainstBaseURL: false)
+    components?.path = "/xrpc/\(Self.labyrinthMintErasureCapabilityNSID)"
+    guard let mintURL = components?.url else {
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid Labyrinth erasure capability URL")
+    }
+
+    let bodyData = try JSONSerialization.data(withJSONObject: ["accountDid": accountDid])
+    let status: Int
+    let responseData: Data
+
+    if let httpOverride {
+      let req = PlatformHttpRequest(
+        method: "POST",
+        url: mintURL.absoluteString,
+        headers: [
+          PlatformHttpHeader(name: "Authorization", value: "Bearer \(serviceAuthToken)"),
+          PlatformHttpHeader(name: "Content-Type", value: "application/json"),
+          PlatformHttpHeader(name: "Accept", value: "application/json"),
+          PlatformHttpHeader(name: "Catbird-Require-Erasure-Completion", value: "1"),
+        ],
+        body: bodyData
+      )
+      let response = try httpOverride(req)
+      status = Int(response.status)
+      responseData = response.body
+    } else {
+      var req = URLRequest(url: mintURL)
+      req.httpMethod = "POST"
+      req.httpBody = bodyData
+      req.timeoutInterval = 20.0
+      req.setValue("Bearer \(serviceAuthToken)", forHTTPHeaderField: "Authorization")
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      req.setValue("application/json", forHTTPHeaderField: "Accept")
+      req.setValue("1", forHTTPHeaderField: "Catbird-Require-Erasure-Completion")
+      let (data, http) = try await boundedSession.data(
+        for: req,
+        maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes
+      )
+      status = http.statusCode
+      responseData = data
+    }
+
+    if (200..<300).contains(status),
+       let json = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any],
+       let rawToken = json["capabilityToken"] as? String,
+       !rawToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      let expiresAt = Self.parseCapabilityExpiry(json["expiresAt"]) ?? issuedAt.addingTimeInterval(300)
+      return LabyrinthErasureCapability(
+        accountDid: accountDid,
+        capabilityToken: rawToken,
+        deliveryServiceEndpoint: homeEndpoint,
+        deliveryServiceDid: homeDsDid,
+        issuedAt: issuedAt,
+        expiresAt: expiresAt,
+        kind: .deliveryServiceCapability
+      )
+    }
+
+    let errorCode = (try? JSONSerialization.jsonObject(with: responseData) as? [String: Any])?["error"] as? String
+    if status == 404 || status == 501 || errorCode == "MethodNotImplemented" {
+      return LabyrinthErasureCapability(
+        accountDid: accountDid,
+        capabilityToken: serviceAuthToken,
+        deliveryServiceEndpoint: homeEndpoint,
+        deliveryServiceDid: homeDsDid,
+        issuedAt: issuedAt,
+        expiresAt: issuedAt.addingTimeInterval(55),
+        kind: .preAuthorizedServiceAuth
+      )
+    }
+
+    throw CatbirdMLS.MlsError.Internal(
+      message: "Failed to mint Labyrinth erasure capability (HTTP \(status))"
+    )
+  }
+
+  /// Best-effort revocation of an unused delivery-service erasure capability when hosted
+  /// account deletion fails or is cancelled before PDS deletion succeeds.
+  public func revokeLabyrinthErasureCapability(_ capability: LabyrinthErasureCapability) async {
+    guard capability.kind == .deliveryServiceCapability else { return }
+    if !allowLoopbackForTesting {
+      guard (try? MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(capability.deliveryServiceEndpoint)) != nil else {
+        return
+      }
+    }
+    var components = URLComponents(url: capability.deliveryServiceEndpoint, resolvingAgainstBaseURL: false)
+    components?.path = "/xrpc/\(Self.labyrinthRevokeErasureCapabilityNSID)"
+    guard let revokeURL = components?.url else { return }
+
+    let bodyData = (try? JSONSerialization.data(withJSONObject: ["accountDid": capability.accountDid])) ?? Data("{}".utf8)
+    if let httpOverride {
+      let req = PlatformHttpRequest(
+        method: "POST",
+        url: revokeURL.absoluteString,
+        headers: [
+          PlatformHttpHeader(name: "Authorization", value: "Bearer \(capability.capabilityToken)"),
+          PlatformHttpHeader(name: "Catbird-Erasure-Capability", value: capability.capabilityToken),
+          PlatformHttpHeader(name: "Content-Type", value: "application/json"),
+        ],
+        body: bodyData
+      )
+      _ = try? httpOverride(req)
+      return
+    }
+
+    var req = URLRequest(url: revokeURL)
+    req.httpMethod = "POST"
+    req.httpBody = bodyData
+    req.timeoutInterval = 10.0
+    req.setValue("Bearer \(capability.capabilityToken)", forHTTPHeaderField: "Authorization")
+    req.setValue(capability.capabilityToken, forHTTPHeaderField: "Catbird-Erasure-Capability")
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    _ = try? await boundedSession.data(for: req, maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes)
+  }
+
+  /// Redeems a pre-authorized erasure capability against the Labyrinth delivery service,
+  /// requiring explicit confirmation from every participating delivery service.
+  public func redeemLabyrinthErasureCapability(_ capability: LabyrinthErasureCapability) async throws {
+    if let httpOverride {
+      var components = URLComponents(url: capability.deliveryServiceEndpoint, resolvingAgainstBaseURL: false)
+      components?.path = "/xrpc/\(Self.labyrinthDeleteAccountDataNSID)"
+      guard let url = components?.url else {
+        throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid Labyrinth erasure redemption URL")
+      }
+      var headers: [PlatformHttpHeader] = [
+        PlatformHttpHeader(name: "Authorization", value: "Bearer \(capability.capabilityToken)"),
+        PlatformHttpHeader(name: "Content-Type", value: "application/json"),
+        PlatformHttpHeader(name: "Accept", value: "application/json"),
+        PlatformHttpHeader(name: "Catbird-Require-Erasure-Completion", value: "1"),
+      ]
+      if capability.kind == .deliveryServiceCapability {
+        headers.append(PlatformHttpHeader(name: "Catbird-Erasure-Capability", value: capability.capabilityToken))
+      }
+      let bodyData = try JSONSerialization.data(withJSONObject: ["accountDid": capability.accountDid])
+      let req = PlatformHttpRequest(
+        method: "POST",
+        url: url.absoluteString,
+        headers: headers,
+        body: bodyData
+      )
+      let response = try httpOverride(req)
+      try Self.validateHostedErasureResponse(status: Int(response.status), body: response.body)
+      return
+    }
+
+    try await Self.redeemLabyrinthErasureCapabilityStandalone(
+      capability,
+      allowLoopbackForTesting: allowLoopbackForTesting
+    )
+  }
+
+  /// Redeems a persisted `LabyrinthErasureCapability` without requiring a live `ATProtoClient`
+  /// or `MLSClientCoordinator`, used for post-deletion retries on subsequent app launches.
+  public static func redeemLabyrinthErasureCapabilityStandalone(
+    _ capability: LabyrinthErasureCapability,
+    session: URLSession? = nil,
+    allowLoopbackForTesting: Bool = false
+  ) async throws {
+    if !allowLoopbackForTesting {
+      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(capability.deliveryServiceEndpoint)
+    }
+    var components = URLComponents(url: capability.deliveryServiceEndpoint, resolvingAgainstBaseURL: false)
+    components?.path = "/xrpc/\(labyrinthDeleteAccountDataNSID)"
+    guard let url = components?.url else {
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid Labyrinth erasure redemption URL")
+    }
+
+    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
+    req.httpMethod = "POST"
+    req.httpBody = try JSONSerialization.data(withJSONObject: ["accountDid": capability.accountDid])
+    req.setValue("Bearer \(capability.capabilityToken)", forHTTPHeaderField: "Authorization")
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("application/json", forHTTPHeaderField: "Accept")
+    req.setValue("1", forHTTPHeaderField: "Catbird-Require-Erasure-Completion")
+    if capability.kind == .deliveryServiceCapability {
+      req.setValue(capability.capabilityToken, forHTTPHeaderField: "Catbird-Erasure-Capability")
+    }
+
+    let status: Int
+    let responseData: Data
+    if let session {
+      let (data, response) = try await session.data(for: req)
+      guard let http = response as? HTTPURLResponse else {
+        throw CatbirdMLS.MlsError.Internal(message: "Labyrinth erasure redemption returned non-HTTP response")
+      }
+      status = http.statusCode
+      responseData = data
+    } else {
+      let (data, http) = try await MLSBoundedURLSession.shared.data(
+        for: req,
+        maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes
+      )
+      status = http.statusCode
+      responseData = data
+    }
+
+    try validateHostedErasureResponse(status: status, body: responseData)
+  }
+
+  static func validateHostedErasureResponse(status: Int, body: Data) throws {
+    let json = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+    let completion = json["erasureCompletion"] as? String
+    let errorCode = json["error"] as? String
+
+    if status == 200 {
+      if completion == "confirmed" {
+        return
+      }
+      throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasureUnverified")
+    }
+    if status == 202 || errorCode == "PeerErasurePending" {
+      throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasurePending")
+    }
+    if status == 409 && errorCode == "PeerErasureUnverified" {
+      throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasureUnverified")
+    }
+    if status == 409 {
+      throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasurePending")
+    }
+    throw CatbirdMLS.MlsError.Internal(
+      message: "Labyrinth erasure redemption failed (HTTP \(status))"
+    )
+  }
+
+  private static func parseCapabilityExpiry(_ raw: Any?) -> Date? {
+    if let seconds = raw as? TimeInterval {
+      return Date(timeIntervalSince1970: seconds)
+    }
+    if let intSeconds = raw as? Int {
+      return Date(timeIntervalSince1970: TimeInterval(intSeconds))
+    }
+    if let isoString = raw as? String {
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      if let date = formatter.date(from: isoString) {
+        return date
+      }
+      formatter.formatOptions = [.withInternetDateTime]
+      return formatter.date(from: isoString)
+    }
+    return nil
+  }
+
   /// Origins permitted for `ownPDSOnlyExactNSIDs` (`com.atproto.identity.resolveDid`):
   /// the signed-in account's `ownPdsEndpoint` (when configured explicitly) and/or the base URL
   /// the injected `ATProtoClient` is bound to. Empty without either, so own-PDS-only NSIDs fail closed.
