@@ -1,0 +1,32 @@
+# Weekly dependency update pull requests, grouped to keep review load low.
+#
+# The swift ecosystem reads Package.swift. Petrel and PetrelCatbird are pinned by
+# exact revision and the CatbirdMLSFFI binary by release URL + checksum, which
+# Dependabot does not move; those stay manual (Package.swift and
+# Scripts/ffi-release-inputs.json must change together). It does update the
+# swift-syntax range and the GitHub Actions SHA pins.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"
+
+  - package-ecosystem: swift
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      swift-packages:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Deps"

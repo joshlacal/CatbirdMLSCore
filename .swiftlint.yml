@@ -1,0 +1,23 @@
+included:
+  - Sources/CatbirdMLSCore
+  - Sources/CatbirdMLSCoreMacrosPlugin
+  - Tests
+
+excluded:
+  # UniFFI-generated bindings; Package.swift checks this file's SHA-256, so it
+  # must never be reformatted or edited by hand.
+  - Sources/CatbirdMLS
+  - .build
+  - _trash
+
+disabled_rules:
+  - trailing_whitespace
+  - line_length
+
+reporter: "xcode"
+
+# Existing violations are grandfathered in .swiftlint-baseline.json; CI runs
+#   swiftlint lint --strict --baseline .swiftlint-baseline.json
+# so any new violation fails. Regenerate the baseline only to deliberately
+# accept debt (and say so in the pull request):
+#   swiftlint lint --write-baseline .swiftlint-baseline.json

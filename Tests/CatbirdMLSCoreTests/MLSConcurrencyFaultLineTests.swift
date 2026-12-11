@@ -238,7 +238,7 @@ final class MLSConcurrencyFaultLineTests: XCTestCase {
 
   /// Regression test for Fault Line 4:
   /// Drives 64 simultaneous synchronous `PetrelPlatformTransport` FFI callbacks (`executeHttp`,
-  /// `fetchMissingEntries`, and `getAuthorizedDeviceKeys`) across a concurrent GCD FFI queue
+  /// `fetchMissingEntries`, and `getAuthorizedDeviceKeys`) from 64 dedicated threads (as Rust calls them)
   /// while simultaneously launching 32 Swift `async` `MLSPushExtensionProcessor.processAsync`
   /// tasks (`96 >> activeProcessorCount` concurrent operations).
   /// Under the old `Task.detached` + `DispatchSemaphore.wait` transport bridge and cooperative
@@ -262,12 +262,6 @@ final class MLSConcurrencyFaultLineTests: XCTestCase {
     let storageRootURL = tempRoot!
     _ = try MLSAppGroupStorage.prepareStorageRoot(storageRootURL)
 
-    let ffiCallerQueue = DispatchQueue(
-      label: "blue.catbird.mls.test.ffi-callers",
-      qos: .userInitiated,
-      attributes: .concurrent
-    )
-
     let started = ContinuousClock.now
     let syncConcurrency = 64
     let asyncPushConcurrency = 32
@@ -275,8 +269,11 @@ final class MLSConcurrencyFaultLineTests: XCTestCase {
     try await withThrowingTaskGroup(of: Int.self) { group in
       for idx in 0..<syncConcurrency {
         group.addTask {
+          // Each caller gets its own thread, as Rust's do: parking 64 callers on a GCD queue
+          // would also starve the URLSession callbacks they wait for once the host has fewer
+          // than 13 cores (GCD allows five constrained workers per core). See callFromForeignThread.
           try await withCheckedThrowingContinuation { continuation in
-            ffiCallerQueue.async {
+            Thread {
               do {
                 switch idx % 3 {
                 case 0:
@@ -313,7 +310,7 @@ final class MLSConcurrencyFaultLineTests: XCTestCase {
               } catch {
                 continuation.resume(throwing: error)
               }
-            }
+            }.start()
           }
         }
       }
