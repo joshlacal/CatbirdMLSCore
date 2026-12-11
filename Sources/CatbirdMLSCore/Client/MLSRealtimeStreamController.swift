@@ -381,6 +381,7 @@ public final class MLSRealtimeStreamController {
           }
           guard !frameBytes.isEmpty else { continue }
 
+          try MLSWebSocketSessionDelegate.requireAdmitted(wsTask, in: session)
           let applied = try await applyFrame(frameBytes)
           // Only reset reconnect backoff after a frame decodes and applies without error.
           backoff.recordHealthyFrame()

@@ -5,11 +5,11 @@ import Foundation
 
 /// Address checks for the realtime WebSocket connections.
 ///
-/// `URLSessionWebSocketTask` reports no connected peer address before the socket is in use, so
-/// these connections get the pre-connect half of `MLSPublicAddressPolicy` only: the host must
-/// resolve to public addresses immediately before connecting, and the upgrade request may not
-/// be redirected. A DNS answer that changes between the check and the connect is still
-/// possible; only pinning the connection to the checked address would close that.
+/// Before connecting, the host must resolve to public addresses (this type). After the upgrade,
+/// `MLSWebSocketSessionDelegate` judges the connected peer from the task metrics URLSession
+/// reports before `didOpenWithProtocol`, and refuses redirects. A DNS answer that changes between
+/// the check and the connect is caught by the peer check; only the upgrade request itself has
+/// already been sent by then.
 ///
 /// The app-configured home delivery service is exempt (see `MLSAddressPolicyExemption`). Any
 /// other host, such as one named in a subscription ticket or learned from a record, is checked.
@@ -89,7 +89,10 @@ class MLSWebSocketSessionDelegate: NSObject, URLSessionWebSocketDelegate, @unche
   private let exemptHosts: Set<String>
   private let peerObserver: MLSPublicAddressPolicy.PeerObserver
   private let lock = NSLock()
+  /// Checked sockets whose peer was found public, waiting for `didOpenWithProtocol`.
   private var verifiedTasks: Set<Int> = []
+  /// Checked sockets admitted at open; only their frames may be used.
+  private var admittedTasks: Set<Int> = []
 
   init(
     exemptHosts: Set<String>,
@@ -138,11 +141,42 @@ class MLSWebSocketSessionDelegate: NSObject, URLSessionWebSocketDelegate, @unche
     guard checksPeer(socket) else {
       return true
     }
-    let verified = lock.withLock { verifiedTasks.remove(socket.taskIdentifier) != nil }
+    let verified = lock.withLock {
+      guard verifiedTasks.remove(socket.taskIdentifier) != nil else {
+        return false
+      }
+      admittedTasks.insert(socket.taskIdentifier)
+      return true
+    }
     if !verified {
       socket.cancel(with: .policyViolation, reason: nil)
     }
     return verified
+  }
+
+  /// Whether frames from `socket` may be used: true for an unchecked socket, otherwise only
+  /// after `admitOpen(_:)` admitted it.
+  func isAdmitted(_ socket: URLSessionWebSocketTask) -> Bool {
+    guard checksPeer(socket) else {
+      return true
+    }
+    return lock.withLock { admittedTasks.contains(socket.taskIdentifier) }
+  }
+
+  /// Throws unless `session`'s delegate admitted `socket`. Readers call it before using a frame,
+  /// so a frame queued before a refusal took effect is never used. Fails closed for a session
+  /// with any other delegate.
+  static func requireAdmitted(_ socket: URLSessionWebSocketTask, in session: URLSession) throws {
+    guard let delegate = session.delegate as? MLSWebSocketSessionDelegate, delegate.isAdmitted(socket) else {
+      throw MLSOutboundHTTPValidator.ValidationError.disallowedHost(socket.originalRequest?.url?.host ?? "")
+    }
+  }
+
+  func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError _: Error?) {
+    lock.withLock {
+      verifiedTasks.remove(task.taskIdentifier)
+      admittedTasks.remove(task.taskIdentifier)
+    }
   }
 
   /// URLSession reports a `wss` task's URL as `https`; plaintext `ws` is loopback-only in tests.

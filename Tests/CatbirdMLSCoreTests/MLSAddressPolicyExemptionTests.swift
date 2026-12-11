@@ -97,12 +97,16 @@ struct MLSAddressPolicyExemptionTests {
     let privatePeer = [MLSPublicAddressPolicy.PeerObservation(isProxyConnection: false, remoteAddress: "10.0.0.7")]
 
     let good = session.webSocketTask(with: other)
+    #expect(!delegate.isAdmitted(good))
     delegate.recordPeers(publicPeer, for: good)
+    #expect(!delegate.isAdmitted(good))
     #expect(delegate.admitOpen(good))
+    #expect(delegate.isAdmitted(good))
 
     let bad = session.webSocketTask(with: other)
     delegate.recordPeers(privatePeer, for: bad)
     #expect(!delegate.admitOpen(bad))
+    #expect(!delegate.isAdmitted(bad))
 
     // Fail closed: a socket that opens with no judged peer is refused.
     let unjudged = session.webSocketTask(with: other)
@@ -112,6 +116,11 @@ struct MLSAddressPolicyExemptionTests {
     let exempt = session.webSocketTask(with: home)
     delegate.recordPeers(privatePeer, for: exempt)
     #expect(delegate.admitOpen(exempt))
+    #expect(delegate.isAdmitted(exempt))
+    // A session whose delegate is not the checking delegate never yields frames.
+    #expect(throws: MLSOutboundHTTPValidator.ValidationError.self) {
+      try MLSWebSocketSessionDelegate.requireAdmitted(exempt, in: session)
+    }
   }
 
   @Test(arguments: [(-1.0, 0.0), (0.5, 0.5), (Double.nan, 0.0), (Double.infinity, 86400.0), (1e300, 86400.0)])
