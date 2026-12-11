@@ -21,9 +21,9 @@ enum MLSWebSocketAddressGuard {
   /// loopback proxy, so there is no real resolution to judge.
   static var isActive: Bool {
     #if DEBUG && canImport(Network) && canImport(Security)
-      return DebugFixtureTransport.current == nil
+      DebugFixtureTransport.current == nil
     #else
-      return true
+      true
     #endif
   }
 
