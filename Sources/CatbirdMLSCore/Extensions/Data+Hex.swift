@@ -37,9 +37,9 @@ internal func mlsFormatLowerHex(_ bytes: UnsafeRawBufferPointer) -> String {
 }
 
 public extension Data {
-  /// Initialize Data from a hex-encoded string
-  /// - Parameter hexEncoded: A hex string (e.g., "0123456789abcdef")
-  /// - Returns: Data initialized from the hex string, or nil if invalid
+  /// Creates data from pairs of hexadecimal digits. Returns `nil` for an odd
+  /// number of digits or a character outside the hexadecimal alphabet.
+  /// - Parameter string: The hexadecimal text to decode.
   init?(hexEncoded string: String) {
     let utf8Count = string.utf8.count
     guard utf8Count & 1 == 0 else { return nil }
@@ -77,9 +77,8 @@ public extension Data {
     withUnsafeBytes { mlsFormatLowerHex($0) }
   }
 
-  /// Initialize Data from a base64url-encoded string
-  /// - Parameter base64url: A base64url string (RFC 4648 Section 5)
-  /// - Returns: Data initialized from the base64url string, or nil if invalid
+  /// Creates data by decoding base64url text. Returns `nil` for invalid input.
+  /// - Parameter string: The base64url text to decode (RFC 4648, section 5).
   init?(base64urlEncoded string: String) {
     let len = string.utf8.count
     if len == 0 {

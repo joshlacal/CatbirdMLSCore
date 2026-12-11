@@ -6,7 +6,7 @@ How to work inside CatbirdMLSCore. Keep changes small and consistent with the pa
 
 Agents SHOULD build and test autonomously, through the `ctl` slot when working in the shared workspace (`CTL_AGENT=<agent> ~/.cargo/bin/ctl run --slot xcode -- <cmd>`). Verify changes before reporting completion.
 
-See `~/Developer/.claude/AGENTS.md` for global agent guidelines.
+See `~/Developer/AGENTS.md` for global agent guidelines.
 
 ## Project Structure & Modules
 - `Sources/CatbirdMLSCore/Client` — `MLSAppGroupStorage`, `MLSPushExtensionProcessor` (NSE), `MLSClientCoordinator`.
@@ -25,7 +25,7 @@ See `~/Developer/.claude/AGENTS.md` for global agent guidelines.
 - `python3 -m unittest discover -s Scripts/tests -v` — FFI tooling tests.
 
 ## Coding Style & Naming Conventions
-- Swift 6 tools, Swift 5 language mode (for UniFFI bindings), iOS 18 / macOS 15.
+- Xcode 27 with Swift 6.4 for the pinned dependencies. The package manifest uses Swift tools 6.0 and selects Swift 5 language mode for the UniFFI bindings. Deployment targets are iOS 18 and macOS 15.
 - 2-space indentation; explicit access control (`private`/`fileprivate`) and `final` where appropriate.
 - Types/protocols: PascalCase. Methods/properties: camelCase. Enum cases: lowerCamel.
 - Keep FFI-generated code untouched; MLS behavior belongs in `catbird-mls`, not here.
