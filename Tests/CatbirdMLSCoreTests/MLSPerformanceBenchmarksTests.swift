@@ -68,10 +68,15 @@ private final class SimulatedIPCKeychainBackend: KeychainBackend, @unchecked Sen
     self.ipcMicros = ipcMicros
   }
 
+  private func isDataProtection(_ dict: [String: Any]) -> Bool {
+    (dict[kSecUseDataProtectionKeychain as String] as? Bool) ?? false
+  }
+
   private func key(for dict: [String: Any]) -> String {
     let service = dict[kSecAttrService as String] as? String ?? ""
     let account = dict[kSecAttrAccount as String] as? String ?? ""
-    return "\(service)|\(account)"
+    let partition = isDataProtection(dict) ? "dp" : "legacy"
+    return "\(partition)|\(service)|\(account)"
   }
 
   private func simulateIPC() {
@@ -140,7 +145,8 @@ private final class SimulatedIPCKeychainBackend: KeychainBackend, @unchecked Sen
       return items.removeValue(forKey: k) != nil ? errSecSuccess : errSecItemNotFound
     }
     let service = query[kSecAttrService as String] as? String ?? ""
-    let matching = items.keys.filter { $0.hasPrefix("\(service)|") }
+    let partition = isDataProtection(query) ? "dp" : "legacy"
+    let matching = items.keys.filter { $0.hasPrefix("\(partition)|\(service)|") }
     guard !matching.isEmpty else { return errSecItemNotFound }
     for k in matching {
       items.removeValue(forKey: k)

@@ -11,17 +11,34 @@ final class RecordingKeychainBackend: KeychainBackend, @unchecked Sendable {
   private let lock = NSLock()
   private var items: [String: [String: Any]] = [:]
   private(set) var recordedAddCalls: [[String: Any]] = []
+  private(set) var recordedCopyMatchingCalls: [[String: Any]] = []
+  private(set) var recordedUpdateCalls: [[String: Any]] = []
+  private(set) var recordedDeleteCalls: [[String: Any]] = []
+  var addStatusOverride: ((_ attributes: [String: Any]) -> OSStatus?)?
+
+  private func isDataProtection(_ dict: [String: Any]) -> Bool {
+    (dict[kSecUseDataProtectionKeychain as String] as? Bool) ?? false
+  }
 
   private func compositeKey(for dict: [String: Any]) -> String {
     let service = dict[kSecAttrService as String] as? String ?? ""
     let account = dict[kSecAttrAccount as String] as? String ?? ""
-    return "\(service)|\(account)"
+    let partition = isDataProtection(dict) ? "dp" : "legacy"
+    return "\(partition)|\(service)|\(account)"
   }
 
   func add(_ attributes: [String: Any]) -> OSStatus {
     lock.lock()
-    defer { lock.unlock() }
     recordedAddCalls.append(attributes)
+    let statusOverride = addStatusOverride
+    lock.unlock()
+
+    if let status = statusOverride?(attributes) {
+      return status
+    }
+
+    lock.lock()
+    defer { lock.unlock() }
     let key = compositeKey(for: attributes)
     if items[key] != nil {
       return errSecDuplicateItem
@@ -33,6 +50,20 @@ final class RecordingKeychainBackend: KeychainBackend, @unchecked Sendable {
   func copyMatching(_ query: [String: Any]) -> (OSStatus, AnyObject?) {
     lock.lock()
     defer { lock.unlock() }
+    recordedCopyMatchingCalls.append(query)
+    if query[kSecReturnAttributes as String] as? Bool == true,
+       query[kSecAttrAccount as String] == nil
+    {
+      let service = query[kSecAttrService as String] as? String ?? ""
+      let partition = isDataProtection(query) ? "dp" : "legacy"
+      let prefix = "\(partition)|\(service)|"
+      let rows: [[String: Any]] = items.compactMap { entryKey, stored in
+        guard entryKey.hasPrefix(prefix) else { return nil }
+        return stored
+      }
+      guard !rows.isEmpty else { return (errSecItemNotFound, nil) }
+      return (errSecSuccess, rows as AnyObject)
+    }
     let key = compositeKey(for: query)
     guard let stored = items[key],
           let data = stored[kSecValueData as String] as? Data
@@ -45,6 +76,7 @@ final class RecordingKeychainBackend: KeychainBackend, @unchecked Sendable {
   func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus {
     lock.lock()
     defer { lock.unlock() }
+    recordedUpdateCalls.append(query)
     let key = compositeKey(for: query)
     guard var stored = items[key] else {
       return errSecItemNotFound
@@ -59,12 +91,14 @@ final class RecordingKeychainBackend: KeychainBackend, @unchecked Sendable {
   func delete(_ query: [String: Any]) -> OSStatus {
     lock.lock()
     defer { lock.unlock() }
+    recordedDeleteCalls.append(query)
     if query[kSecAttrAccount as String] is String {
       let key = compositeKey(for: query)
       return items.removeValue(forKey: key) != nil ? errSecSuccess : errSecItemNotFound
     }
     let service = query[kSecAttrService as String] as? String ?? ""
-    let matching = items.keys.filter { $0.hasPrefix("\(service)|") }
+    let partition = isDataProtection(query) ? "dp" : "legacy"
+    let matching = items.keys.filter { $0.hasPrefix("\(partition)|\(service)|") }
     guard !matching.isEmpty else { return errSecItemNotFound }
     for k in matching {
       items.removeValue(forKey: k)
@@ -76,6 +110,40 @@ final class RecordingKeychainBackend: KeychainBackend, @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return items.values.compactMap { $0[kSecAttrAccount as String] as? String }
+  }
+
+  func storedAccounts(dataProtection: Bool) -> [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    let prefix = dataProtection ? "dp|" : "legacy|"
+    return items.compactMap { entryKey, stored in
+      guard entryKey.hasPrefix(prefix) else { return nil }
+      return stored[kSecAttrAccount as String] as? String
+    }
+  }
+
+  func storedData(service: String, account: String, dataProtection: Bool) -> Data? {
+    lock.lock()
+    defer { lock.unlock() }
+    let partition = dataProtection ? "dp" : "legacy"
+    return items["\(partition)|\(service)|\(account)"]?[kSecValueData as String] as? Data
+  }
+
+  func seed(service: String, account: String, data: Data, dataProtection: Bool) {
+    lock.lock()
+    defer { lock.unlock() }
+    var attrs: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+      kSecValueData as String: data
+    ]
+    if dataProtection {
+      attrs[kSecUseDataProtectionKeychain as String] = true
+      attrs[kSecAttrSynchronizable as String] = kCFBooleanFalse as Any
+      attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    }
+    items[compositeKey(for: attrs)] = attrs
   }
 }
 
@@ -404,6 +472,8 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: store.service,
       kSecAttrAccount as String: corruptAccount,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
       kSecValueData as String: Data("corrupt-not-uuid".utf8),
     ])
     XCTAssertThrowsError(try store.loadDeviceId(accountDidHash: didHash)) { error in
@@ -412,6 +482,232 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       }
     }
   }
+
+  func testDataProtectionAttributesEnforcedForAllMlsItemClasses() throws {
+    let backend = RecordingKeychainBackend()
+    let service = "blue.catbird.mls.test.dp.\(UUID().uuidString)"
+    let keystore = KeychainPlatformKeyStore(service: service, accessGroup: "TEAMID.blue.catbird.shared", backend: backend)
+    let accountDid = "did:plc:dpattributestestaaaaaaaa"
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+    let deviceId = "5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41"
+    let pushKey = Data(repeating: 0x42, count: 32).base64urlEncodedString()
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+
+    _ = try keystore.loadOrCreateDbKey(accountDidHash: didHash)
+    try keystore.storeSignatureKeypair(keyId: "mls-signer:\(didHash)", keypairBytes: Data(repeating: 0xAA, count: 64))
+    try keystore.storeDeviceId(deviceId, accountDidHash: didHash)
+    try keystore.storeCachedChatDpopToken(accountDidHash: didHash, token: "dpop-jwt", expiresAtMs: nowMs + 60_000)
+    try keystore.storePushWakeKey(pushKey: pushKey, appId: "blue.catbird", accountDid: accountDid)
+
+    let expectedPrefixes = ["dbkey:", "sigkey:", "device-id:", "chatdpop:", "pushwake:", "pushwakekid:"]
+    let addedAccounts = backend.recordedAddCalls.compactMap { $0[kSecAttrAccount as String] as? String }
+    for prefix in expectedPrefixes {
+      XCTAssertTrue(
+        addedAccounts.contains(where: { $0.hasPrefix(prefix) }),
+        "Expected SecItemAdd call for prefix \(prefix)"
+      )
+    }
+
+    for addCall in backend.recordedAddCalls {
+      XCTAssertEqual(addCall[kSecUseDataProtectionKeychain as String] as? Bool, true)
+      XCTAssertEqual(
+        addCall[kSecAttrAccessible as String] as? String,
+        kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+      )
+      XCTAssertEqual(addCall[kSecAttrSynchronizable as String] as? Bool, false)
+      XCTAssertEqual(addCall[kSecAttrAccessGroup as String] as? String, "TEAMID.blue.catbird.shared")
+    }
+
+    // Exercise primary update, read, and delete paths and confirm Data Protection flag is set.
+    try keystore.storeSignatureKeypair(keyId: "mls-signer:\(didHash)", keypairBytes: Data(repeating: 0xBB, count: 64))
+    XCTAssertTrue(backend.recordedUpdateCalls.allSatisfy { ($0[kSecUseDataProtectionKeychain as String] as? Bool) == true })
+    XCTAssertEqual(try keystore.loadSignatureKeypair(keyId: "mls-signer:\(didHash)"), Data(repeating: 0xBB, count: 64))
+    XCTAssertTrue(
+      backend.recordedCopyMatchingCalls.contains(where: {
+        ($0[kSecAttrAccount as String] as? String) == "sigkey:mls-signer:\(didHash)"
+          && ($0[kSecUseDataProtectionKeychain as String] as? Bool) == true
+      })
+    )
+    try keystore.deletePushWakeKey(accountDid: accountDid)
+    XCTAssertTrue(
+      backend.recordedDeleteCalls.contains(where: {
+        ($0[kSecAttrAccount as String] as? String) == "pushwake:\(didHash)"
+          && ($0[kSecUseDataProtectionKeychain as String] as? Bool) == true
+      })
+    )
+  }
+
+  #if os(macOS)
+  func testMacOSLazyReadThroughMigrationPromotesLegacyItemsAndDeletesLegacyCopy() throws {
+    let backend = RecordingKeychainBackend()
+    let service = "blue.catbird.mls.test.migrate.\(UUID().uuidString)"
+    let keystore = KeychainPlatformKeyStore(service: service, accessGroup: "TEAMID.blue.catbird.shared", backend: backend)
+    let accountDid = "did:plc:macoslegacymigrateaaaaaa"
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: accountDid)
+
+    let dbKeyBytes = Data((0..<32).map { UInt8($0) })
+    let sigBytes = Data(repeating: 0xCD, count: 64)
+    let deviceId = "5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41"
+    let pushKey = Data(repeating: 0x55, count: 32).base64urlEncodedString()
+    let wakeRecord = PushWakeKeyRecord(pushKey: pushKey, appId: "blue.catbird", accountDid: accountDid)
+    let wakeData = try MLSPayloadJSONCodec.encoder().encode(wakeRecord)
+
+    backend.seed(service: service, account: "dbkey:\(didHash)", data: dbKeyBytes, dataProtection: false)
+    backend.seed(service: service, account: "sigkey:mls-signer:\(didHash)", data: sigBytes, dataProtection: false)
+    backend.seed(service: service, account: "device-id:\(didHash)", data: Data(deviceId.utf8), dataProtection: false)
+    backend.seed(service: service, account: "pushwake:\(didHash)", data: wakeData, dataProtection: false)
+    backend.seed(service: service, account: "pushwakekid:\(wakeRecord.kid)", data: Data(accountDid.utf8), dataProtection: false)
+
+    XCTAssertEqual(try keystore.loadOrCreateDbKey(accountDidHash: didHash), dbKeyBytes)
+    XCTAssertEqual(try keystore.loadSignatureKeypair(keyId: "mls-signer:\(didHash)"), sigBytes)
+    XCTAssertEqual(try keystore.loadDeviceId(accountDidHash: didHash), deviceId)
+    XCTAssertEqual(keystore.pushWakeKey(forKid: wakeRecord.kid), wakeRecord)
+
+    // Every migrated item must now live byte-for-byte in the Data Protection partition
+    // and be removed from the legacy partition.
+    XCTAssertEqual(backend.storedData(service: service, account: "dbkey:\(didHash)", dataProtection: true), dbKeyBytes)
+    XCTAssertEqual(backend.storedData(service: service, account: "sigkey:mls-signer:\(didHash)", dataProtection: true), sigBytes)
+    XCTAssertEqual(backend.storedData(service: service, account: "device-id:\(didHash)", dataProtection: true), Data(deviceId.utf8))
+    XCTAssertEqual(backend.storedData(service: service, account: "pushwake:\(didHash)", dataProtection: true), wakeData)
+    XCTAssertEqual(backend.storedData(service: service, account: "pushwakekid:\(wakeRecord.kid)", dataProtection: true), Data(accountDid.utf8))
+    XCTAssertTrue(backend.storedAccounts(dataProtection: false).isEmpty)
+
+    for addCall in backend.recordedAddCalls {
+      XCTAssertEqual(addCall[kSecUseDataProtectionKeychain as String] as? Bool, true)
+      XCTAssertEqual(
+        addCall[kSecAttrAccessible as String] as? String,
+        kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+      )
+      XCTAssertEqual(addCall[kSecAttrSynchronizable as String] as? Bool, false)
+    }
+  }
+
+  func testMacOSLazyMigrationWriteFailurePreservesLegacyItemAndThrowsStorageError() throws {
+    let backend = RecordingKeychainBackend()
+    let service = "blue.catbird.mls.test.migratefail.\(UUID().uuidString)"
+    let keystore = KeychainPlatformKeyStore(service: service, backend: backend)
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: "did:plc:macosmigratefailaaaaaaaa")
+    let legacyDbKey = Data(repeating: 0x77, count: 32)
+
+    backend.seed(service: service, account: "dbkey:\(didHash)", data: legacyDbKey, dataProtection: false)
+    backend.addStatusOverride = { attrs in
+      if (attrs[kSecUseDataProtectionKeychain as String] as? Bool) == true {
+        return errSecIO
+      }
+      return nil
+    }
+
+    XCTAssertThrowsError(try keystore.loadDbKey(accountDidHash: didHash)) { error in
+      guard case CatbirdMLS.MlsError.StorageError = error else {
+        return XCTFail("Expected MlsError.StorageError on migration write failure, got \(error)")
+      }
+    }
+    XCTAssertThrowsError(try keystore.loadOrCreateDbKey(accountDidHash: didHash)) { error in
+      guard case CatbirdMLS.MlsError.StorageError = error else {
+        return XCTFail("Expected MlsError.StorageError on loadOrCreateDbKey migration failure, got \(error)")
+      }
+    }
+
+    // Legacy item must remain intact when Data Protection write fails.
+    XCTAssertEqual(backend.storedData(service: service, account: "dbkey:\(didHash)", dataProtection: false), legacyDbKey)
+    XCTAssertNil(backend.storedData(service: service, account: "dbkey:\(didHash)", dataProtection: true))
+  }
+
+  func testMacOSLazyMigrationDuplicateRaceDeletesLegacyAndReturnsDataProtectionValue() throws {
+    let backend = RecordingKeychainBackend()
+    let service = "blue.catbird.mls.test.migraterace.\(UUID().uuidString)"
+    let keystore = KeychainPlatformKeyStore(service: service, backend: backend)
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: "did:plc:macosmigrateraceaaaaaaaa")
+    let legacyBytes = Data(repeating: 0x11, count: 32)
+    let racedDPBytes = Data(repeating: 0x22, count: 32)
+
+    backend.seed(service: service, account: "dbkey:\(didHash)", data: legacyBytes, dataProtection: false)
+    backend.addStatusOverride = { [weak backend] attrs in
+      guard (attrs[kSecUseDataProtectionKeychain as String] as? Bool) == true else { return nil }
+      // Simulate a concurrent process (e.g. NotificationServiceExtension) finishing migration first.
+      backend?.seed(service: service, account: "dbkey:\(didHash)", data: racedDPBytes, dataProtection: true)
+      return errSecDuplicateItem
+    }
+
+    let loaded = try keystore.loadDbKey(accountDidHash: didHash)
+    XCTAssertEqual(loaded, racedDPBytes)
+    XCTAssertNil(backend.storedData(service: service, account: "dbkey:\(didHash)", dataProtection: false))
+    XCTAssertEqual(backend.storedData(service: service, account: "dbkey:\(didHash)", dataProtection: true), racedDPBytes)
+  }
+
+  func testMacOSLockedPrimaryKeychainDoesNotMaskErrorOrFallbackToLegacy() throws {
+    final class LockedDataProtectionBackend: KeychainBackend, @unchecked Sendable {
+      let lockedStatus: OSStatus
+      private let lock = NSLock()
+      private(set) var sawLegacyRead = false
+
+      init(lockedStatus: OSStatus) { self.lockedStatus = lockedStatus }
+      func add(_ attributes: [String: Any]) -> OSStatus { errSecSuccess }
+      func copyMatching(_ query: [String: Any]) -> (OSStatus, AnyObject?) {
+        if (query[kSecUseDataProtectionKeychain as String] as? Bool) == true {
+          return (lockedStatus, nil)
+        }
+        lock.lock()
+        sawLegacyRead = true
+        lock.unlock()
+        return (errSecSuccess, Data("5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41".utf8) as NSData)
+      }
+      func update(_ query: [String: Any], _ attributesToUpdate: [String: Any]) -> OSStatus { errSecItemNotFound }
+      func delete(_ query: [String: Any]) -> OSStatus { errSecSuccess }
+    }
+
+    let didHash = try MLSAppGroupStorage.accountDidHash(for: "did:plc:macoslockeddpkeychainaaa")
+    for status in [errSecInteractionNotAllowed, errSecMissingEntitlement] {
+      let backend = LockedDataProtectionBackend(lockedStatus: status)
+      let store = KeychainPlatformKeyStore(service: "blue.catbird.mls.test.lockeddp.\(UUID().uuidString)", backend: backend)
+      XCTAssertThrowsError(try store.loadDeviceId(accountDidHash: didHash)) { error in
+        guard case CatbirdMLS.MlsError.StorageError = error else {
+          return XCTFail("Expected StorageError for OSStatus \(status), got \(error)")
+        }
+      }
+      XCTAssertThrowsError(try store.loadOrCreateDbKey(accountDidHash: didHash)) { error in
+        guard case CatbirdMLS.MlsError.StorageError = error else {
+          return XCTFail("Expected StorageError for OSStatus \(status), got \(error)")
+        }
+      }
+      XCTAssertFalse(backend.sawLegacyRead, "Primary error \(status) must not fall back to legacy keychain")
+    }
+  }
+
+  func testMacOSUpsertRemovesStaleLegacyShadowAndDeleteAccountKeysWipesBothPartitions() throws {
+    let backend = RecordingKeychainBackend()
+    let service = "blue.catbird.mls.test.dualwipe.\(UUID().uuidString)"
+    let keystore = KeychainPlatformKeyStore(service: service, backend: backend)
+    let aliceDid = "did:plc:macosdualwipealiceaaaaaa"
+    let bobDid = "did:plc:macosdualwipebobbbbbbbbb"
+    let aliceHash = try MLSAppGroupStorage.accountDidHash(for: aliceDid)
+    let bobHash = try MLSAppGroupStorage.accountDidHash(for: bobDid)
+
+    let oldDeviceId = "5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a41"
+    let newDeviceId = "6b102d3f-4c5e-4f70-9b8c-0d1e2f3a4b52"
+    backend.seed(service: service, account: "device-id:\(aliceHash)", data: Data(oldDeviceId.utf8), dataProtection: false)
+
+    // Upsert must write to Data Protection and delete the stale legacy shadow item.
+    try keystore.storeDeviceId(newDeviceId, accountDidHash: aliceHash)
+    XCTAssertEqual(backend.storedData(service: service, account: "device-id:\(aliceHash)", dataProtection: true), Data(newDeviceId.utf8))
+    XCTAssertNil(backend.storedData(service: service, account: "device-id:\(aliceHash)", dataProtection: false))
+
+    // Seed both Data Protection and legacy items for Alice (including dynamic sigkey) and Bob.
+    backend.seed(service: service, account: "dbkey:\(aliceHash)", data: Data(repeating: 0x01, count: 32), dataProtection: true)
+    backend.seed(service: service, account: "dbkey:\(aliceHash)", data: Data(repeating: 0x02, count: 32), dataProtection: false)
+    backend.seed(service: service, account: "sigkey:\(aliceHash):cold-legacy", data: Data([1, 2, 3]), dataProtection: false)
+    backend.seed(service: service, account: "sigkey:\(aliceHash):cold-dp", data: Data([4, 5, 6]), dataProtection: true)
+    backend.seed(service: service, account: "dbkey:\(bobHash)", data: Data(repeating: 0x09, count: 32), dataProtection: true)
+    backend.seed(service: service, account: "sigkey:\(bobHash):cold-legacy", data: Data([7, 8, 9]), dataProtection: false)
+
+    try keystore.deleteAccountKeys(accountDidHash: aliceHash)
+
+    XCTAssertFalse(backend.storedAccounts(dataProtection: true).contains(where: { $0.contains(aliceHash) }))
+    XCTAssertFalse(backend.storedAccounts(dataProtection: false).contains(where: { $0.contains(aliceHash) }))
+    XCTAssertNotNil(backend.storedData(service: service, account: "dbkey:\(bobHash)", dataProtection: true))
+    XCTAssertNotNil(backend.storedData(service: service, account: "sigkey:\(bobHash):cold-legacy", dataProtection: false))
+  }
+  #endif
 
   /// Live path (no offline create fallback): bare `did:plc`, UUIDv4 ids, an enrolled device, and
   /// DS-signed responses from `NativeArchiveMockNetwork`.

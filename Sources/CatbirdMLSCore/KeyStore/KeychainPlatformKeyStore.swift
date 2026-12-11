@@ -67,6 +67,9 @@ internal struct ResolvedPushWakeMaterial: Sendable {
 /// Thin Keychain-backed implementation of `PlatformKeyStore` & `PushKeystore` (`Spec §6.3`, `I8`, `A-7`, `A-8`, `I10`).
 ///
 /// Security invariants:
+/// - All items are stored in the Data Protection Keychain (`kSecUseDataProtectionKeychain: true`,
+///   `kSecAttrSynchronizable: false`), with transparent read-through migration from the legacy
+///   file keychain on macOS.
 /// - All items are created with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` on initial `SecItemAdd` (`A-8`).
 /// - All account keys are keyed strictly by `sha256(normalized_did)` (`I8`, `A-7`), never raw DIDs.
 /// - `loadCachedChatDpopToken` returns `nil` when missing or expired, never attempting OAuth refresh (`I10`).
@@ -300,7 +303,10 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
       // Sweep all generic-password items in `service` so cold-restart dynamic `sigkey:` items
       // (or orphaned `pushwakekid:` entries) scoped to `normalized` are never left behind.
       do {
-        let allAccounts = try listServiceAccounts()
+        var allAccounts = try listServiceAccounts()
+        #if os(macOS)
+          allAccounts.append(contentsOf: try listLegacyServiceAccounts())
+        #endif
         for account in allAccounts where !deletedSet.contains(account) {
           if account.lowercased().contains(normalized) {
             deletedSet.insert(account)
@@ -544,6 +550,8 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: account,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecAttrSynchronizable as String: kCFBooleanFalse as Any
     ]
     if let accessGroup, !accessGroup.isEmpty {
       query[kSecAttrAccessGroup as String] = accessGroup
@@ -551,26 +559,96 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
     return query
   }
 
+  #if os(macOS)
+  private func legacyBaseQuery(account: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account
+    ]
+  }
+  #endif
+
   private func readData(account: String) throws -> Data? {
     var query = baseQuery(account: account)
     query[kSecReturnData as String] = kCFBooleanTrue
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     let (status, result) = backend.copyMatching(query)
-    if status == errSecItemNotFound {
-      return nil
+    if status == errSecSuccess {
+      return result as? Data
     }
-    guard status == errSecSuccess else {
+    if status != errSecItemNotFound {
       throw CatbirdMLS.MlsError.StorageError(
         message: "Keychain SecItemCopyMatching(\(account.prefix(16))) failed: \(status)"
       )
     }
-    return result as? Data
+
+    #if os(macOS)
+      return try migrateLegacyItemIfPresent(account: account)
+    #else
+      return nil
+    #endif
   }
+
+  #if os(macOS)
+  private func migrateLegacyItemIfPresent(account: String) throws -> Data? {
+    var legacyQuery = legacyBaseQuery(account: account)
+    legacyQuery[kSecReturnData as String] = kCFBooleanTrue
+    legacyQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+    let (legacyStatus, legacyResult) = backend.copyMatching(legacyQuery)
+    if legacyStatus == errSecItemNotFound {
+      return nil
+    }
+    guard legacyStatus == errSecSuccess else {
+      throw CatbirdMLS.MlsError.StorageError(
+        message: "Keychain legacy SecItemCopyMatching(\(account.prefix(16))) failed: \(legacyStatus)"
+      )
+    }
+    guard let legacyData = legacyResult as? Data else {
+      return nil
+    }
+
+    var addAttrs = baseQuery(account: account)
+    addAttrs[kSecValueData as String] = legacyData
+    addAttrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    addAttrs[kSecAttrSynchronizable as String] = kCFBooleanFalse
+    let addStatus = backend.add(addAttrs)
+
+    switch addStatus {
+    case errSecSuccess:
+      _ = backend.delete(legacyBaseQuery(account: account))
+      return legacyData
+    case errSecDuplicateItem:
+      // Concurrent migration race (e.g., main macOS app and NotificationServiceExtension):
+      // the item is already promoted in the Data Protection Keychain. Remove the legacy copy
+      // and re-read the authoritative Data Protection value.
+      _ = backend.delete(legacyBaseQuery(account: account))
+      var rereadQuery = baseQuery(account: account)
+      rereadQuery[kSecReturnData as String] = kCFBooleanTrue
+      rereadQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+      let (rereadStatus, rereadResult) = backend.copyMatching(rereadQuery)
+      guard rereadStatus == errSecSuccess else {
+        throw CatbirdMLS.MlsError.StorageError(
+          message: "Keychain SecItemCopyMatching(\(account.prefix(16))) after migration race failed: \(rereadStatus)"
+        )
+      }
+      return rereadResult as? Data
+    default:
+      // Never delete the legacy copy if writing to the Data Protection Keychain failed.
+      throw CatbirdMLS.MlsError.StorageError(
+        message: "Keychain migration SecItemAdd(\(account.prefix(16))) failed: \(addStatus)"
+      )
+    }
+  }
+  #endif
 
   private func upsertData(account: String, data: Data) throws {
     let query = baseQuery(account: account)
     let updateStatus = backend.update(query, [kSecValueData as String: data])
     if updateStatus == errSecSuccess {
+      #if os(macOS)
+        _ = backend.delete(legacyBaseQuery(account: account))
+      #endif
       return
     }
     if updateStatus != errSecItemNotFound {
@@ -586,25 +664,46 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
         message: "Keychain SecItemAdd(\(account.prefix(16))) failed: \(addStatus)"
       )
     }
+    #if os(macOS)
+      _ = backend.delete(legacyBaseQuery(account: account))
+    #endif
   }
 
   private func listServiceAccounts() throws -> [String] {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
       kSecReturnAttributes as String: kCFBooleanTrue as Any,
-      kSecMatchLimit as String: kSecMatchLimitAll,
+      kSecMatchLimit as String: kSecMatchLimitAll
     ]
     if let accessGroup, !accessGroup.isEmpty {
       query[kSecAttrAccessGroup as String] = accessGroup
     }
+    return try extractServiceAccounts(from: query, label: "service")
+  }
+
+  #if os(macOS)
+  private func listLegacyServiceAccounts() throws -> [String] {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecReturnAttributes as String: kCFBooleanTrue as Any,
+      kSecMatchLimit as String: kSecMatchLimitAll
+    ]
+    return try extractServiceAccounts(from: query, label: "legacy service")
+  }
+  #endif
+
+  private func extractServiceAccounts(from query: [String: Any], label: String) throws -> [String] {
     let (status, result) = backend.copyMatching(query)
     if status == errSecItemNotFound {
       return []
     }
     guard status == errSecSuccess else {
       throw CatbirdMLS.MlsError.StorageError(
-        message: "Keychain SecItemCopyMatching(service) failed: \(status)"
+        message: "Keychain SecItemCopyMatching(\(label)) failed: \(status)"
       )
     }
     if let rows = result as? [[String: Any]] {
@@ -620,7 +719,21 @@ public final class KeychainPlatformKeyStore: PlatformKeyStore, PushKeystore, @un
 
   @discardableResult
   private func deleteAccountItem(account: String) -> OSStatus {
-    backend.delete(baseQuery(account: account))
+    let primaryStatus = backend.delete(baseQuery(account: account))
+    #if os(macOS)
+      let legacyStatus = backend.delete(legacyBaseQuery(account: account))
+      if primaryStatus != errSecSuccess && primaryStatus != errSecItemNotFound {
+        return primaryStatus
+      }
+      if legacyStatus != errSecSuccess && legacyStatus != errSecItemNotFound {
+        return legacyStatus
+      }
+      return (primaryStatus == errSecSuccess || legacyStatus == errSecSuccess)
+        ? errSecSuccess
+        : errSecItemNotFound
+    #else
+      return primaryStatus
+    #endif
   }
 }
 
