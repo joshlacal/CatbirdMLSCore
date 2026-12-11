@@ -1013,6 +1013,10 @@ public final class MLSClientCoordinator {
   @ObservationIgnored private let keyPackageReplenisher = MLSKeyPackageReplenishmentCoalescer()
   @ObservationIgnored private var realtimeStream: MLSRealtimeStreamController?
   @ObservationIgnored public var onChangeCallback: (@MainActor (PlatformChangeEvent) -> Void)?
+  @ObservationIgnored public var onCloseCallback: (@MainActor () -> Void)?
+  /// Shared per-account member and recent-sender cache automatically invalidated on
+  /// `PlatformChangeEvent` emissions and cleared on `close()` / `signOutAndWipe()`.
+  @ObservationIgnored public let memberCache: MLSConversationMemberCache
 
   public var isHandleClosed: Bool {
     isClosedForSession || client.isHandleClosed()
@@ -1088,6 +1092,7 @@ public final class MLSClientCoordinator {
     self.client = openedClient
     self.petrelTransport = petrelTransport
     self.observerBridge = observerBridge
+    self.memberCache = MLSConversationMemberCache(accountDID: openedClient.accountDid())
 
     let box = WeakCoordinatorBox(coordinator: self)
     self.darwinToken = DarwinNotificationToken(
@@ -1257,6 +1262,121 @@ public final class MLSClientCoordinator {
     return try await runOffMain {
       try c.listMembers(conversationId: conversationId)
     }
+  }
+
+  /// Default concurrency cap for batched FFI reads so parallel SQLCipher reads do not
+  /// starve sync or background outbox drains.
+  nonisolated public static let defaultBatchReadConcurrency: Int = 6
+
+  /// Executes `operation` for each unique key off `@MainActor` with at most `maxConcurrent`
+  /// concurrent workers, checking `Task.isCancelled` before scheduling and inside every worker.
+  nonisolated public static func runBoundedBatch<Key: Hashable & Sendable, Value: Sendable>(
+    keys: [Key],
+    maxConcurrent: Int = defaultBatchReadConcurrency,
+    operation: @escaping @Sendable (Key) async -> Value?
+  ) async -> [Key: Value] {
+    guard !keys.isEmpty, !Task.isCancelled else { return [:] }
+
+    var seen = Set<Key>()
+    seen.reserveCapacity(keys.count)
+    var uniqueKeys: [Key] = []
+    uniqueKeys.reserveCapacity(keys.count)
+    for key in keys where seen.insert(key).inserted {
+      uniqueKeys.append(key)
+    }
+
+    let workerCap = max(1, maxConcurrent)
+    var iterator = uniqueKeys.makeIterator()
+    var results: [Key: Value] = [:]
+    results.reserveCapacity(uniqueKeys.count)
+
+    await withTaskGroup(of: (Key, Value?).self) { group in
+      var inFlight = 0
+      while inFlight < workerCap, !Task.isCancelled, let nextKey = iterator.next() {
+        inFlight += 1
+        group.addTask {
+          guard !Task.isCancelled else { return (nextKey, nil) }
+          let value = await operation(nextKey)
+          return (nextKey, value)
+        }
+      }
+
+      while let (key, value) = await group.next() {
+        if let value {
+          results[key] = value
+        }
+        if !Task.isCancelled, let nextKey = iterator.next() {
+          group.addTask {
+            guard !Task.isCancelled else { return (nextKey, nil) }
+            let value = await operation(nextKey)
+            return (nextKey, value)
+          }
+        }
+      }
+    }
+
+    return results
+  }
+
+  /// Fetches `listMembers(conversationId:)` for each unique conversation ID concurrently off
+  /// `@MainActor` on `ffiDispatchQueue`, capped at `maxConcurrentReads` workers.
+  public func listMembersBatch(
+    conversationIds: [String],
+    maxConcurrentReads: Int = MLSClientCoordinator.defaultBatchReadConcurrency
+  ) async -> [String: [String]] {
+    guard !conversationIds.isEmpty, !Task.isCancelled else { return [:] }
+    let c = client
+    return await Self.runBoundedBatch(
+      keys: conversationIds,
+      maxConcurrent: maxConcurrentReads
+    ) { conversationId in
+      try? await Self.runOffMainCancellable {
+        try c.listMembers(conversationId: conversationId)
+      }
+    }
+  }
+
+  /// Resolves member DIDs for `rows`, reusing `memberCache` entries whose
+  /// `(groupID, epoch, generation)` matches and batch-fetching uncached rows concurrently.
+  public func cachedOrFetchMembers(
+    for rows: [ConversationRow],
+    maxConcurrentReads: Int = MLSClientCoordinator.defaultBatchReadConcurrency
+  ) async -> [String: [String]] {
+    guard !rows.isEmpty, !Task.isCancelled else { return [:] }
+    var resolved: [String: [String]] = [:]
+    resolved.reserveCapacity(rows.count)
+    var uncachedRows: [ConversationRow] = []
+
+    for row in rows {
+      let version = MLSConversationMemberCache.MemberVersion(row: row)
+      if let cached = memberCache.members(for: row.conversationId, version: version) {
+        resolved[row.conversationId] = cached
+      } else {
+        uncachedRows.append(row)
+      }
+    }
+
+    guard !uncachedRows.isEmpty, !Task.isCancelled else {
+      return resolved
+    }
+
+    let fetched = await listMembersBatch(
+      conversationIds: uncachedRows.map(\.conversationId),
+      maxConcurrentReads: maxConcurrentReads
+    )
+    guard !Task.isCancelled else { return resolved }
+
+    for row in uncachedRows {
+      if let members = fetched[row.conversationId] {
+        memberCache.setMembers(
+          members,
+          for: row.conversationId,
+          version: MLSConversationMemberCache.MemberVersion(row: row)
+        )
+        resolved[row.conversationId] = members
+      }
+    }
+    return resolved
   }
 
   @discardableResult
@@ -1482,6 +1602,26 @@ public final class MLSClientCoordinator {
     let c = client
     return try await runOffMain {
       try c.listMessages(conversationId: conversationId, beforeSeq: beforeSeq, limit: limit)
+    }
+  }
+
+  /// Fetches `listMessages(conversationId:beforeSeq:limit:)` for each unique conversation ID
+  /// concurrently off `@MainActor` on `ffiDispatchQueue`, capped at `maxConcurrentReads` workers.
+  public func listMessagesBatch(
+    conversationIds: [String],
+    beforeSeq: Int64? = nil,
+    limit: UInt32 = 100,
+    maxConcurrentReads: Int = MLSClientCoordinator.defaultBatchReadConcurrency
+  ) async -> [String: [MessageRow]] {
+    guard !conversationIds.isEmpty, !Task.isCancelled else { return [:] }
+    let c = client
+    return await Self.runBoundedBatch(
+      keys: conversationIds,
+      maxConcurrent: maxConcurrentReads
+    ) { conversationId in
+      try? await Self.runOffMainCancellable {
+        try c.listMessages(conversationId: conversationId, beforeSeq: beforeSeq, limit: limit)
+      }
     }
   }
 
@@ -2429,6 +2569,8 @@ public final class MLSClientCoordinator {
   }
 
   public func signOutAndWipe() async throws {
+    memberCache.clear()
+    onCloseCallback?()
     stopRealtimeStream()
     keyPackageReplenisher.reset()
     outboxDrainCoalescer.setSuspended(true)
@@ -2443,6 +2585,8 @@ public final class MLSClientCoordinator {
   }
 
   public func close() async {
+    memberCache.clear()
+    onCloseCallback?()
     stopRealtimeStream()
     keyPackageReplenisher.reset()
     outboxDrainCoalescer.setSuspended(true)
@@ -2523,9 +2667,10 @@ public final class MLSClientCoordinator {
     }
   }
 
-  fileprivate func recordPlatformChanges(_ events: [PlatformChangeEvent]) {
+  internal func recordPlatformChanges(_ events: [PlatformChangeEvent]) {
     guard !events.isEmpty else { return }
     for event in events {
+      memberCache.handlePlatformChange(event)
       lastChangeEvent = event
       onChangeCallback?(event)
     }
@@ -2549,6 +2694,43 @@ public final class MLSClientCoordinator {
         continuation.resume(with: Result { try operation() })
       }
     }
+  }
+
+  nonisolated private static func runOffMainCancellable<T: Sendable>(
+    _ operation: @escaping @Sendable () throws -> T
+  ) async throws -> T {
+    try Task.checkCancellation()
+    let flag = BatchCancellationFlag()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        Self.ffiDispatchQueue.async {
+          if flag.isCancelled {
+            continuation.resume(throwing: CancellationError())
+            return
+          }
+          continuation.resume(with: Result { try operation() })
+        }
+      }
+    } onCancel: {
+      flag.cancel()
+    }
+  }
+}
+
+private final class BatchCancellationFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+
+  func cancel() {
+    lock.lock()
+    cancelled = true
+    lock.unlock()
+  }
+
+  var isCancelled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return cancelled
   }
 }
 
