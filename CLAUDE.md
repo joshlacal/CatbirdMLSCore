@@ -15,7 +15,7 @@ Release status (2026-12-10): `v1.5.42` is the published release-qualified Apple 
 DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration
 DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration --filter AppGroupAndKeychainInvariantsTests
 
-# Plain SwiftPM also uses the siblings and a marker-verified local framework (no verification or provenance)
+# Plain SwiftPM checks the selected framework. Use the wrapper above to record the sibling graph.
 swift build
 swift test
 
@@ -74,7 +74,7 @@ Never boot or touch the `iPhone 18 Pro Max` simulator (`51D953A5-461C-42C0-A947-
 3. Regenerate and verify `DevelopmentIntegration/spaces-apple-artifact-manifest.json` (commands in [DevelopmentIntegration/README.md](DevelopmentIntegration/README.md)).
 4. Run the tests through `DevelopmentIntegration/run-local.sh`.
 
-`Package.swift` selects the FFI in this order: `CATBIRD_MLS_FFI_PATH` (must name a marker-verified local or simulator framework, otherwise evaluation stops), then a marker-verified `Sources/CatbirdMLSFFI.xcframework`, then a marker-verified `Sources/CatbirdMLSFFISimulator.xcframework`, then the public `v1.5.37` release. `CATBIRD_MLS_LOCAL_INTEGRATION=0` skips the sibling packages and the automatic local-framework selection. The `v1.5.37` binary matches the checked-in interface (`Scripts/ffi-release-inputs.json` records its generated Swift hash and source commits, and `Package.swift` checks them). Any interface change needs a new immutable release built with it, because UniFFI checksums include callback metadata. Publishing is a release gate that needs Josh's approval.
+`Package.swift` selects the FFI in this order: `CATBIRD_MLS_FFI_PATH` (must name a marker-verified local or simulator framework, otherwise evaluation stops), then a marker-verified `Sources/CatbirdMLSFFI.xcframework`, then a marker-verified `Sources/CatbirdMLSFFISimulator.xcframework`, then the published binary pinned in `Scripts/ffi-release-inputs.json`. `CATBIRD_MLS_LOCAL_INTEGRATION=0` skips the sibling packages and the automatic local-framework selection. The `v1.5.37` binary matches the checked-in interface (`Scripts/ffi-release-inputs.json` records its generated Swift hash and source commits, and `Package.swift` checks them). Any interface change needs a new immutable release built with it, because UniFFI checksums include callback metadata. Publishing is a release gate that needs Josh's approval.
 
 Frameworks from `rebuild-ffi.sh` are built without `catbird-mls`'s `sim` feature: `buggify!` compiles to `false`, planted bugs never activate, and SQLite runs on its default VFS. The deterministic seams fall back to the system clock and OS entropy.
 

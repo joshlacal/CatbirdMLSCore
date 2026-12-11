@@ -1,8 +1,8 @@
 # CatbirdMLSCore
 
-Thin Swift package over the Rust `catbird-mls` SDK, shared by the Catbird app and its Notification Service Extension (NSE). Rust owns MLS state, SQLCipher storage, sync and Labyrinth backup. This package supplies the Apple side: Keychain storage, App Group paths, the Petrel-backed network transport, NSE push processing and Darwin wake-ups. There is no GRDB layer.
+CatbirdMLSCore connects Apple apps and their Notification Service Extensions (NSEs) to the Rust client for Messaging Layer Security (MLS). Rust manages group state, the SQLCipher database, sync and Labyrinth history backup. The Swift package supplies Keychain access, shared App Group paths, Petrel network transport and push processing.
 
-> **Release status (`v1.5.29`, 2026-12-03).** `main` ships the release-qualified `v1.5.29` Apple `CatbirdMLSFFI.xcframework` built across the 4-shard macOS CI matrix and verified by `DevelopmentIntegration/spaces-apple-artifact-manifest.json`. It includes OpenMLS `0.10.0-rc.1` hybrid post-quantum suite `0x0010` (`MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`), Labyrinth Space history backup & guided recovery (`#39`), named-account logout pin alignment (`#41`), and encrypted group invite-link & join-request APIs (`createInviteLink`, `listInviteLinks`, `previewInviteLink`, `redeemInviteLink`, `revokeInviteLink`, `resolveJoinRequest`, `withdrawJoinRequest`, `listJoinRequests`, `listOwnJoinRequests` in `#42`).
+The package supports iOS 18 and macOS 15 or later. Build with Xcode 27 and Swift 6.4 for the pinned Petrel dependencies. The package manifest selects the Apple binary, and its release receipt records the archive checksum, generated Swift interface and exact Rust revisions. [Package manifest](Package.swift) · [Release receipt](Scripts/ffi-release-inputs.json) · [Release notes](RELEASE_NOTES.md)
 
 ## Documentation
 
@@ -34,23 +34,23 @@ Spaces-backed chat needs the OAuth scopes in `MLSAppGroupStorage.requiredSpacesS
 
 ## Building
 
-`Package.swift` uses the sibling `Petrel` and `PetrelCatbird` checkouts when they exist and selects `Sources/CatbirdMLSFFI.xcframework` when its protocol marker is valid. Set `CATBIRD_MLS_LOCAL_INTEGRATION=0` to resolve the pinned remote Swift packages and the published `v1.5.29` XCFramework release verified against `Sources/CatbirdMLS/CatbirdMLS.swift` and `DevelopmentIntegration/spaces-apple-artifact-manifest.json`.
+From the package root, build with the published framework and pinned remote Swift dependencies.
 
 ```sh
-# Rebuild from sibling catbird-mls, catbird-atproto and Labyrinth sources (all Apple targets)
-CMAKE_POLICY_VERSION_MINIMUM=3.5 Scripts/rebuild-ffi.sh
+unset CATBIRD_MLS_FFI_PATH
+CATBIRD_MLS_LOCAL_INTEGRATION=0 swift build
+```
 
-# Check the build receipt against the current sources and framework
-python3 Scripts/apple-artifact-manifest.py verify DevelopmentIntegration/spaces-apple-artifact-manifest.json
+For development against local source, place the Petrel and PetrelCatbird repositories beside this package. SwiftPM uses both siblings when available. A local framework must match its recorded source selection, generated Swift interface and library hashes.
 
-# Build and test against the exact siblings (verifies the dependency graph and writes provenance)
+If you changed the Rust code, rebuild the framework, generate its full artifact manifest, and verify the manifest before running the sibling tests. The integration guide gives the commands and explains how to select a simulator-only framework. [Build and verify local artifacts](DevelopmentIntegration/README.md)
+
+With the matching inputs in place, run the package tests through the wrapper. It checks the dependency graph and records the revisions used for the run.
+
+```sh
 DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration
 ```
 
-Receipt generation, the simulator-only framework and provenance rules: [DevelopmentIntegration/README.md](DevelopmentIntegration/README.md). Publishing a new release binary is a release gate that needs Josh's approval.
-
-Never boot or touch the `iPhone 18 Pro Max` simulator (`51D953A5-461C-42C0-A947-C13930EE1BE2`); use `iPhone 17 Pro` or a scratch simulator.
-
 ## License
 
-MIT
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE).
