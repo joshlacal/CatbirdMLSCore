@@ -1,0 +1,133 @@
+name: CI
+
+# Pull-request checks for CatbirdMLSCore, split so the macOS runner (scarce,
+# shared queue) does only what needs Xcode:
+#   python-scripts (ubuntu): the Linux-compatible tooling tests and a check
+#     that every workflow action is pinned to a commit SHA.
+#   swift (xcode-27): Swift tests against the published FFI release, the one
+#     macOS-only Python test, and SwiftLint/SwiftFormat against baselines.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python-scripts:
+    name: Python scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Show tools the tests shell out to
+        run: |
+          set -euo pipefail
+          python3 --version
+          git --version
+          cargo --version
+
+      - name: Run the Linux-compatible tooling tests
+        # test_package_ffi_selection.py evaluates Package.swift with swift and
+        # CryptoKit, so it runs in the macOS job instead.
+        shell: python3 {0}
+        run: |
+          import sys
+          import unittest
+
+          MACOS_ONLY = "test_package_ffi_selection."
+
+          def tests(suite):
+              for item in suite:
+                  if isinstance(item, unittest.TestSuite):
+                      yield from tests(item)
+                  else:
+                      yield item
+
+          discovered = unittest.defaultTestLoader.discover("Scripts/tests", pattern="test_*.py")
+          selected = unittest.TestSuite(t for t in tests(discovered) if not t.id().startswith(MACOS_ONLY))
+          print(f"Running {selected.countTestCases()} Linux-compatible tests")
+          result = unittest.TextTestRunner(verbosity=2).run(selected)
+          sys.exit(0 if result.wasSuccessful() and result.testsRun > 0 else 1)
+
+      - name: Require SHA-pinned actions
+        run: |
+          set -euo pipefail
+          unpinned="$(grep -nE '^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[^.[:space:]][^@[:space:]]*@' .github/workflows/*.yml \
+            | grep -vE 'uses:[[:space:]]*[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)"
+          if [[ -n "$unpinned" ]]; then
+            echo "Pin these actions to a full commit SHA (add the version as a comment):" >&2
+            echo "$unpinned" >&2
+            exit 1
+          fi
+          echo "Every action is pinned to a commit SHA"
+
+  swift:
+    name: Swift tests and lint
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      # Petrel requires Swift tools 6.4, which ships with Xcode 27.
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      CATBIRD_MLS_LOCAL_INTEGRATION: "0"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun swift --version
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: mlscore-swift-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Scripts/ffi-release-inputs.json', 'Sources/**', 'Tests/**') }}
+          restore-keys: |
+            mlscore-swift-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run Swift tests
+        run: Scripts/ci-swift-test.sh "$RUNNER_TEMP/swift-test.log"
+
+      - name: Run the macOS-only tooling test
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s Scripts/tests -p 'test_package_ffi_selection.py' -v
+
+      - name: Install SwiftLint and SwiftFormat if missing
+        run: |
+          set -euo pipefail
+          command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
+          command -v swiftformat >/dev/null 2>&1 || brew install swiftformat
+          swiftlint version
+          swiftformat --version
+
+      - name: SwiftLint (new violations fail; existing ones are in the baseline)
+        run: swiftlint lint --quiet --strict --baseline .swiftlint-baseline.json
+
+      - name: SwiftFormat (files listed in .swiftformat --exclude are grandfathered)
+        run: swiftformat Sources Tests --lint
+
+      - name: Preserve the Swift test log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: swift-test-log
+          path: ${{ runner.temp }}/swift-test.log
+          if-no-files-found: ignore

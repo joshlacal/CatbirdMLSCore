@@ -11,7 +11,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Test artifact verification guards
         run: python3 -m unittest discover -s Scripts/tests -p 'test_ffi*.py' -v
       - name: Retrieve the reviewed completed run artifact
@@ -25,7 +25,7 @@ jobs:
       - name: Verify the original binary and all provenance
         run: python3 Scripts/ffi-artifacts.py verify
       - name: Upload small release metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ffi-release-metadata
           path: .build/ffi-artifact-work/metadata/
