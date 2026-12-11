@@ -1421,6 +1421,7 @@ public final class MLSClientCoordinator {
       #endif
       realtimeStream = MLSRealtimeStreamController(
         allowLoopbackPlaintext: allowLoopback,
+        addressPolicyExemptHosts: petrelTransport?.firstPartyHosts ?? [],
         prepareTicket: {
           try await withCheckedThrowingContinuation { continuation in
             Self.ffiDispatchQueue.async {

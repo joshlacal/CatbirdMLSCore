@@ -53,6 +53,9 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   /// account, such a request is refused before any credential is minted.
   private let boundAccountDid: String?
   private let homeDsEndpoint: URL?
+  /// The configured home DS hostname, exempt from the resolved-DNS and connected-peer checks
+  /// (`MLSAddressPolicyExemption`). Built only from `homeDsEndpoint` as the app passes it.
+  let firstPartyHosts: Set<String>
   private let homeDsDid: String
   private let ownPdsEndpoint: URL?
   private let boundedSession: MLSBoundedURLSession
@@ -83,6 +86,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     self.atProtoClient = atProtoClient
     self.boundAccountDid = boundAccountDid
     self.homeDsEndpoint = homeDsEndpoint
+    self.firstPartyHosts = MLSAddressPolicyExemption.hosts(forFirstPartyOrigin: homeDsEndpoint)
     self.homeDsDid = Self.stripDidFragment(homeDsDid)
     self.ownPdsEndpoint = ownPdsEndpoint
     self.boundedSession = .shared
@@ -110,6 +114,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     self.atProtoClient = atProtoClient
     self.boundAccountDid = boundAccountDid
     self.homeDsEndpoint = homeDsEndpoint
+    self.firstPartyHosts = MLSAddressPolicyExemption.hosts(forFirstPartyOrigin: homeDsEndpoint)
     self.homeDsDid = Self.stripDidFragment(homeDsDid)
     self.ownPdsEndpoint = ownPdsEndpoint
     self.boundedSession = boundedSession
@@ -480,7 +485,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       let (data, http) = try self.boundedSession.performSync(
         for: direct,
         maxBytes: Self.maxHttpResponseBytes,
-        timeoutSeconds: 25.0
+        timeoutSeconds: 25.0,
+        exemptHosts: self.firstPartyHosts
       )
       return Self.makePlatformHttpResponse(data: data, http: http)
     }
@@ -596,7 +602,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
         let (data, http) = try self.boundedSession.performSync(
           for: authedRequest,
           maxBytes: Self.maxHttpResponseBytes,
-          timeoutSeconds: 25.0
+          timeoutSeconds: 25.0,
+          exemptHosts: self.firstPartyHosts
         )
         if replenishSendWarmup, http.statusCode < 400 {
           _ = self.ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID, ifGeneration: generation)
@@ -626,7 +633,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     let (data, http) = try self.boundedSession.performSync(
       for: urlRequest,
       maxBytes: Self.maxHttpResponseBytes,
-      timeoutSeconds: 25.0
+      timeoutSeconds: 25.0,
+      exemptHosts: self.firstPartyHosts
     )
     return Self.makePlatformHttpResponse(data: data, http: http)
   }
@@ -638,6 +646,11 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       }
       if !self.allowLoopbackForTesting {
         try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(baseURL)
+        // The configured home DS is exempt; a value Rust supplies that equals it by name is
+        // the same server. Any other host is resolved and checked (MLSWebSocketAddressGuard).
+        if MLSWebSocketAddressGuard.isActive {
+          try MLSWebSocketAddressGuard.validate(baseURL, exemptHosts: self.firstPartyHosts)
+        }
       }
 
       var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
@@ -664,16 +677,20 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
         guard fixture.permits(baseURL) else { throw URLError(.unsupportedURL) }
         session = try fixture.makeSession()
       } else {
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: config, delegate: self.webSocketDelegate(), delegateQueue: nil)
       }
       #else
-      session = URLSession(configuration: config)
+      session = URLSession(configuration: config, delegate: self.webSocketDelegate(), delegateQueue: nil)
       #endif
       let task = session.webSocketTask(with: wsURL)
       self.webSocketSession = session
       self.webSocketTask = task
       task.resume()
     }
+  }
+
+  private func webSocketDelegate() -> MLSWebSocketSessionDelegate {
+    MLSWebSocketSessionDelegate(exemptHosts: self.firstPartyHosts)
   }
 
   public func disconnectRealtimeStream() throws {
@@ -743,7 +760,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
         let (data, http) = try self.boundedSession.performSync(
           for: req,
           maxBytes: MLSBoundedURLSession.labyrinthMaxBytes,
-          timeoutSeconds: 1.6
+          timeoutSeconds: 1.6,
+          exemptHosts: self.firstPartyHosts
         )
         guard (200..<300).contains(http.statusCode) else {
           throw CatbirdMLS.MlsError.Internal(message: "Push getEntries returned HTTP \(http.statusCode)")
@@ -1214,6 +1232,12 @@ public final class MLSAPIClient: @unchecked Sendable {
     self.environment = environment
   }
 
+  /// The app-configured DS hostname (`environment.endpointURL`), exempt from the
+  /// resolved-DNS and connected-peer checks.
+  private var firstPartyHosts: Set<String> {
+    MLSAddressPolicyExemption.hosts(forFirstPartyOrigin: environment.endpointURL)
+  }
+
   public func authenticatedUserDID() async -> String? {
     try? await client.getDid()
   }
@@ -1252,7 +1276,8 @@ public final class MLSAPIClient: @unchecked Sendable {
 
     let (data, http) = try await MLSBoundedURLSession.shared.data(
       for: req,
-      maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes
+      maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes,
+      exemptHosts: firstPartyHosts
     )
     guard (200..<300).contains(http.statusCode) else {
       throw CatbirdMLS.MlsError.Internal(message: "registerPushGateway failed with HTTP \(http.statusCode)")
@@ -1287,7 +1312,8 @@ public final class MLSAPIClient: @unchecked Sendable {
 
     let (data, http) = try await MLSBoundedURLSession.shared.data(
       for: req,
-      maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes
+      maxBytes: MLSBoundedURLSession.pdsRecordMaxBytes,
+      exemptHosts: firstPartyHosts
     )
     guard (200..<300).contains(http.statusCode) else {
       throw CatbirdMLS.MlsError.Internal(message: "getOwnDevices failed with HTTP \(http.statusCode)")
