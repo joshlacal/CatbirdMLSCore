@@ -7,6 +7,45 @@ import Petrel
 #endif
 import PetrelCatbird
 
+/// Short-lived, single-use pre-authorized capability for erasing server-side Labyrinth/MLS
+/// backups after `com.atproto.server.deleteAccount` confirms permanent account deletion.
+///
+/// Obtained while the account's OAuth session is live, persisted only in the local Keychain if
+/// post-deletion redemption must be retried on next launch, and never logged in plaintext.
+public struct MLSHostedAccountErasureCapability: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+  public let id: UUID
+  public let accountDid: String
+  public let homeDsEndpoint: URL
+  public let homeDsDid: String
+  public let authorizationToken: String
+  public let issuedAt: Date
+  public let expiresAt: Date
+
+  public init(
+    id: UUID = UUID(),
+    accountDid: String,
+    homeDsEndpoint: URL,
+    homeDsDid: String,
+    authorizationToken: String,
+    issuedAt: Date = Date(),
+    expiresAt: Date
+  ) {
+    self.id = id
+    self.accountDid = accountDid
+    self.homeDsEndpoint = homeDsEndpoint
+    self.homeDsDid = homeDsDid
+    self.authorizationToken = authorizationToken
+    self.issuedAt = issuedAt
+    self.expiresAt = expiresAt
+  }
+
+  public var description: String {
+    "MLSHostedAccountErasureCapability(id: \(id.uuidString), homeDsDid: \(homeDsDid), expiresAt: \(expiresAt.timeIntervalSince1970), authorizationToken: <redacted>)"
+  }
+
+  public var debugDescription: String { description }
+}
+
 /// Thin network transport implementing `PlatformTransport` and `PushFetchTransport` (`Spec §6.3`, `D1`, `Gate 7`, `A-3`, `A-5`, `I10`).
 ///
 /// Preserves `Atproto-Space-Mac` and `Atproto-Space-Credential` headers verbatim across FFI,
@@ -14,6 +53,7 @@ import PetrelCatbird
 public final class PetrelPlatformTransport: PlatformTransport, PushFetchTransport, @unchecked Sendable {
   public static let maxHttpResponseBytes = 16 * 1024 * 1024
   public static let sendMessageNSID = "blue.catbird.chat.sendMessage"
+  public static let deleteAccountDataNSID = "blue.catbird.labyrinth.deleteAccountData"
   /// Maximum age (`38s`, strictly `< 40s`) for a single-use pre-warmed `sendMessage` service-auth
   /// token (`WP-4`). Leaves `>20s` clock-skew/transit margin inside a standard `60s` PDS `exp`.
   public static let maxPrewarmedServiceAuthAgeNanoseconds: UInt64 = 38_000_000_000
@@ -69,6 +109,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   private var inFlightWarmTasks: [String: Task<Bool, Never>] = [:]
   private var prewarmGeneration: UInt64 = 0
   private var cachedPersonalSpaceRoute: CachedPersonalSpaceRoute?
+  private var stagedHostedErasureCapability: MLSHostedAccountErasureCapability?
 
   public init(
     atProtoClient: ATProtoClient? = nil,
@@ -345,7 +386,171 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     return slot.token
   }
 
-  private func mintServiceAuthToken(aud: String, nsid: String) async throws -> (accountDid: String, token: String) {
+  /// Obtains a short-lived, single-use erasure capability for `blue.catbird.labyrinth.deleteAccountData`
+  /// while the account's OAuth session is live, staging it for post-deletion redemption without
+  /// modifying any remote or local chat data.
+  internal func obtainHostedAccountErasureCapability(
+    for accountDid: String,
+    ttlSeconds: Int = 300
+  ) async throws -> MLSHostedAccountErasureCapability {
+    guard let endpoint = homeDsEndpoint else {
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Missing home delivery service endpoint")
+    }
+    if !allowLoopbackForTesting && httpOverride == nil {
+      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(endpoint)
+    }
+    let canonicalDid = try MLSAppGroupStorage.canonicalizeAccountDid(accountDid)
+    if let boundAccountDid {
+      try Self.requireBoundAccount(active: canonicalDid, bound: boundAccountDid)
+    }
+    let issuedAt = Date()
+    let clampedTTL = max(60, min(ttlSeconds, 900))
+    let expiresAt = issuedAt.addingTimeInterval(TimeInterval(clampedTTL))
+    let token: String
+    if atProtoClient != nil || serviceAuthMinter != nil {
+      token = try await mintServiceAuthToken(
+        aud: homeDsDid,
+        nsid: Self.deleteAccountDataNSID,
+        exp: Int(expiresAt.timeIntervalSince1970)
+      ).token
+    } else if httpOverride != nil {
+      token = ""
+    } else {
+      throw NetworkError.authenticationRequired
+    }
+
+    let capability = MLSHostedAccountErasureCapability(
+      accountDid: canonicalDid,
+      homeDsEndpoint: endpoint,
+      homeDsDid: homeDsDid,
+      authorizationToken: token,
+      issuedAt: issuedAt,
+      expiresAt: expiresAt
+    )
+    lock.withLock {
+      stagedHostedErasureCapability = capability
+    }
+    return capability
+  }
+
+  /// Stages an already-obtained erasure capability for single-use redemption on this transport.
+  internal func stageHostedAccountErasureCapability(_ capability: MLSHostedAccountErasureCapability) {
+    lock.withLock {
+      stagedHostedErasureCapability = capability
+    }
+  }
+
+  /// Discards an unused erasure capability without modifying any remote or local chat data.
+  internal func revokeHostedAccountErasureCapability(_ capability: MLSHostedAccountErasureCapability) {
+    lock.withLock {
+      if stagedHostedErasureCapability?.id == capability.id {
+        stagedHostedErasureCapability = nil
+      }
+    }
+  }
+
+  private func popStagedHostedErasureToken(
+    expectedAccountDid: String?,
+    expectedAud: String
+  ) -> String? {
+    lock.lock()
+    guard let staged = stagedHostedErasureCapability else {
+      lock.unlock()
+      return nil
+    }
+    stagedHostedErasureCapability = nil
+    lock.unlock()
+
+    guard !staged.authorizationToken.isEmpty,
+          staged.homeDsDid == expectedAud,
+          expectedAccountDid == nil || Self.isSameCanonicalDid(staged.accountDid, expectedAccountDid!)
+    else {
+      return nil
+    }
+    return staged.authorizationToken
+  }
+
+  /// Redeems a persisted post-deletion erasure capability directly against the Labyrinth delivery
+  /// service after the hosted PDS account has been deleted and OAuth credentials are no longer live.
+  public static func redeemHostedAccountErasureCapability(
+    _ capability: MLSHostedAccountErasureCapability,
+    session: URLSession? = nil,
+    allowLoopbackForTesting: Bool = false
+  ) async throws {
+    if !allowLoopbackForTesting {
+      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(capability.homeDsEndpoint)
+    }
+    var components = URLComponents(url: capability.homeDsEndpoint, resolvingAgainstBaseURL: false)
+    components?.path = "/xrpc/\(deleteAccountDataNSID)"
+    guard let url = components?.url else {
+      throw CatbirdMLS.MlsError.InvalidInput(message: "Invalid erasure capability endpoint URL")
+    }
+
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("1", forHTTPHeaderField: "Catbird-Require-Erasure-Completion")
+    if !capability.authorizationToken.isEmpty {
+      request.setValue("Bearer \(capability.authorizationToken)", forHTTPHeaderField: "Authorization")
+    }
+    request.httpBody = Data("{}".utf8)
+
+    let data: Data
+    let http: HTTPURLResponse
+    if let session {
+      let (respData, response) = try await session.data(for: request)
+      guard let httpResp = response as? HTTPURLResponse else {
+        throw CatbirdMLS.MlsError.Internal(message: "Missing HTTP response when redeeming erasure capability")
+      }
+      data = respData
+      http = httpResp
+    } else {
+      let config = URLSessionConfiguration.ephemeral
+      config.httpCookieStorage = nil
+      config.httpShouldSetCookies = false
+      config.urlCredentialStorage = nil
+      config.urlCache = nil
+      config.requestCachePolicy = .reloadIgnoringLocalCacheData
+      let ephemeral = URLSession(configuration: config)
+      defer { ephemeral.finishTasksAndInvalidate() }
+      let (respData, response) = try await ephemeral.data(for: request)
+      guard let httpResp = response as? HTTPURLResponse else {
+        throw CatbirdMLS.MlsError.Internal(message: "Missing HTTP response when redeeming erasure capability")
+      }
+      data = respData
+      http = httpResp
+    }
+
+    // 404/410 indicates the delivery service no longer holds data for this account.
+    if http.statusCode == 404 || http.statusCode == 410 {
+      return
+    }
+
+    let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    if http.statusCode == 200 {
+      if (json["erasureCompletion"] as? String) == "confirmed" {
+        return
+      }
+      throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasureUnverified")
+    }
+    if http.statusCode == 202 {
+      throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasurePending")
+    }
+    if let errorCode = json["error"] as? String {
+      if errorCode.contains("PeerErasurePending") {
+        throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasurePending")
+      }
+      if errorCode.contains("PeerErasureUnverified") {
+        throw CatbirdMLS.MlsError.InvalidState(message: "PeerErasureUnverified")
+      }
+    }
+    throw CatbirdMLS.MlsError.Internal(
+      message: "Hosted account erasure capability redemption failed with HTTP \(http.statusCode)"
+    )
+  }
+
+  private func mintServiceAuthToken(aud: String, nsid: String, exp: Int? = nil) async throws -> (accountDid: String, token: String) {
     if let serviceAuthMinter {
       let minted = try await serviceAuthMinter(aud, nsid)
       do {
@@ -373,7 +578,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     let (code, authOut) = try await atProtoClient.com.atproto.server.getServiceAuth(
       input: .init(
         aud: aud,
-        exp: nil,
+        exp: exp,
         lxm: parsedNsid
       )
     )
@@ -545,6 +750,12 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
             } else {
               token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
             }
+          } else if nsid == Self.deleteAccountDataNSID,
+                    let stagedToken = self.popStagedHostedErasureToken(
+                      expectedAccountDid: boundAccountDid,
+                      expectedAud: configuredHomeDsDid
+                    ) {
+            token = stagedToken
           } else {
             token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
           }

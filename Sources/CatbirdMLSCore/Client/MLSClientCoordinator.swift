@@ -2091,6 +2091,61 @@ public final class MLSClientCoordinator {
     }
   }
 
+  /// Obtains a short-lived, single-use erasure capability from the Labyrinth delivery service
+  /// while the account's OAuth session is still live, without modifying any remote or local chat data.
+  public func obtainHostedAccountErasureCapability(
+    ttlSeconds: Int = 300
+  ) async throws -> MLSHostedAccountErasureCapability {
+    if isHandleClosed {
+      try await resumeFromBackground()
+    }
+    guard try await !isDevicePendingApproval() else {
+      throw CatbirdMLS.MlsError.PendingDeviceAccess(
+        message: "Device is pending approval and cannot authorize account erasure"
+      )
+    }
+    guard let petrelTransport else {
+      throw CatbirdMLS.MlsError.InvalidState(
+        message: "No delivery service transport available to obtain erasure capability"
+      )
+    }
+    return try await petrelTransport.obtainHostedAccountErasureCapability(
+      for: accountDid,
+      ttlSeconds: ttlSeconds
+    )
+  }
+
+  /// Discards an unused pre-authorized erasure capability without modifying remote or local chat data.
+  public func revokeHostedAccountErasureCapability(_ capability: MLSHostedAccountErasureCapability) {
+    petrelTransport?.revokeHostedAccountErasureCapability(capability)
+  }
+
+  /// Redeems a pre-authorized erasure capability after `com.atproto.server.deleteAccount` succeeds,
+  /// requiring confirmation from every participating delivery service.
+  public func redeemHostedAccountErasureCapability(
+    _ capability: MLSHostedAccountErasureCapability
+  ) async throws {
+    petrelTransport?.stageHostedAccountErasureCapability(capability)
+    let c = client
+    try await runOffMain {
+      try c.deleteAccountDataForHostedAccount()
+    }
+  }
+
+  /// Redeems a persisted post-deletion erasure capability on a subsequent launch when the original
+  /// coordinator and OAuth session are no longer active.
+  nonisolated public static func redeemPendingHostedAccountErasureCapability(
+    _ capability: MLSHostedAccountErasureCapability,
+    session: URLSession? = nil,
+    allowLoopbackForTesting: Bool = false
+  ) async throws {
+    try await PetrelPlatformTransport.redeemHostedAccountErasureCapability(
+      capability,
+      session: session,
+      allowLoopbackForTesting: allowLoopbackForTesting
+    )
+  }
+
   public func startOtcPairing(sixDigitCode: String) async throws -> OtcInitiatedSession {
     let c = client
     return try await runOffMain {
