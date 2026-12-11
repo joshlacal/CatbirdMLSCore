@@ -16,6 +16,7 @@ enum MLSOutboundHTTPValidator {
     case fragmentNotAllowed
     case disallowedPort(Int)
     case disallowedHost(String)
+    case unresolvableHost(String)
     case malformedEndpoint
     case disallowedNSID(String)
     case malformedQuery
@@ -34,6 +35,8 @@ enum MLSOutboundHTTPValidator {
         return "Service endpoint uses disallowed port \(port)"
       case .disallowedHost(let host):
         return "Service endpoint host '\(host)' is not a permitted public address"
+      case .unresolvableHost(let host):
+        return "Service endpoint host '\(host)' could not be resolved"
       case .malformedEndpoint:
         return "Service endpoint URL is malformed"
       case .disallowedNSID(let nsid):
@@ -152,7 +155,6 @@ enum MLSOutboundHTTPValidator {
   }
 
   private static let cacheLock = NSLock()
-  nonisolated(unsafe) private static var validatedPublicHosts: Set<String> = []
   nonisolated(unsafe) private static var validatedStandardNSIDs: [String: NSID] = [:]
 
   static func cachedOrParsedNSID(_ nsid: String) throws -> NSID {
@@ -236,13 +238,6 @@ enum MLSOutboundHTTPValidator {
       throw ValidationError.missingHost
     }
 
-    cacheLock.lock()
-    let alreadyValidatedHost = validatedPublicHosts.contains(rawHost)
-    cacheLock.unlock()
-    if alreadyValidatedHost {
-      return
-    }
-
     var host = rawHost.lowercased()
     if host.hasPrefix("[") && host.hasSuffix("]") {
       host = String(host.dropFirst().dropLast())
@@ -274,17 +269,30 @@ enum MLSOutboundHTTPValidator {
       throw ValidationError.disallowedHost(rawHost)
     }
 
-    if normalizedHost == "localhost"
-      || normalizedHost.hasSuffix(".localhost")
-      || normalizedHost == "local"
-      || normalizedHost.hasSuffix(".local")
-      || normalizedHost == "internal"
-      || normalizedHost.hasSuffix(".internal")
-      || normalizedHost == "localdomain"
-      || normalizedHost.hasSuffix(".localdomain")
-      || normalizedHost == "home.arpa"
-      || normalizedHost.hasSuffix(".home.arpa")
-    {
+    let blockedLocalHosts: Set<String> = [
+      "localhost",
+      "local",
+      "internal",
+      "intranet",
+      "lan",
+      "home",
+      "corp",
+      "localdomain",
+      "home.arpa"
+    ]
+    let blockedLocalSuffixes = [
+      ".localhost",
+      ".local",
+      ".internal",
+      ".intranet",
+      ".lan",
+      ".home",
+      ".corp",
+      ".localdomain",
+      ".home.arpa"
+    ]
+    if blockedLocalHosts.contains(normalizedHost)
+      || blockedLocalSuffixes.contains(where: { normalizedHost.hasSuffix($0) }) {
       throw ValidationError.disallowedHost(rawHost)
     }
 
@@ -304,6 +312,10 @@ enum MLSOutboundHTTPValidator {
     }
 
     let labels = normalizedHost.split(separator: ".", omittingEmptySubsequences: false)
+    // Reject single-label hostnames that resolve through local search domains.
+    guard labels.count >= 2 else {
+      throw ValidationError.disallowedHost(rawHost)
+    }
     if let tld = labels.last,
        tld.allSatisfy({ $0.isASCII && $0.isNumber }) || tld.hasPrefix("0x")
     {
@@ -323,13 +335,6 @@ enum MLSOutboundHTTPValidator {
         throw ValidationError.disallowedHost(rawHost)
       }
     }
-
-    cacheLock.lock()
-    if validatedPublicHosts.count >= 256 {
-      validatedPublicHosts.removeAll(keepingCapacity: true)
-    }
-    validatedPublicHosts.insert(rawHost)
-    cacheLock.unlock()
   }
 
   static func isValidPublicHTTPSServiceEndpoint(_ url: URL) -> Bool {
@@ -387,6 +392,277 @@ enum MLSOutboundHTTPValidator {
     // ff00::/8 multicast
     if bytes[0] == 0xFF { return false }
     return true
+  }
+
+  /// Parses an IP literal string (such as `URLSessionTaskTransactionMetrics.remoteAddress`,
+  /// possibly with a `%zone` suffix) and returns `true` only if it is a public unicast IPv4
+  /// or IPv6 address. Unparseable strings return `false`.
+  static func isPublicUnicastAddressString(_ address: String) -> Bool {
+    var host = address.split(separator: "%", maxSplits: 1).first.map(String.init) ?? address
+    if host.hasPrefix("[") && host.hasSuffix("]") {
+      host = String(host.dropFirst().dropLast())
+    }
+    guard !host.isEmpty else { return false }
+
+    var addr6 = in6_addr()
+    if host.withCString({ inet_pton(AF_INET6, $0, &addr6) }) == 1 {
+      let bytes = withUnsafeBytes(of: addr6) { Array($0) }
+      return isPublicUnicastIPv6(bytes)
+    }
+
+    var addr4 = in_addr()
+    if host.withCString({ inet_pton(AF_INET, $0, &addr4) }) == 1 {
+      let hostOrder = UInt32(bigEndian: addr4.s_addr)
+      return isPublicUnicastIPv4(hostOrder)
+    }
+
+    return false
+  }
+
+  enum ResolvedAddress: Equatable, Sendable {
+    /// IPv4 address in host byte order (matching `isPublicUnicastIPv4`).
+    case ipv4(UInt32)
+    /// 16-byte IPv6 address in network byte order (matching `isPublicUnicastIPv6`).
+    case ipv6([UInt8])
+  }
+
+  typealias AsyncAddressResolver = @Sendable (String) async throws -> [ResolvedAddress]
+  typealias SyncAddressResolver = @Sendable (String) throws -> [ResolvedAddress]
+
+  static func systemResolveSync(_ host: String) throws -> [ResolvedAddress] {
+    var hints = addrinfo()
+    hints.ai_family = AF_UNSPEC
+    hints.ai_socktype = SOCK_STREAM
+    var result: UnsafeMutablePointer<addrinfo>?
+    let status = getaddrinfo(host, nil, &hints, &result)
+    guard status == 0, let first = result else {
+      throw ValidationError.unresolvableHost(host)
+    }
+    defer { freeaddrinfo(first) }
+
+    var addresses: [ResolvedAddress] = []
+    var cursor: UnsafeMutablePointer<addrinfo>? = first
+    while let entry = cursor {
+      if let sockaddr = entry.pointee.ai_addr {
+        switch Int32(sockaddr.pointee.sa_family) {
+        case AF_INET:
+          let hostOrder = sockaddr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+            UInt32(bigEndian: $0.pointee.sin_addr.s_addr)
+          }
+          addresses.append(.ipv4(hostOrder))
+        case AF_INET6:
+          let bytes = sockaddr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) {
+            withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) }
+          }
+          addresses.append(.ipv6(bytes))
+        default:
+          break
+        }
+      }
+      cursor = entry.pointee.ai_next
+    }
+    guard !addresses.isEmpty else {
+      throw ValidationError.unresolvableHost(host)
+    }
+    return addresses
+  }
+
+  static func systemResolve(_ host: String) async throws -> [ResolvedAddress] {
+    try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          continuation.resume(returning: try systemResolveSync(host))
+        } catch {
+          continuation.resume(throwing: error)
+        }
+      }
+    }
+  }
+
+  /// Extracts a normalized host from `url` and validates IP literals immediately.
+  /// Returns `nil` when `url` is already a valid public IP literal (no DNS needed) or is permitted
+  /// by `DebugFixtureTransport.current`, or returns `(rawHost, normalizedHost)` when DNS is needed.
+  private static func hostNeedingResolution(for url: URL) throws -> (rawHost: String, lookupHost: String)? {
+    #if DEBUG && canImport(Network) && canImport(Security)
+    if let fixture = DebugFixtureTransport.current {
+      guard fixture.permits(url) else { throw ValidationError.disallowedHost(url.host ?? "") }
+      return nil
+    }
+    #endif
+
+    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let rawHost = components.host,
+          !rawHost.isEmpty
+    else {
+      throw ValidationError.missingHost
+    }
+
+    var host = rawHost
+    if host.hasPrefix("[") && host.hasSuffix("]") {
+      host = String(host.dropFirst().dropLast())
+    }
+    guard !host.isEmpty else {
+      throw ValidationError.missingHost
+    }
+
+    var addr6 = in6_addr()
+    if host.withCString({ inet_pton(AF_INET6, $0, &addr6) }) == 1 {
+      let bytes = withUnsafeBytes(of: addr6) { Array($0) }
+      guard isPublicUnicastIPv6(bytes) else {
+        throw ValidationError.disallowedHost(rawHost)
+      }
+      return nil
+    }
+
+    var addr4 = in_addr()
+    if host.withCString({ inet_pton(AF_INET, $0, &addr4) }) == 1 {
+      let hostOrder = UInt32(bigEndian: addr4.s_addr)
+      guard isPublicUnicastIPv4(hostOrder) else {
+        throw ValidationError.disallowedHost(rawHost)
+      }
+      return nil
+    }
+
+    return (rawHost, host)
+  }
+
+  private static func validateAddressList(_ addresses: [ResolvedAddress], rawHost: String) throws {
+    guard !addresses.isEmpty else {
+      throw ValidationError.unresolvableHost(rawHost)
+    }
+    for address in addresses {
+      switch address {
+      case .ipv4(let hostOrder):
+        guard isPublicUnicastIPv4(hostOrder) else {
+          throw ValidationError.disallowedHost(rawHost)
+        }
+      case .ipv6(let bytes):
+        guard isPublicUnicastIPv6(bytes) else {
+          throw ValidationError.disallowedHost(rawHost)
+        }
+      }
+    }
+  }
+
+  /// Resolves `url`'s host within `timeoutSeconds` and rejects the endpoint if DNS fails or any
+  /// returned IPv4/IPv6 address is non-public.
+  static func validateResolvedAddresses(
+    of url: URL,
+    timeoutSeconds: TimeInterval = MLSBoundedURLSession.defaultDNSTimeoutSeconds,
+    resolver: AsyncAddressResolver? = nil
+  ) async throws {
+    guard let (rawHost, lookupHost) = try hostNeedingResolution(for: url) else { return }
+    let activeResolver: AsyncAddressResolver = resolver ?? { try await systemResolve($0) }
+    let first = FirstResolveResult<[ResolvedAddress]>()
+    let work = Task {
+      do {
+        first.finish(.success(try await activeResolver(lookupHost)))
+      } catch {
+        first.finish(.failure(error))
+      }
+    }
+    let timer = DispatchWorkItem {
+      first.finish(.failure(MLSBoundedURLSession.BoundedFetchError.timedOut(seconds: timeoutSeconds)))
+    }
+    DispatchQueue.global(qos: .utility).asyncAfter(
+      deadline: .now() + max(0, timeoutSeconds),
+      execute: timer
+    )
+    defer {
+      timer.cancel()
+      work.cancel()
+    }
+    let addresses = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { first.install($0) }
+    } onCancel: {
+      first.finish(.failure(CancellationError()))
+    }
+    try validateAddressList(addresses, rawHost: rawHost)
+  }
+
+  /// Synchronously resolves `url`'s host within `timeoutSeconds` without touching Swift's
+  /// cooperative thread pool, rejecting the endpoint if DNS fails or any returned address is non-public.
+  static func validateResolvedAddressesSync(
+    of url: URL,
+    timeoutSeconds: TimeInterval = MLSBoundedURLSession.defaultDNSTimeoutSeconds,
+    resolver: SyncAddressResolver? = nil
+  ) throws {
+    guard let (rawHost, lookupHost) = try hostNeedingResolution(for: url) else { return }
+    let activeResolver: SyncAddressResolver = resolver ?? { try systemResolveSync($0) }
+    let waiter = SyncResolveWaiter<[ResolvedAddress]>()
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        waiter.finish(.success(try activeResolver(lookupHost)))
+      } catch {
+        waiter.finish(.failure(error))
+      }
+    }
+    guard let outcome = waiter.wait(timeoutSeconds: timeoutSeconds) else {
+      throw MLSBoundedURLSession.BoundedFetchError.timedOut(seconds: timeoutSeconds)
+    }
+    let addresses = try outcome.get()
+    try validateAddressList(addresses, rawHost: rawHost)
+  }
+
+  private final class FirstResolveResult<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Error>?
+    private var result: Result<Value, Error>?
+
+    func install(_ continuation: CheckedContinuation<Value, Error>) {
+      let ready = lock.withLock { () -> Result<Value, Error>? in
+        if let result { return result }
+        self.continuation = continuation
+        return nil
+      }
+      if let ready { continuation.resume(with: ready) }
+    }
+
+    func finish(_ outcome: Result<Value, Error>) {
+      let waiter = lock.withLock { () -> CheckedContinuation<Value, Error>? in
+        guard result == nil else { return nil }
+        result = outcome
+        defer { continuation = nil }
+        return continuation
+      }
+      waiter?.resume(with: outcome)
+    }
+  }
+
+  private final class SyncResolveWaiter<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var completed = false
+    private var result: Result<Value, Error>?
+
+    func finish(_ outcome: Result<Value, Error>) {
+      lock.lock()
+      guard !completed else {
+        lock.unlock()
+        return
+      }
+      completed = true
+      result = outcome
+      lock.unlock()
+      semaphore.signal()
+    }
+
+    func wait(timeoutSeconds: TimeInterval) -> Result<Value, Error>? {
+      let nanos = Int64(max(1.0, timeoutSeconds * 1_000_000_000.0))
+      if semaphore.wait(timeout: .now() + .nanoseconds(Int(clamping: nanos))) == .timedOut {
+        lock.lock()
+        if completed, let result {
+          lock.unlock()
+          return result
+        }
+        completed = true
+        lock.unlock()
+        return nil
+      }
+      lock.lock()
+      defer { lock.unlock() }
+      return result
+    }
   }
 
   /// Validates strict ATProto NSID syntax AND restricts to Catbird MLS/Labyrinth namespaces.
@@ -535,6 +811,8 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     case responseTooLarge(limit: Int)
     case nonHTTPResponse
     case timedOut(seconds: TimeInterval)
+    case disallowedPeerAddress
+    case unresolvableHost
 
     var errorDescription: String? {
       switch self {
@@ -544,24 +822,87 @@ final class MLSBoundedURLSession: @unchecked Sendable {
         return "URL response was not an HTTPURLResponse"
       case .timedOut(let seconds):
         return "HTTP request timed out after \(seconds) seconds"
+      case .disallowedPeerAddress:
+        return "HTTP connection reached a disallowed or unverified peer address"
+      case .unresolvableHost:
+        return "HTTP request host could not be resolved"
       }
     }
   }
+
+  /// One network transaction's connected peer as reported by `URLSessionTaskMetrics`.
+  struct ConnectedPeer: Sendable, Equatable {
+    let isProxyConnection: Bool
+    let remoteAddress: String?
+
+    static func observations(from metrics: URLSessionTaskMetrics) -> [ConnectedPeer] {
+      metrics.transactionMetrics
+        .filter { $0.resourceFetchType == .networkLoad }
+        .map { ConnectedPeer(isProxyConnection: $0.isProxyConnection, remoteAddress: $0.remoteAddress) }
+    }
+
+    /// True when at least one `.networkLoad` transaction occurred and every non-proxy peer
+    /// reported a public unicast IP address. A configured proxy resolves names itself, so its
+    /// own address is not the origin's and is not judged; pre-connect DNS already judged the origin.
+    static func allPublic(_ peers: [ConnectedPeer]) -> Bool {
+      guard !peers.isEmpty else { return false }
+      return peers.allSatisfy { peer in
+        if peer.isProxyConnection { return true }
+        guard let address = peer.remoteAddress, !address.isEmpty else { return false }
+        return MLSOutboundHTTPValidator.isPublicUnicastAddressString(address)
+      }
+    }
+  }
+
+  typealias AddressResolver = MLSOutboundHTTPValidator.SyncAddressResolver
+  typealias PeerObserver = @Sendable (URLSessionTaskMetrics) -> [ConnectedPeer]
+
+  static let defaultDNSTimeoutSeconds: TimeInterval = 5.0
+  static let defaultMetricsTimeoutSeconds: TimeInterval = 2.0
 
   static let shared = MLSBoundedURLSession()
 
   private let sessionDelegate: Delegate
   private let delegateQueue: OperationQueue
+  let resolver: AddressResolver?
   let underlyingSession: URLSession
 
-  convenience init(protocolClasses: [AnyClass]? = nil) {
+  convenience init(
+    protocolClasses: [AnyClass]? = nil,
+    resolver: AddressResolver? = nil,
+    peerObserver: PeerObserver? = nil,
+    metricsTimeoutSeconds: TimeInterval = MLSBoundedURLSession.defaultMetricsTimeoutSeconds
+  ) {
     let configuration = URLSessionConfiguration.ephemeral
     if let protocolClasses { configuration.protocolClasses = protocolClasses }
-    self.init(configuration: configuration, trustDelegate: nil)
+    let isCustomProtocolSession = protocolClasses != nil
+    let effectiveResolver: AddressResolver? = resolver ?? (
+      isCustomProtocolSession ? nil : { try MLSOutboundHTTPValidator.systemResolveSync($0) }
+    )
+    let effectivePeerObserver: PeerObserver? = peerObserver ?? (
+      isCustomProtocolSession ? nil : { ConnectedPeer.observations(from: $0) }
+    )
+    self.init(
+      configuration: configuration,
+      trustDelegate: nil,
+      resolver: effectiveResolver,
+      peerObserver: effectivePeerObserver,
+      metricsTimeoutSeconds: metricsTimeoutSeconds
+    )
   }
 
-  private init(configuration: URLSessionConfiguration, trustDelegate: (any URLSessionDelegate)?) {
-    let delegate = Delegate(trustDelegate: trustDelegate)
+  private init(
+    configuration: URLSessionConfiguration,
+    trustDelegate: (any URLSessionDelegate)?,
+    resolver: AddressResolver?,
+    peerObserver: PeerObserver?,
+    metricsTimeoutSeconds: TimeInterval
+  ) {
+    let delegate = Delegate(
+      trustDelegate: trustDelegate,
+      peerObserver: peerObserver,
+      metricsTimeoutSeconds: metricsTimeoutSeconds
+    )
     let underlyingQueue = DispatchQueue(
       label: "blue.catbird.mls.bounded-url-session",
       qos: .userInitiated,
@@ -579,6 +920,7 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     configuration.networkServiceType = .responsiveData
     self.sessionDelegate = delegate
     self.delegateQueue = queue
+    self.resolver = resolver
     self.underlyingSession = URLSession(
       configuration: configuration,
       delegate: delegate,
@@ -602,13 +944,116 @@ final class MLSBoundedURLSession: @unchecked Sendable {
         let pinned = try fixture.makeSession()
         defer { pinned.finishTasksAndInvalidate() }
         guard let trustDelegate = pinned.delegate else { throw URLError(.secureConnectionFailed) }
-        let session = MLSBoundedURLSession(configuration: pinned.configuration, trustDelegate: trustDelegate)
+        let session = MLSBoundedURLSession(
+          configuration: pinned.configuration,
+          trustDelegate: trustDelegate,
+          resolver: nil,
+          peerObserver: nil,
+          metricsTimeoutSeconds: Self.defaultMetricsTimeoutSeconds
+        )
         Self.fixtureSession = session
         return session
       }
     }
     #endif
     return self
+  }
+
+  /// Seconds left of `total` after `elapsedNanoseconds`, never negative.
+  static func remainingBudget(total: TimeInterval, elapsedNanoseconds: UInt64) -> TimeInterval {
+    max(0, total - TimeInterval(elapsedNanoseconds) / 1_000_000_000.0)
+  }
+
+  private static func mapDNSValidationError(_ error: Error) -> Error {
+    if let validationError = error as? MLSOutboundHTTPValidator.ValidationError {
+      switch validationError {
+      case .unresolvableHost:
+        return BoundedFetchError.unresolvableHost
+      case .disallowedHost, .missingHost:
+        return BoundedFetchError.disallowedPeerAddress
+      default:
+        return validationError
+      }
+    }
+    return error
+  }
+
+  private static func validatePreConnectDNSAsync(
+    for url: URL,
+    timeoutSeconds: TimeInterval,
+    resolver: @escaping AddressResolver
+  ) async throws {
+    do {
+      try await MLSOutboundHTTPValidator.validateResolvedAddresses(
+        of: url,
+        timeoutSeconds: timeoutSeconds,
+        resolver: { host in
+          try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+              do {
+                continuation.resume(returning: try resolver(host))
+              } catch {
+                continuation.resume(throwing: error)
+              }
+            }
+          }
+        }
+      )
+    } catch {
+      throw mapDNSValidationError(error)
+    }
+  }
+
+  private static func validatePreConnectDNSSync(
+    for url: URL,
+    timeoutSeconds: TimeInterval,
+    resolver: @escaping AddressResolver
+  ) throws {
+    do {
+      try MLSOutboundHTTPValidator.validateResolvedAddressesSync(
+        of: url,
+        timeoutSeconds: timeoutSeconds,
+        resolver: resolver
+      )
+    } catch {
+      throw mapDNSValidationError(error)
+    }
+  }
+
+  private static func hasCustomProtocolClasses(_ configuration: URLSessionConfiguration) -> Bool {
+    guard let configured = configuration.protocolClasses else { return false }
+    let defaults = Set((URLSessionConfiguration.ephemeral.protocolClasses ?? []).map { ObjectIdentifier($0) })
+    let configuredIDs = Set(configured.map { ObjectIdentifier($0) })
+    return configuredIDs != defaults
+  }
+
+  private static func resolveAndAdjustRequest(
+    _ request: URLRequest,
+    resolver: AddressResolver?
+  ) async throws -> URLRequest {
+    var effectiveRequest = request
+    guard let activeResolver = resolver, let url = request.url else {
+      return effectiveRequest
+    }
+    let hasExplicitTimeout = request.timeoutInterval > 0
+    let totalBudget = hasExplicitTimeout ? request.timeoutInterval : Self.defaultDNSTimeoutSeconds
+    let dnsBudget = min(totalBudget, Self.defaultDNSTimeoutSeconds)
+    let startedNs = DispatchTime.now().uptimeNanoseconds
+    try await validatePreConnectDNSAsync(
+      for: url,
+      timeoutSeconds: dnsBudget,
+      resolver: activeResolver
+    )
+    try Task.checkCancellation()
+    if hasExplicitTimeout {
+      let elapsedNs = DispatchTime.now().uptimeNanoseconds - startedNs
+      let remaining = remainingBudget(total: request.timeoutInterval, elapsedNanoseconds: elapsedNs)
+      guard remaining > 0 else {
+        throw BoundedFetchError.timedOut(seconds: request.timeoutInterval)
+      }
+      effectiveRequest.timeoutInterval = remaining
+    }
+    return effectiveRequest
   }
 
   func invalidateAndCancel() {
@@ -618,12 +1063,15 @@ final class MLSBoundedURLSession: @unchecked Sendable {
   func data(for request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
     precondition(maxBytes > 0, "maxBytes must be positive")
     let session = try session(for: request)
-    let task = session.underlyingSession.dataTask(with: request)
+    let effectiveRequest = try await Self.resolveAndAdjustRequest(request, resolver: session.resolver)
+    let task = session.underlyingSession.dataTask(with: effectiveRequest)
+    let verifyPeer = session.sessionDelegate.hasPeerObserver
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         session.sessionDelegate.register(
           taskIdentifier: task.taskIdentifier,
           maxBytes: maxBytes,
+          verifyPeer: verifyPeer,
           target: .async(continuation)
         )
         task.resume()
@@ -639,23 +1087,42 @@ final class MLSBoundedURLSession: @unchecked Sendable {
   func performSync(
     for request: URLRequest,
     maxBytes: Int,
-    timeoutSeconds: TimeInterval
+    timeoutSeconds: TimeInterval,
+    skipPublicAddressValidation: Bool = false
   ) throws -> (Data, HTTPURLResponse) {
     precondition(!Thread.isMainThread, "MLSBoundedURLSession.performSync must never block the main thread")
     precondition(maxBytes > 0, "maxBytes must be positive")
     precondition(timeoutSeconds > 0, "timeoutSeconds must be positive")
 
-    let waiter = SyncWaiter()
     let session = try session(for: request)
+    let startedNs = DispatchTime.now().uptimeNanoseconds
+    var remainingTimeout = timeoutSeconds
+    if !skipPublicAddressValidation, let resolver = session.resolver, let url = request.url {
+      let dnsBudget = min(timeoutSeconds, Self.defaultDNSTimeoutSeconds)
+      try Self.validatePreConnectDNSSync(
+        for: url,
+        timeoutSeconds: dnsBudget,
+        resolver: resolver
+      )
+      let elapsedNs = DispatchTime.now().uptimeNanoseconds - startedNs
+      remainingTimeout = Self.remainingBudget(total: timeoutSeconds, elapsedNanoseconds: elapsedNs)
+      guard remainingTimeout > 0 else {
+        throw BoundedFetchError.timedOut(seconds: timeoutSeconds)
+      }
+    }
+
+    let waiter = SyncWaiter()
     let task = session.underlyingSession.dataTask(with: request)
+    let verifyPeer = !skipPublicAddressValidation && session.sessionDelegate.hasPeerObserver
     session.sessionDelegate.register(
       taskIdentifier: task.taskIdentifier,
       maxBytes: maxBytes,
+      verifyPeer: verifyPeer,
       target: .sync(waiter)
     )
     task.resume()
 
-    guard let outcome = waiter.wait(timeoutSeconds: timeoutSeconds) else {
+    guard let outcome = waiter.wait(timeoutSeconds: remainingTimeout) else {
       session.sessionDelegate.remove(taskIdentifier: task.taskIdentifier)
       task.cancel()
       throw BoundedFetchError.timedOut(seconds: timeoutSeconds)
@@ -665,24 +1132,48 @@ final class MLSBoundedURLSession: @unchecked Sendable {
 
   /// Performs a bounded, redirect-free fetch using `MLSBoundedURLSession.shared` by default,
   /// while supporting caller-injected custom `URLSession` instances (such as test fixtures)
-  /// with task-level redirect blocking and byte-limit enforcement.
+  /// with task-level redirect blocking, DNS/peer-IP validation, and byte-limit enforcement.
   static func fetchData(
     for request: URLRequest,
     maxBytes: Int,
-    session: URLSession
+    session: URLSession,
+    resolver: AddressResolver? = nil,
+    peerObserver: PeerObserver? = nil
   ) async throws -> (Data, HTTPURLResponse) {
-    if session === shared.underlyingSession {
+    if session === shared.underlyingSession, resolver == nil, peerObserver == nil {
       return try await shared.data(for: request, maxBytes: maxBytes)
     }
-    let (data, response) = try await session.data(
-      for: request,
-      delegate: NoRedirectTaskDelegate.shared
+
+    var fixturePermits = false
+    #if DEBUG && canImport(Network) && canImport(Security)
+    if let fixture = DebugFixtureTransport.current, let url = request.url, fixture.permits(url) {
+      fixturePermits = true
+    }
+    #endif
+
+    let skipDefaultValidation = fixturePermits || hasCustomProtocolClasses(session.configuration)
+    let effectiveResolver: AddressResolver? = resolver ?? (
+      skipDefaultValidation ? nil : { try MLSOutboundHTTPValidator.systemResolveSync($0) }
     )
+    let effectivePeerObserver: PeerObserver? = peerObserver ?? (
+      skipDefaultValidation ? nil : { ConnectedPeer.observations(from: $0) }
+    )
+
+    let effectiveRequest = try await resolveAndAdjustRequest(request, resolver: effectiveResolver)
+    let peerDelegate = effectivePeerObserver.map { PeerVerifyingNoRedirectTaskDelegate(peerObserver: $0) }
+    let taskDelegate: any URLSessionTaskDelegate = peerDelegate ?? NoRedirectTaskDelegate.shared
+    let (data, response) = try await session.data(for: effectiveRequest, delegate: taskDelegate)
     guard let http = response as? HTTPURLResponse else {
       throw BoundedFetchError.nonHTTPResponse
     }
     guard data.count <= maxBytes else {
       throw BoundedFetchError.responseTooLarge(limit: maxBytes)
+    }
+    if let peerDelegate {
+      let peers = await peerDelegate.waitForPeers(timeoutSeconds: Self.defaultMetricsTimeoutSeconds)
+      guard let peers, ConnectedPeer.allPublic(peers) else {
+        throw BoundedFetchError.disallowedPeerAddress
+      }
     }
     return (data, http)
   }
@@ -698,6 +1189,71 @@ final class MLSBoundedURLSession: @unchecked Sendable {
       completionHandler: @escaping (URLRequest?) -> Void
     ) {
       completionHandler(nil)
+    }
+  }
+
+  private final class PeerVerifyingNoRedirectTaskDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let peerObserver: PeerObserver
+    private let lock = NSLock()
+    private var observedPeers: [ConnectedPeer]?
+    private var waiter: CheckedContinuation<[ConnectedPeer]?, Never>?
+    private var timer: DispatchWorkItem?
+
+    init(peerObserver: @escaping PeerObserver) {
+      self.peerObserver = peerObserver
+    }
+
+    func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest,
+      completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+      completionHandler(nil)
+    }
+
+    func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      didFinishCollecting metrics: URLSessionTaskMetrics
+    ) {
+      let peers = peerObserver(metrics)
+      let continuation = lock.withLock { () -> CheckedContinuation<[ConnectedPeer]?, Never>? in
+        observedPeers = peers
+        timer?.cancel()
+        timer = nil
+        defer { waiter = nil }
+        return waiter
+      }
+      continuation?.resume(returning: peers)
+    }
+
+    func waitForPeers(timeoutSeconds: TimeInterval) async -> [ConnectedPeer]? {
+      await withCheckedContinuation { continuation in
+        let existing = lock.withLock { () -> [ConnectedPeer]? in
+          if let observedPeers { return observedPeers }
+          waiter = continuation
+          let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let pending = self.lock.withLock { () -> CheckedContinuation<[ConnectedPeer]?, Never>? in
+              self.timer = nil
+              defer { self.waiter = nil }
+              return self.waiter
+            }
+            pending?.resume(returning: nil)
+          }
+          timer = item
+          DispatchQueue.global(qos: .utility).asyncAfter(
+            deadline: .now() + max(0, timeoutSeconds),
+            execute: item
+          )
+          return nil
+        }
+        if let existing {
+          continuation.resume(returning: existing)
+        }
+      }
     }
   }
 
@@ -739,9 +1295,21 @@ final class MLSBoundedURLSession: @unchecked Sendable {
 
   private final class Delegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let trustDelegate: (any URLSessionDelegate)?
+    private let peerObserver: PeerObserver?
+    private let metricsTimeoutSeconds: TimeInterval
 
-    init(trustDelegate: (any URLSessionDelegate)?) {
+    var hasPeerObserver: Bool {
+      peerObserver != nil
+    }
+
+    init(
+      trustDelegate: (any URLSessionDelegate)?,
+      peerObserver: PeerObserver?,
+      metricsTimeoutSeconds: TimeInterval
+    ) {
       self.trustDelegate = trustDelegate
+      self.peerObserver = peerObserver
+      self.metricsTimeoutSeconds = metricsTimeoutSeconds
     }
 
     func urlSession(
@@ -781,10 +1349,15 @@ final class MLSBoundedURLSession: @unchecked Sendable {
 
     private struct TaskState {
       let maxBytes: Int
+      let verifyPeer: Bool
       let target: CompletionTarget
       var response: URLResponse?
       var buffer: Data = Data()
       var exceededLimit: Int?
+      var completed: Bool = false
+      var completionError: Error?
+      var observedPeers: [ConnectedPeer]?
+      var metricsTimer: DispatchWorkItem?
 
       mutating func recordResponse(_ incoming: URLResponse) -> Bool {
         response = incoming
@@ -815,17 +1388,19 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     func register(
       taskIdentifier: Int,
       maxBytes: Int,
+      verifyPeer: Bool,
       target: CompletionTarget
     ) {
       lock.lock()
-      tasks[taskIdentifier] = TaskState(maxBytes: maxBytes, target: target)
+      tasks[taskIdentifier] = TaskState(maxBytes: maxBytes, verifyPeer: verifyPeer, target: target)
       lock.unlock()
     }
 
     func remove(taskIdentifier: Int) {
       lock.lock()
-      _ = tasks.removeValue(forKey: taskIdentifier)
+      let removed = tasks.removeValue(forKey: taskIdentifier)
       lock.unlock()
+      removed?.metricsTimer?.cancel()
     }
 
     func urlSession(
@@ -878,22 +1453,101 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     func urlSession(
       _ session: URLSession,
       task: URLSessionTask,
-      didCompleteWithError error: Error?
+      didFinishCollecting metrics: URLSessionTaskMetrics
     ) {
+      guard let peerObserver else { return }
+      let observed = peerObserver(metrics)
+
+      var readyToDeliver: TaskState?
       lock.lock()
-      let state = tasks.removeValue(forKey: task.taskIdentifier)
+      if var state = tasks[task.taskIdentifier] {
+        state.observedPeers = observed
+        state.metricsTimer?.cancel()
+        state.metricsTimer = nil
+        if state.completed {
+          tasks.removeValue(forKey: task.taskIdentifier)
+          readyToDeliver = state
+        } else {
+          tasks[task.taskIdentifier] = state
+        }
+      }
       lock.unlock()
 
-      guard let state else { return }
+      if let state = readyToDeliver {
+        deliver(state: state, fallbackResponse: task.response)
+      }
+    }
+
+    func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      didCompleteWithError error: Error?
+    ) {
+      let taskIdentifier = task.taskIdentifier
+      var readyToDeliver: TaskState?
+      var timerToSchedule: DispatchWorkItem?
+
+      lock.lock()
+      if var state = tasks[taskIdentifier] {
+        state.completed = true
+        state.completionError = error
+        if state.response == nil {
+          state.response = task.response
+        }
+        let canDeliverNow = state.exceededLimit != nil
+          || error != nil
+          || !state.verifyPeer
+          || state.observedPeers != nil
+        if canDeliverNow {
+          state.metricsTimer?.cancel()
+          state.metricsTimer = nil
+          tasks.removeValue(forKey: taskIdentifier)
+          readyToDeliver = state
+        } else {
+          let timeoutItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let expired = self.tasks.removeValue(forKey: taskIdentifier)
+            self.lock.unlock()
+            if let expired {
+              expired.target.fail(BoundedFetchError.disallowedPeerAddress)
+            }
+          }
+          state.metricsTimer = timeoutItem
+          tasks[taskIdentifier] = state
+          timerToSchedule = timeoutItem
+        }
+      }
+      lock.unlock()
+
+      if let timerToSchedule {
+        DispatchQueue.global(qos: .utility).asyncAfter(
+          deadline: .now() + max(0, metricsTimeoutSeconds),
+          execute: timerToSchedule
+        )
+        return
+      }
+      if let state = readyToDeliver {
+        deliver(state: state, fallbackResponse: task.response)
+      }
+    }
+
+    private func deliver(state: TaskState, fallbackResponse: URLResponse?) {
       if let limit = state.exceededLimit {
         state.target.fail(BoundedFetchError.responseTooLarge(limit: limit))
         return
       }
-      if let error {
+      if let error = state.completionError {
         state.target.fail(error)
         return
       }
-      guard let http = (state.response ?? task.response) as? HTTPURLResponse else {
+      if state.verifyPeer {
+        guard let peers = state.observedPeers, ConnectedPeer.allPublic(peers) else {
+          state.target.fail(BoundedFetchError.disallowedPeerAddress)
+          return
+        }
+      }
+      guard let http = (state.response ?? fallbackResponse) as? HTTPURLResponse else {
         state.target.fail(BoundedFetchError.nonHTTPResponse)
         return
       }

@@ -151,7 +151,12 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
   static func httpFailure(_ error: Error) -> PlatformHttpResponse {
     let result: (UInt16, String, String)
     switch error {
-    case is MLSOutboundHTTPValidator.ValidationError, CatbirdMLS.MlsError.InvalidInput,
+    case MLSOutboundHTTPValidator.ValidationError.unresolvableHost,
+         MLSBoundedURLSession.BoundedFetchError.unresolvableHost:
+      result = (503, "ServiceUnavailable", "No response was received. Retry to confirm the result.")
+    case is MLSOutboundHTTPValidator.ValidationError,
+         MLSBoundedURLSession.BoundedFetchError.disallowedPeerAddress,
+         CatbirdMLS.MlsError.InvalidInput,
          NetworkError.invalidURL, NetworkError.invalidRequest, NetworkError.badRequest:
       result = (400, "InvalidRequest", "The requested operation is not allowed.")
     case NetworkError.authenticationRequired, NetworkError.authenticationFailed, NetworkError.unauthorized,
@@ -480,7 +485,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       let (data, http) = try self.boundedSession.performSync(
         for: direct,
         maxBytes: Self.maxHttpResponseBytes,
-        timeoutSeconds: 25.0
+        timeoutSeconds: 25.0,
+        skipPublicAddressValidation: self.allowLoopbackForTesting
       )
       return Self.makePlatformHttpResponse(data: data, http: http)
     }
@@ -596,7 +602,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
         let (data, http) = try self.boundedSession.performSync(
           for: authedRequest,
           maxBytes: Self.maxHttpResponseBytes,
-          timeoutSeconds: 25.0
+          timeoutSeconds: 25.0,
+          skipPublicAddressValidation: self.allowLoopbackForTesting
         )
         if replenishSendWarmup, http.statusCode < 400 {
           _ = self.ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID, ifGeneration: generation)
@@ -626,7 +633,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     let (data, http) = try self.boundedSession.performSync(
       for: urlRequest,
       maxBytes: Self.maxHttpResponseBytes,
-      timeoutSeconds: 25.0
+      timeoutSeconds: 25.0,
+      skipPublicAddressValidation: self.allowLoopbackForTesting
     )
     return Self.makePlatformHttpResponse(data: data, http: http)
   }
@@ -638,6 +646,11 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       }
       if !self.allowLoopbackForTesting {
         try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(baseURL)
+        try MLSOutboundHTTPValidator.validateResolvedAddressesSync(
+          of: baseURL,
+          timeoutSeconds: MLSBoundedURLSession.defaultDNSTimeoutSeconds,
+          resolver: self.boundedSession.resolver
+        )
       }
 
       var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
@@ -743,7 +756,8 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
         let (data, http) = try self.boundedSession.performSync(
           for: req,
           maxBytes: MLSBoundedURLSession.labyrinthMaxBytes,
-          timeoutSeconds: 1.6
+          timeoutSeconds: 1.6,
+          skipPublicAddressValidation: self.allowLoopbackForTesting
         )
         guard (200..<300).contains(http.statusCode) else {
           throw CatbirdMLS.MlsError.Internal(message: "Push getEntries returned HTTP \(http.statusCode)")
@@ -754,6 +768,9 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       } catch let err as MLSBoundedURLSession.BoundedFetchError {
         if case .timedOut = err {
           throw CatbirdMLS.MlsError.Internal(message: "Push catch-up timed out (I10 < 2s budget)")
+        }
+        if case .disallowedPeerAddress = err {
+          throw CatbirdMLS.MlsError.InvalidInput(message: err.localizedDescription)
         }
         throw CatbirdMLS.MlsError.Internal(message: err.localizedDescription)
       } catch {
@@ -984,7 +1001,15 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     } catch let mlsErr as CatbirdMLS.MlsError {
       throw mlsErr
     } catch let valErr as MLSOutboundHTTPValidator.ValidationError {
+      if case .unresolvableHost = valErr {
+        throw CatbirdMLS.MlsError.Internal(message: valErr.localizedDescription)
+      }
       throw CatbirdMLS.MlsError.InvalidInput(message: valErr.localizedDescription)
+    } catch let fetchErr as MLSBoundedURLSession.BoundedFetchError {
+      if case .disallowedPeerAddress = fetchErr {
+        throw CatbirdMLS.MlsError.InvalidInput(message: fetchErr.localizedDescription)
+      }
+      throw CatbirdMLS.MlsError.Internal(message: fetchErr.localizedDescription)
     } catch {
       throw CatbirdMLS.MlsError.Internal(message: error.localizedDescription)
     }
