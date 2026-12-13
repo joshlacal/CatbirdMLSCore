@@ -121,8 +121,8 @@ let selectedLocalRelativeFFI: String? = {
 func publishedArtifact() -> Target {
   let target: Target = .binaryTarget(
     name: "CatbirdMLSFFI",
-    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.44/CatbirdMLSFFI.xcframework.zip",
-    checksum: "b2d83a86667bd7a7d7f0c0fd55cdb5d8972990858964c0baf1210f612a74b0a7"
+    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.45/CatbirdMLSFFI.xcframework.zip",
+    checksum: "7d122b40b16a6da2f543171dfa0f839afa5ac07a4d71041b05a50b1d123157b8"
   )
   // SwiftPM evaluates repository revisions through a virtual /Package.swift before
   // creating a checkout. Only the manifest is materialized for that subprocess.
@@ -168,6 +168,10 @@ let package = Package(
       name: "CatbirdMLSCore",
       targets: ["CatbirdMLSCore"]
     ),
+    .library(
+      name: "CatbirdNetGuard",
+      targets: ["CatbirdNetGuard"]
+    ),
   ],
   dependencies: sdkDependencies + [
     .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
@@ -184,10 +188,15 @@ let package = Package(
       ]
     ),
     .target(
+      name: "CatbirdNetGuard",
+      dependencies: []
+    ),
+    .target(
       name: "CatbirdMLSCore",
       dependencies: [
         "CatbirdMLS",
         "CatbirdMLSCoreMacrosPlugin",
+        "CatbirdNetGuard",
         "Petrel",
         .product(name: "PetrelCatbird", package: "PetrelCatbird"),
       ],
@@ -210,6 +219,10 @@ let package = Package(
       ]
     ),
     ffiTarget,
+    .testTarget(
+      name: "CatbirdNetGuardTests",
+      dependencies: ["CatbirdNetGuard"]
+    ),
     .testTarget(
       name: "CatbirdMLSCoreMacrosTests",
       dependencies: [

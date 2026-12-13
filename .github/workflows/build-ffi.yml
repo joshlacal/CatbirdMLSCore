@@ -394,12 +394,13 @@ jobs:
       - name: Verify Swift package against the new local binary
         working-directory: CatbirdMLSCore
         run: |
+          set -euo pipefail
           cp Package.swift release-support/Package.swift.committed
           trap 'cp release-support/Package.swift.committed Package.swift' EXIT
           python3 Scripts/ffi-release.py local-manifest
           swift build
           Scripts/generate-signed-wake-fixture.sh "$CATBIRD_MLS_NATIVE_DIR"
-          CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1 swift test --filter testT7SwiftPushReceiptLiveNseVerifiesSequencerReceiptAndRejectsForgedReceipt
+          CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1 swift test --skip CatbirdMLSGolden50Tests
 
       - name: Archive paired release and provenance
         working-directory: CatbirdMLSCore

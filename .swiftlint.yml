@@ -1,6 +1,7 @@
 included:
   - Sources/CatbirdMLSCore
   - Sources/CatbirdMLSCoreMacrosPlugin
+  - Sources/CatbirdNetGuard
   - Tests
 
 excluded:

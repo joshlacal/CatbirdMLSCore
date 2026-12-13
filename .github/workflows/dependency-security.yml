@@ -56,25 +56,25 @@ jobs:
               -not -path '*/SourcePackages/*' \
               -print0 | sort -z
           )
-          args=()
-          if [[ ${#lockfiles[@]} -gt 0 ]]; then
-            echo "Scanning ${#lockfiles[@]} Package.resolved file(s):"
-            for lf in "${lockfiles[@]}"; do
-              rel="${lf#./}"
-              echo "  - $rel"
-              args+=("--lockfile=$rel")
-            done
-          else
-            echo "No committed Package.resolved files found; running recursive fallback scan."
-            args+=("-r" "." "--allow-no-lockfiles")
+          if [[ ${#lockfiles[@]} -eq 0 ]]; then
+            echo "::error::No committed Package.resolved files found; refusing to pass without auditing dependencies." >&2
+            exit 1
           fi
+
+          args=()
+          echo "Scanning ${#lockfiles[@]} Package.resolved file(s):"
+          for lf in "${lockfiles[@]}"; do
+            rel="${lf#./}"
+            echo "  - $rel"
+            args+=("--lockfile=$rel")
+          done
 
           set +e
           "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
             --format=sarif --output-file="$RUNNER_TEMP/osv-results.sarif"
           sarif_status=$?
           "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
-            --format=json --output-file="$RUNNER_TEMP/osv-results.json"
+            --all-packages --format=json --output-file="$RUNNER_TEMP/osv-results.json"
           json_status=$?
           set -e
 
@@ -111,14 +111,23 @@ jobs:
 
           json_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "osv-results.json"
           if not json_path.is_file():
-              print("No OSV JSON report generated.")
-              sys.exit(0)
+              print("::error::No OSV JSON report generated.")
+              sys.exit(1)
 
           report = json.loads(json_path.read_text())
+          results = report.get("results", [])
+          scanned_sources = [r.get("source", {}).get("path", "unknown") for r in results]
+          audited_packages = sum(len(r.get("packages", [])) for r in results)
+
+          print(f"Audited {audited_packages} package(s) across {len(scanned_sources)} lockfile(s).")
+          if audited_packages == 0:
+              print("::error::osv-scanner audited 0 packages; expected at least one audited package.")
+              sys.exit(1)
+
           high_or_critical = []
           all_findings = []
 
-          for result in report.get("results", []):
+          for result in results:
               source = result.get("source", {}).get("path", "unknown")
               for pkg_entry in result.get("packages", []):
                   pkg = pkg_entry.get("package", {})
