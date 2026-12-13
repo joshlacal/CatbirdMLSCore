@@ -1,0 +1,250 @@
+name: Nightly Local FFI Tests
+
+# Runs the full CatbirdMLSCoreTests suite (zero XCTest skips, skipping only
+# CatbirdMLSGolden50Tests) against a locally compiled macOS aarch64-apple-darwin
+# Rust FFI slice built from the pinned native commits in Scripts/ffi-release-inputs.json.
+# Keeps PR CI fast while eliminating the automation blind spot for Labyrinth E2E,
+# invariant, concurrency, and benchmark tests that require a local FFI binary.
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-local-ffi-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+  MACOSX_DEPLOYMENT_TARGET: "15.0"
+  OPUS_NO_PKG_CONFIG: "1"
+  CATBIRD_MLS_FEATURES: "labyrinth"
+  RUSTUP_TOOLCHAIN: "1.97.1"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  CARGO_NET_RETRY: "10"
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+  CATBIRD_MLS_NATIVE_DIR: ../native-inputs/catbird-mls
+  CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+
+jobs:
+  local-ffi-tests:
+    name: Full Swift tests against local macOS FFI
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: CatbirdMLSCore
+          persist-credentials: false
+
+      - name: Read pinned native inputs
+        id: pins
+        working-directory: CatbirdMLSCore
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          data = json.loads(Path("Scripts/ffi-release-inputs.json").read_text(encoding="utf-8"))
+          sources = data["sources"]
+          pins = {
+              "catbird_mls_ref": sources["catbird-mls"],
+              "catbird_atproto_ref": sources["catbird-atproto"],
+              "labyrinth_ref": sources["labyrinth"],
+              "petrel_ref": sources["Petrel"],
+              "petrel_catbird_ref": sources["PetrelCatbird"],
+              "petrel_rust_ref": sources.get("Petrel-rust") or sources["Petrel"],
+              "petrel_catbird_rust_ref": sources.get("PetrelCatbird-rust") or sources["PetrelCatbird"],
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for key, sha in pins.items():
+                  if not re.fullmatch(r"[0-9a-f]{40}", sha):
+                      raise SystemExit(f"Invalid 40-char SHA for {key}: {sha!r}")
+                  out.write(f"{key}={sha}\n")
+          print(f"Loaded pinned inputs for release {data.get('release_tag', 'unknown')}")
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/catbird-mls
+          ref: ${{ steps.pins.outputs.catbird_mls_ref }}
+          path: native-inputs/catbird-mls
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/catbird-atproto
+          ref: ${{ steps.pins.outputs.catbird_atproto_ref }}
+          path: native-inputs/catbird-atproto
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/labyrinth
+          ref: ${{ steps.pins.outputs.labyrinth_ref }}
+          path: native-inputs/labyrinth
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ steps.pins.outputs.petrel_ref }}
+          path: Petrel
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ steps.pins.outputs.petrel_catbird_ref }}
+          path: PetrelCatbird
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/Petrel
+          ref: ${{ steps.pins.outputs.petrel_rust_ref }}
+          path: native-inputs/Petrel
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/PetrelCatbird
+          ref: ${{ steps.pins.outputs.petrel_catbird_rust_ref }}
+          path: native-inputs/PetrelCatbird
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain and macOS arm64 target
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-darwin
+
+      - name: Select the Xcode toolchain required by the Swift packages
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
+          xcodebuild -version
+          swift --version
+
+      - name: Free disposable runner tool caches when disk is tight
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /Users/runner/Library/Android /usr/local/lib/android /usr/local/share/dotnet || true
+          avail_kb="$(df -Pk / | awk 'NR==2 {print $4}')"
+          if [ "$avail_kb" -lt 26214400 ]; then
+            selected="$(xcode-select -p | sed -E 's#(/Applications/[^/]+\.app).*#\1#')"
+            for app in /Applications/Xcode*.app; do
+              [ "$app" = "$selected" ] || sudo rm -rf "$app"
+            done
+          fi
+          df -h /
+
+      - name: Cache Cargo registry and macOS arm64 build outputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            native-inputs/catbird-mls/target
+          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-
+            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-macos-host-bindings-
+
+      - name: Build single aarch64-apple-darwin Rust slice
+        working-directory: native-inputs/catbird-mls
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$PWD/target"
+          export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+          cargo build --locked --release --target aarch64-apple-darwin --features "$CATBIRD_MLS_FEATURES"
+
+      - name: Generate UniFFI C headers and module map
+        working-directory: native-inputs/catbird-mls
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$PWD/target"
+          mkdir -p build/bindings
+          cargo run --locked --bin uniffi-bindgen generate \
+            --library "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcatbird_mls.dylib" \
+            --language swift \
+            --out-dir build/bindings \
+            --config uniffi.toml
+
+      - name: Assemble local macOS XCFramework
+        run: |
+          set -euo pipefail
+          mkdir -p native-inputs/catbird-mls/build/libs/macos/Headers
+          cp native-inputs/catbird-mls/target/aarch64-apple-darwin/release/libcatbird_mls.a \
+            native-inputs/catbird-mls/build/libs/macos/libCatbirdMLSFFI.a
+          cp native-inputs/catbird-mls/build/bindings/CatbirdMLSFFI.h \
+            native-inputs/catbird-mls/build/libs/macos/Headers/CatbirdMLSFFI.h
+          cp native-inputs/catbird-mls/build/bindings/CatbirdMLSFFI.modulemap \
+            native-inputs/catbird-mls/build/libs/macos/Headers/module.modulemap
+          rm -rf CatbirdMLSCore/Sources/CatbirdMLSFFI.xcframework
+          xcodebuild -create-xcframework \
+            -library native-inputs/catbird-mls/build/libs/macos/libCatbirdMLSFFI.a \
+            -headers native-inputs/catbird-mls/build/libs/macos/Headers \
+            -output CatbirdMLSCore/Sources/CatbirdMLSFFI.xcframework
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: CatbirdMLSCore/.build
+          key: mlscore-nightly-swift-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CatbirdMLSCore/Package.swift', 'CatbirdMLSCore/Scripts/ffi-release-inputs.json', 'CatbirdMLSCore/Sources/**', 'CatbirdMLSCore/Tests/**') }}
+          restore-keys: |
+            mlscore-nightly-swift-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run full Swift test suite against local FFI
+        working-directory: CatbirdMLSCore
+        run: |
+          set -euo pipefail
+          cp Package.swift "$RUNNER_TEMP/Package.swift.committed"
+          trap 'cp "$RUNNER_TEMP/Package.swift.committed" Package.swift' EXIT
+          python3 Scripts/ffi-release.py local-manifest
+          Scripts/generate-signed-wake-fixture.sh "$CATBIRD_MLS_NATIVE_DIR"
+
+          log="$RUNNER_TEMP/nightly-swift-test.log"
+          set +e
+          CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1 swift test --skip CatbirdMLSGolden50Tests 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$status" -ne 0 ]]; then
+            echo "swift test failed with status $status" >&2
+            exit "$status"
+          fi
+          if grep -Eq "Executed [0-9]+ tests?, with ([0-9]+ tests? skipped and )?[1-9][0-9]* failures?" "$log"; then
+            echo "An XCTest bundle reported failures" >&2
+            exit 1
+          fi
+          if grep -Eq "Executed [0-9]+ tests?, with [1-9][0-9]* tests? skipped" "$log"; then
+            echo "An XCTest bundle reported skipped tests" >&2
+            exit 1
+          fi
+          if ! grep -Eq "Executed [1-9][0-9]* tests?, with" "$log"; then
+            echo "No XCTest cases ran" >&2
+            exit 1
+          fi
+          if ! grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$log"; then
+            echo "No passing Swift Testing run was reported" >&2
+            exit 1
+          fi
+          echo "Full CatbirdMLSCoreTests suite passed with zero XCTest skips"
+
+      - name: Preserve the nightly Swift test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-swift-test-log
+          path: ${{ runner.temp }}/nightly-swift-test.log
+          if-no-files-found: ignore

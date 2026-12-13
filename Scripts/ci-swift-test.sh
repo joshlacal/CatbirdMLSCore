@@ -12,12 +12,13 @@ log="${1:-.build/ci-swift-test.log}"
 mkdir -p "$(dirname "$log")"
 export CATBIRD_MLS_LOCAL_INTEGRATION=0
 
-# Remote-mode exclusions. With the published v1.5.41 framework these tests
+# Remote-mode exclusions. With the published v1.5.44 framework these tests
 # resolve their synthetic did:plc identities over the network and fail with
 # "DID document fetch for did:plc:... failed with HTTP 404" (or the same error
 # wrapped as "native_space_did_document"), on main as well as on any change.
-# They pass against a locally built, marker-verified framework
-# (DevelopmentIntegration/run-local.sh). Remove an entry once it passes here.
+# They pass against a locally built framework (.github/workflows/nightly-local-ffi.yml,
+# .github/workflows/build-ffi.yml, and DevelopmentIntegration/run-local.sh).
+# Remove an entry once it passes here.
 remote_mode_failures=(
   AppGroupAndKeychainInvariantsTests/testI9PrepareForBackgroundClosesSqliteHandleAndResumesCleanly
   AppGroupAndKeychainInvariantsTests/testMissingReplyIsRecoverableThroughTheGeneratedTransportCallback
