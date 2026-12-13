@@ -432,16 +432,6 @@ public struct MLSAdminActionPayload: Codable, Sendable, Equatable {
   }
 }
 
-// MARK: - Reply Reference
-
-/// Lightweight reference to the message being replied to.
-/// Wire format: `{"version":1,"messageType":"text","text":"...","replyTo":{"messageId":"<ID>"}}`
-/// Original message plaintext is intentionally omitted so local storage remains the single source of truth.
-@PublicInit
-public struct MLSReplyReference: Codable, Sendable, Equatable, Hashable {
-  public let messageId: String
-}
-
 // MARK: - Message Payload
 
 /// Encrypted message payload structure for MLS messages
@@ -662,155 +652,48 @@ extension MLSMessagePayload {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.version = try container.decode(Int.self, forKey: .version)
+    let version = try container.decode(Int.self, forKey: .version)
     let type = try container.decode(MLSMessageType.self, forKey: .messageType)
-    self.messageType = type
 
-    // Fast dispatch by `messageType`: avoids probing 10 unused optional control keys on every `.text` row.
+    // Fast dispatch by `messageType`: avoids probing unused optional control keys on every `.text` row.
     switch type {
-    case .text:
-      self.text = try container.decodeIfPresent(String.self, forKey: .text)
-      self.embed = try container.decodeIfPresent(MLSEmbedData.self, forKey: .embed)
-      self.replyTo = try container.decodeIfPresent(MLSReplyReference.self, forKey: .replyTo)
-      self.recoveredMessageId = try container.decodeIfPresent(String.self, forKey: .recoveredMessageId)
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
+    case .text, .unknown:
+      self.init(
+        version: version,
+        messageType: type,
+        text: try container.decodeIfPresent(String.self, forKey: .text),
+        embed: try container.decodeIfPresent(MLSEmbedData.self, forKey: .embed),
+        replyTo: try container.decodeIfPresent(MLSReplyReference.self, forKey: .replyTo),
+        recoveredMessageId: try container.decodeIfPresent(String.self, forKey: .recoveredMessageId)
+      )
     case .system:
-      self.text = try container.decodeIfPresent(String.self, forKey: .text)
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(version: version, messageType: type, text: try container.decodeIfPresent(String.self, forKey: .text))
     case .reaction:
-      self.reaction = try container.decodeIfPresent(MLSReactionPayload.self, forKey: .reaction)
-      self.text = try container.decodeIfPresent(String.self, forKey: .text)
-      self.embed = nil
-      self.replyTo = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(
+        version: version,
+        messageType: type,
+        text: try container.decodeIfPresent(String.self, forKey: .text),
+        reaction: try container.decodeIfPresent(MLSReactionPayload.self, forKey: .reaction)
+      )
     case .edit:
-      self.edit = try container.decodeIfPresent(MLSEditPayload.self, forKey: .edit)
-      self.text = try container.decodeIfPresent(String.self, forKey: .text)
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(
+        version: version,
+        messageType: type,
+        text: try container.decodeIfPresent(String.self, forKey: .text),
+        edit: try container.decodeIfPresent(MLSEditPayload.self, forKey: .edit)
+      )
     case .readReceipt:
-      self.readReceipt = try container.decodeIfPresent(MLSReadReceiptPayload.self, forKey: .readReceipt)
-      self.text = nil
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.edit = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(version: version, messageType: type, readReceipt: try container.decodeIfPresent(MLSReadReceiptPayload.self, forKey: .readReceipt))
     case .typing:
-      self.typing = try container.decodeIfPresent(MLSTypingPayload.self, forKey: .typing)
-      self.text = nil
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(version: version, messageType: type, typing: try container.decodeIfPresent(MLSTypingPayload.self, forKey: .typing))
     case .adminRoster:
-      self.adminRoster = try container.decodeIfPresent(MLSAdminRosterPayload.self, forKey: .adminRoster)
-      self.text = nil
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(version: version, messageType: type, adminRoster: try container.decodeIfPresent(MLSAdminRosterPayload.self, forKey: .adminRoster))
     case .adminAction:
-      self.adminAction = try container.decodeIfPresent(MLSAdminActionPayload.self, forKey: .adminAction)
-      self.text = nil
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(version: version, messageType: type, adminAction: try container.decodeIfPresent(MLSAdminActionPayload.self, forKey: .adminAction))
     case .deliveryAck:
-      self.deliveryAck = try container.decodeIfPresent(MLSDeliveryAckPayload.self, forKey: .deliveryAck)
-      self.text = nil
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = nil
+      self.init(version: version, messageType: type, deliveryAck: try container.decodeIfPresent(MLSDeliveryAckPayload.self, forKey: .deliveryAck))
     case .recoveryRequest:
-      self.recoveryRequest = try container.decodeIfPresent(MLSMessageRecoveryRequestPayload.self, forKey: .recoveryRequest)
-      self.text = nil
-      self.embed = nil
-      self.replyTo = nil
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveredMessageId = nil
-    case .unknown:
-      self.text = try container.decodeIfPresent(String.self, forKey: .text)
-      self.embed = try container.decodeIfPresent(MLSEmbedData.self, forKey: .embed)
-      self.replyTo = try container.decodeIfPresent(MLSReplyReference.self, forKey: .replyTo)
-      self.reaction = nil
-      self.edit = nil
-      self.readReceipt = nil
-      self.typing = nil
-      self.adminRoster = nil
-      self.adminAction = nil
-      self.deliveryAck = nil
-      self.recoveryRequest = nil
-      self.recoveredMessageId = try container.decodeIfPresent(String.self, forKey: .recoveredMessageId)
+      self.init(version: version, messageType: type, recoveryRequest: try container.decodeIfPresent(MLSMessageRecoveryRequestPayload.self, forKey: .recoveryRequest))
     }
   }
 
