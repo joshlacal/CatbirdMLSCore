@@ -247,6 +247,8 @@ private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
 
   private static let lock = NSLock()
   private nonisolated(unsafe) static var entries: [String: Entry] = [:]
+  private let instanceLock = NSLock()
+  private nonisolated(unsafe) var stopped = false
 
   static func install(host: String, route: Route) {
     lock.withLock { entries[host] = Entry(route: route) }
@@ -290,6 +292,14 @@ private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
       next.httpMethod = "GET"
       next.allHTTPHeaderFields = request.allHTTPHeaderFields
       client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+      // When the session declines the redirect (e.g. .stopAndReturnResponse), URLSession does not
+      // call stopLoading() and instead waits for the protocol to deliver the 302 response and finish.
+      DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { [self] in
+        let isStopped = instanceLock.withLock { stopped }
+        guard !isStopped else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+      }
     case let .body(mime, chunks)?:
       guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime]) else {
         client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
@@ -313,5 +323,7 @@ private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
     }
   }
 
-  override func stopLoading() {}
+  override func stopLoading() {
+    instanceLock.withLock { stopped = true }
+  }
 }
