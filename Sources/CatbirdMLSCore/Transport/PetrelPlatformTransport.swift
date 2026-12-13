@@ -181,11 +181,28 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       headers: [PlatformHttpHeader(name: "content-type", value: "application/json")], body: body)
   }
 
+  private struct ServiceAuthReplayContext: Sendable {
+    let aud: String
+    let nsid: String
+  }
+
   private enum AuthenticatedExecutionPlan: Sendable {
-    case performSync(URLRequest, replenishSendWarmup: Bool)
-    case performOverride(PlatformHttpRequest, replenishSendWarmup: Bool)
+    case performSync(URLRequest, replenishSendWarmup: Bool, replayContext: ServiceAuthReplayContext?)
+    case performOverride(PlatformHttpRequest, replenishSendWarmup: Bool, replayContext: ServiceAuthReplayContext?)
     case completed(PlatformHttpResponse)
     case unhandled
+  }
+
+  /// True when `mls-ds` rejected a single-use `getServiceAuth` JWT as replayed (e.g. after a
+  /// transparent HTTP/2 or HTTP/3 `URLSession` retry of an idempotent `GET`).
+  static func isServiceAuthReplayResponse(status: Int, body: Data) -> Bool {
+    guard status == 401, !body.isEmpty else { return false }
+    if let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+       let error = obj["error"] as? String
+    {
+      return error == "ReplayDetected"
+    }
+    return false
   }
 
   /// Pre-warms a single-use (`<40s`, atomic `pop()`, zero reuse) `com.atproto.server.getServiceAuth`
@@ -555,6 +572,10 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
             token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
           }
 
+          let replayContext: ServiceAuthReplayContext? =
+            rawRequest.method.uppercased() == "GET"
+            ? ServiceAuthReplayContext(aud: configuredHomeDsDid, nsid: nsid)
+            : nil
           if useHttpOverride {
             var updatedHeaders = rawRequest.headers
             updatedHeaders.append(PlatformHttpHeader(name: "Authorization", value: "Bearer \(token)"))
@@ -565,12 +586,13 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
                 headers: updatedHeaders,
                 body: rawRequest.body
               ),
-              replenishSendWarmup: isSendMessage
+              replenishSendWarmup: isSendMessage,
+              replayContext: replayContext
             )
           }
           var authedRequest = immutableRequest
           authedRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-          return .performSync(authedRequest, replenishSendWarmup: isSendMessage)
+          return .performSync(authedRequest, replenishSendWarmup: isSendMessage, replayContext: replayContext)
         }
         guard let atProtoClient = self.atProtoClient else {
           return .unhandled
@@ -598,20 +620,49 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       }.get()
 
       switch plan {
-      case let .performSync(authedRequest, replenishSendWarmup):
-        let (data, http) = try self.boundedSession.performSync(
+      case let .performSync(authedRequest, replenishSendWarmup, replayContext):
+        var (data, http) = try self.boundedSession.performSync(
           for: authedRequest,
           maxBytes: Self.maxHttpResponseBytes,
           timeoutSeconds: 25.0,
           exemptHosts: self.firstPartyHosts
         )
+        if let replayContext, Self.isServiceAuthReplayResponse(status: http.statusCode, body: data) {
+          let freshToken = try Self.runAsyncAuthBridge(timeoutSeconds: 25.0) {
+            try await self.mintServiceAuthToken(aud: replayContext.aud, nsid: replayContext.nsid).token
+          }.get()
+          var retryRequest = authedRequest
+          retryRequest.cachePolicy = .reloadIgnoringLocalCacheData
+          retryRequest.setValue("Bearer \(freshToken)", forHTTPHeaderField: "Authorization")
+          (data, http) = try self.boundedSession.performSync(
+            for: retryRequest,
+            maxBytes: Self.maxHttpResponseBytes,
+            timeoutSeconds: 25.0,
+            exemptHosts: self.firstPartyHosts
+          )
+        }
         if replenishSendWarmup, http.statusCode < 400 {
           _ = self.ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID, ifGeneration: generation)
         }
         return Self.makePlatformHttpResponse(data: data, http: http)
-      case let .performOverride(authedRawRequest, replenishSendWarmup):
+      case let .performOverride(authedRawRequest, replenishSendWarmup, replayContext):
         guard let httpOverride = self.httpOverride else { break }
-        let response = try httpOverride(authedRawRequest)
+        var response = try httpOverride(authedRawRequest)
+        if let replayContext, Self.isServiceAuthReplayResponse(status: Int(response.status), body: response.body) {
+          let freshToken = try Self.runAsyncAuthBridge(timeoutSeconds: 25.0) {
+            try await self.mintServiceAuthToken(aud: replayContext.aud, nsid: replayContext.nsid).token
+          }.get()
+          var retryHeaders = authedRawRequest.headers.filter { $0.name.caseInsensitiveCompare("Authorization") != .orderedSame }
+          retryHeaders.append(PlatformHttpHeader(name: "Authorization", value: "Bearer \(freshToken)"))
+          response = try httpOverride(
+            PlatformHttpRequest(
+              method: authedRawRequest.method,
+              url: authedRawRequest.url,
+              headers: retryHeaders,
+              body: authedRawRequest.body
+            )
+          )
+        }
         if replenishSendWarmup, response.status < 400 {
           _ = self.ensureServiceAuthWarmTask(nsid: Self.sendMessageNSID, ifGeneration: generation)
         }
