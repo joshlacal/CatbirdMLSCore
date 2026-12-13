@@ -432,6 +432,16 @@ public struct MLSAdminActionPayload: Codable, Sendable, Equatable {
   }
 }
 
+// MARK: - Reply Reference
+
+/// Lightweight reference to the message being replied to.
+/// Wire format: `{"version":1,"messageType":"text","text":"...","replyTo":{"messageId":"<ID>"}}`
+/// Original message plaintext is intentionally omitted so local storage remains the single source of truth.
+@PublicInit
+public struct MLSReplyReference: Codable, Sendable, Equatable, Hashable {
+  public let messageId: String
+}
+
 // MARK: - Message Payload
 
 /// Encrypted message payload structure for MLS messages
@@ -450,6 +460,9 @@ public struct MLSMessagePayload: Codable, Sendable {
 
   /// Optional embed data (record, link, or GIF)
   public let embed: MLSEmbedData?
+
+  /// Optional reply reference identifying the target message (for messageType: text)
+  public let replyTo: MLSReplyReference?
 
   /// Reaction payload (for messageType: reaction)
   public let reaction: MLSReactionPayload?
@@ -483,11 +496,16 @@ public struct MLSMessagePayload: Codable, Sendable {
   // MARK: - Factory Methods
 
   /// Create a text message payload
-  public static func text(_ text: String, embed: MLSEmbedData? = nil) -> MLSMessagePayload {
+  public static func text(
+    _ text: String,
+    embed: MLSEmbedData? = nil,
+    replyTo: MLSReplyReference? = nil
+  ) -> MLSMessagePayload {
     MLSMessagePayload(
       messageType: .text,
       text: text,
-      embed: embed
+      embed: embed,
+      replyTo: replyTo
     )
   }
 
@@ -630,6 +648,7 @@ extension MLSMessagePayload {
     case messageType
     case text
     case embed
+    case replyTo
     case reaction
     case edit
     case readReceipt
@@ -652,6 +671,7 @@ extension MLSMessagePayload {
     case .text:
       self.text = try container.decodeIfPresent(String.self, forKey: .text)
       self.embed = try container.decodeIfPresent(MLSEmbedData.self, forKey: .embed)
+      self.replyTo = try container.decodeIfPresent(MLSReplyReference.self, forKey: .replyTo)
       self.recoveredMessageId = try container.decodeIfPresent(String.self, forKey: .recoveredMessageId)
       self.reaction = nil
       self.edit = nil
@@ -664,6 +684,7 @@ extension MLSMessagePayload {
     case .system:
       self.text = try container.decodeIfPresent(String.self, forKey: .text)
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.edit = nil
       self.readReceipt = nil
@@ -677,6 +698,7 @@ extension MLSMessagePayload {
       self.reaction = try container.decodeIfPresent(MLSReactionPayload.self, forKey: .reaction)
       self.text = try container.decodeIfPresent(String.self, forKey: .text)
       self.embed = nil
+      self.replyTo = nil
       self.edit = nil
       self.readReceipt = nil
       self.typing = nil
@@ -689,6 +711,7 @@ extension MLSMessagePayload {
       self.edit = try container.decodeIfPresent(MLSEditPayload.self, forKey: .edit)
       self.text = try container.decodeIfPresent(String.self, forKey: .text)
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.readReceipt = nil
       self.typing = nil
@@ -701,6 +724,7 @@ extension MLSMessagePayload {
       self.readReceipt = try container.decodeIfPresent(MLSReadReceiptPayload.self, forKey: .readReceipt)
       self.text = nil
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.edit = nil
       self.typing = nil
@@ -713,6 +737,7 @@ extension MLSMessagePayload {
       self.typing = try container.decodeIfPresent(MLSTypingPayload.self, forKey: .typing)
       self.text = nil
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.edit = nil
       self.readReceipt = nil
@@ -725,6 +750,7 @@ extension MLSMessagePayload {
       self.adminRoster = try container.decodeIfPresent(MLSAdminRosterPayload.self, forKey: .adminRoster)
       self.text = nil
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.edit = nil
       self.readReceipt = nil
@@ -737,6 +763,7 @@ extension MLSMessagePayload {
       self.adminAction = try container.decodeIfPresent(MLSAdminActionPayload.self, forKey: .adminAction)
       self.text = nil
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.edit = nil
       self.readReceipt = nil
@@ -749,6 +776,7 @@ extension MLSMessagePayload {
       self.deliveryAck = try container.decodeIfPresent(MLSDeliveryAckPayload.self, forKey: .deliveryAck)
       self.text = nil
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.edit = nil
       self.readReceipt = nil
@@ -761,6 +789,7 @@ extension MLSMessagePayload {
       self.recoveryRequest = try container.decodeIfPresent(MLSMessageRecoveryRequestPayload.self, forKey: .recoveryRequest)
       self.text = nil
       self.embed = nil
+      self.replyTo = nil
       self.reaction = nil
       self.edit = nil
       self.readReceipt = nil
@@ -772,6 +801,7 @@ extension MLSMessagePayload {
     case .unknown:
       self.text = try container.decodeIfPresent(String.self, forKey: .text)
       self.embed = try container.decodeIfPresent(MLSEmbedData.self, forKey: .embed)
+      self.replyTo = try container.decodeIfPresent(MLSReplyReference.self, forKey: .replyTo)
       self.reaction = nil
       self.edit = nil
       self.readReceipt = nil
@@ -790,6 +820,7 @@ extension MLSMessagePayload {
     try container.encode(messageType, forKey: .messageType)
     try container.encodeIfPresent(text, forKey: .text)
     try container.encodeIfPresent(embed, forKey: .embed)
+    try container.encodeIfPresent(replyTo, forKey: .replyTo)
     try container.encodeIfPresent(reaction, forKey: .reaction)
     try container.encodeIfPresent(edit, forKey: .edit)
     try container.encodeIfPresent(readReceipt, forKey: .readReceipt)
@@ -821,6 +852,7 @@ extension MLSMessagePayload {
     if version == 1,
        messageType == .text,
        embed == nil,
+       replyTo == nil,
        reaction == nil,
        edit == nil,
        readReceipt == nil,
