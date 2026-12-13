@@ -168,6 +168,10 @@ let package = Package(
       name: "CatbirdMLSCore",
       targets: ["CatbirdMLSCore"]
     ),
+    .library(
+      name: "CatbirdNetGuard",
+      targets: ["CatbirdNetGuard"]
+    ),
   ],
   dependencies: sdkDependencies + [
     .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
@@ -184,10 +188,15 @@ let package = Package(
       ]
     ),
     .target(
+      name: "CatbirdNetGuard",
+      dependencies: []
+    ),
+    .target(
       name: "CatbirdMLSCore",
       dependencies: [
         "CatbirdMLS",
         "CatbirdMLSCoreMacrosPlugin",
+        "CatbirdNetGuard",
         "Petrel",
         .product(name: "PetrelCatbird", package: "PetrelCatbird"),
       ],
@@ -210,6 +219,10 @@ let package = Package(
       ]
     ),
     ffiTarget,
+    .testTarget(
+      name: "CatbirdNetGuardTests",
+      dependencies: ["CatbirdNetGuard"]
+    ),
     .testTarget(
       name: "CatbirdMLSCoreMacrosTests",
       dependencies: [
