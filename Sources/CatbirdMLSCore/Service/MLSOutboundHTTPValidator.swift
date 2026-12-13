@@ -654,6 +654,13 @@ final class MLSBoundedURLSession: @unchecked Sendable {
     guard let fetchError = error as? NetGuardHTTPFetchError else {
       return error
     }
+    if let validationError = mapValidationError(fetchError) {
+      return validationError
+    }
+    return mapTransportError(fetchError, syncTimeout: syncTimeout)
+  }
+
+  private static func mapValidationError(_ fetchError: NetGuardHTTPFetchError) -> Error? {
     switch fetchError {
     case .blockedHost(let host):
       return MLSOutboundHTTPValidator.ValidationError.disallowedHost(host)
@@ -663,19 +670,22 @@ final class MLSBoundedURLSession: @unchecked Sendable {
       return URLError(.cannotFindHost)
     case .invalidURL:
       return MLSOutboundHTTPValidator.ValidationError.malformedEndpoint
+    default:
+      return nil
+    }
+  }
+
+  private static func mapTransportError(_ fetchError: NetGuardHTTPFetchError, syncTimeout: TimeInterval?) -> Error {
+    switch fetchError {
     case .tooLarge(let limit):
       return BoundedFetchError.responseTooLarge(limit: limit)
     case .nonHTTPResponse:
       return BoundedFetchError.nonHTTPResponse
-    case .timedOut(let seconds):
-      if let syncTimeout {
-        return BoundedFetchError.timedOut(seconds: syncTimeout)
-      }
-      _ = seconds
-      return URLError(.timedOut)
+    case .timedOut:
+      return syncTimeout.map { BoundedFetchError.timedOut(seconds: $0) } ?? URLError(.timedOut)
     case .underlying(let inner):
       return inner
-    case .httpStatus, .unsupportedContent, .tooManyRedirects:
+    default:
       return fetchError
     }
   }

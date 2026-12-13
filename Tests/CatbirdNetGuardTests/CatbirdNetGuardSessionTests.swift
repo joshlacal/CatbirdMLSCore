@@ -42,9 +42,9 @@ struct CatbirdNetGuardSessionTests {
   }
 
   @Test func stopAndReturnResponseDeliversRedirectWithoutFollowing() async throws {
-    NetGuardStubProtocol.install(host: "redir.example", route: .redirect(to: "https://127.0.0.1/secret"))
+    NetGuardStubProtocol.install(host: "redir.example", route: .redirect(destination: "https://127.0.0.1/secret"))
     let session = makeSession(peer: "93.184.216.34")
-    let request = URLRequest(url: try #require(URL(string: "https://redir.example/start")))
+    let request = try URLRequest(url: #require(URL(string: "https://redir.example/start")))
     let result = try await session.perform(
       request,
       policy: NetGuardHTTPRequestPolicy(maximumBytes: 1024, redirectPolicy: .stopAndReturnResponse)
@@ -53,10 +53,10 @@ struct CatbirdNetGuardSessionTests {
   }
 
   @Test func followRedirectStripsAuthAndCookieHeaders() async throws {
-    NetGuardStubProtocol.install(host: "hop1.example", route: .redirect(to: "https://hop2.example/final"))
+    NetGuardStubProtocol.install(host: "hop1.example", route: .redirect(destination: "https://hop2.example/final"))
     NetGuardStubProtocol.install(host: "hop2.example", route: .body(mime: "text/plain", chunks: [Data("ok".utf8)]))
     let session = makeSession(peer: "93.184.216.34")
-    var request = URLRequest(url: try #require(URL(string: "https://hop1.example/start")))
+    var request = try URLRequest(url: #require(URL(string: "https://hop1.example/start")))
     request.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
     request.setValue("sid=abc", forHTTPHeaderField: "Cookie")
 
@@ -73,11 +73,29 @@ struct CatbirdNetGuardSessionTests {
     #expect(forwardedHeaders["Cookie"] == nil)
   }
 
+  @Test func followRedirectPreservesValidatedURL() async throws {
+    NetGuardStubProtocol.install(host: "norm1.example", route: .redirect(destination: "https://norm2.example/raw"))
+    NetGuardStubProtocol.install(host: "norm2.example", route: .body(mime: "text/plain", chunks: [Data("normalized".utf8)]))
+    let session = makeSession(peer: "93.184.216.34")
+    let request = try URLRequest(url: #require(URL(string: "https://norm1.example/start")))
+    let normalizedURL = try #require(URL(string: "https://norm2.example/normalized"))
+
+    let policy = NetGuardHTTPRequestPolicy(
+      maximumBytes: 1024,
+      redirectPolicy: .follow(maxRedirects: 2, validateHop: { _ in normalizedURL }),
+      requireSuccessStatus: true
+    )
+    let result = try await session.perform(request, policy: policy)
+    #expect(result.response.statusCode == 200)
+    #expect(result.finalURL == normalizedURL)
+    #expect(NetGuardStubProtocol.lastURL(host: "norm2.example") == normalizedURL)
+  }
+
   @Test func truncateAndFailOversizePoliciesWorkAsConfigured() async throws {
     let chunks = [Data(repeating: 1, count: 64), Data(repeating: 2, count: 64)]
     NetGuardStubProtocol.install(host: "size.example", route: .body(mime: "application/octet-stream", chunks: chunks))
     let session = makeSession(peer: "93.184.216.34")
-    let request = URLRequest(url: try #require(URL(string: "https://size.example/blob")))
+    let request = try URLRequest(url: #require(URL(string: "https://size.example/blob")))
 
     let truncated = try await session.perform(
       request,
@@ -97,11 +115,39 @@ struct CatbirdNetGuardSessionTests {
     }
   }
 
+  @Test func truncatePolicyPropagatesCancellationMidTransfer() async throws {
+    let signal = ChunkSignal()
+    NetGuardStubProtocol.install(
+      host: "cancel-truncate.example",
+      route: .stalledAfterFirstChunk(
+        mime: "application/octet-stream",
+        firstChunk: Data(repeating: 7, count: 16),
+        onFirstChunk: { Task { await signal.signal() } }
+      )
+    )
+    let session = makeSession(peer: "93.184.216.34")
+    let request = try URLRequest(url: #require(URL(string: "https://cancel-truncate.example/stream")))
+    let fetchTask = Task {
+      try await session.perform(
+        request,
+        policy: NetGuardHTTPRequestPolicy(maximumBytes: 1024, oversizeBehavior: .truncate)
+      )
+    }
+
+    await signal.wait()
+    try await Task.sleep(for: .milliseconds(20))
+    fetchTask.cancel()
+
+    await #expect(throws: CancellationError.self) {
+      _ = try await fetchTask.value
+    }
+  }
+
   @Test func performSyncExecutesOffMainAndChecksPeer() async throws {
     NetGuardStubProtocol.install(host: "sync.example", route: .body(mime: "application/json", chunks: [Data("{}".utf8)]))
     let goodSession = makeSession(peer: "93.184.216.34")
     let badSession = makeSession(peer: "127.0.0.1")
-    let request = URLRequest(url: try #require(URL(string: "https://sync.example/x")))
+    let request = try URLRequest(url: #require(URL(string: "https://sync.example/x")))
     let policy = NetGuardHTTPRequestPolicy(maximumBytes: 1024)
 
     let okOutcome: Result<NetGuardHTTPResponse, any Error> = await withCheckedContinuation { continuation in
@@ -158,23 +204,49 @@ private final class TestClock: @unchecked Sendable {
   }
 
   func advance(by duration: Duration) {
-    lock.withLock { current = current + duration }
+    lock.withLock { current += duration }
+  }
+}
+
+private actor ChunkSignal {
+  private var signaled = false
+  private var waiter: CheckedContinuation<Void, Never>?
+
+  func signal() {
+    signaled = true
+    waiter?.resume()
+    waiter = nil
+  }
+
+  func wait() async {
+    if signaled {
+      return
+    }
+    await withCheckedContinuation { continuation in
+      if signaled {
+        continuation.resume()
+      } else {
+        waiter = continuation
+      }
+    }
   }
 }
 
 private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
   enum Route: Sendable {
     case body(mime: String, chunks: [Data])
-    case redirect(to: String)
+    case redirect(destination: String)
+    case stalledAfterFirstChunk(mime: String, firstChunk: Data, onFirstChunk: @Sendable () -> Void)
   }
 
   private struct Entry {
     var route: Route
     var headers: [String: String] = [:]
+    var lastURL: URL?
   }
 
   private static let lock = NSLock()
-  nonisolated(unsafe) private static var entries: [String: Entry] = [:]
+  private nonisolated(unsafe) static var entries: [String: Entry] = [:]
 
   static func install(host: String, route: Route) {
     lock.withLock { entries[host] = Entry(route: route) }
@@ -184,11 +256,15 @@ private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
     lock.withLock { entries[host]?.headers ?? [:] }
   }
 
-  override class func canInit(with _: URLRequest) -> Bool {
+  static func lastURL(host: String) -> URL? {
+    lock.withLock { entries[host]?.lastURL }
+  }
+
+  override static func canInit(with _: URLRequest) -> Bool {
     true
   }
 
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest {
     request
   }
 
@@ -199,6 +275,7 @@ private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
     }
     let route = Self.lock.withLock { () -> Route? in
       Self.entries[host]?.headers = request.allHTTPHeaderFields ?? [:]
+      Self.entries[host]?.lastURL = url
       return Self.entries[host]?.route
     }
     switch route {
@@ -223,6 +300,14 @@ private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didLoad: chunk)
       }
       client?.urlProtocolDidFinishLoading(self)
+    case let .stalledAfterFirstChunk(mime, firstChunk, onFirstChunk)?:
+      guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime]) else {
+        client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+        return
+      }
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: firstChunk)
+      onFirstChunk()
     case nil:
       client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
     }

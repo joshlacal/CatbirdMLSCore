@@ -60,6 +60,7 @@ struct NetGuardTaskState {
   var buffer = Data()
   var truncated = false
   var stoppedAtCap = false
+  var cancelledByCaller = false
   var completed = false
   var completionError: (any Error)?
   var peers: [NetGuardPeerObservation]?
@@ -105,7 +106,22 @@ struct NetGuardTaskState {
     return true
   }
 
+  mutating func markCompleted(error: (any Error)?) -> Bool {
+    completed = true
+    if let error, !stoppedAtCap {
+      completionError = error
+      let shouldTruncate = !cancelledByCaller && policy.oversizeBehavior == .truncate && !buffer.isEmpty && failure == nil
+      if shouldTruncate {
+        truncated = true
+      }
+    }
+    return checksPeer && peers == nil
+  }
+
   func buildOutcome(task: URLSessionTask) -> Result<NetGuardHTTPResponse, any Error> {
+    if cancelledByCaller {
+      return .failure(CancellationError())
+    }
     if let failure {
       return .failure(failure)
     }
@@ -177,9 +193,11 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
   }
 
   func remove(taskIdentifier: Int) {
-    lock.withLock {
-      _ = tasks.removeValue(forKey: taskIdentifier)
-    }
+    lock.withLock { _ = tasks.removeValue(forKey: taskIdentifier) }
+  }
+
+  func cancel(taskIdentifier: Int) {
+    lock.withLock { tasks[taskIdentifier]?.cancelledByCaller = true }
   }
 
   func urlSession(
@@ -216,13 +234,7 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
       completionHandler(nil)
       return
     }
-    handleRedirect(
-      policy: redirectPolicy,
-      count: count,
-      request: request,
-      task: task,
-      completionHandler: completionHandler
-    )
+    handleRedirect(policy: redirectPolicy, count: count, request: request, task: task, completionHandler: completionHandler)
   }
 
   func urlSession(
@@ -245,9 +257,7 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
   func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     // Mutate in-place through Dictionary's `_modify` subscript so `state.buffer` stays uniquely
     // referenced and avoids O(N^2) Copy-on-Write reallocations per chunk.
-    let shouldCancel = lock.withLock {
-      tasks[dataTask.taskIdentifier]?.appendChunk(data) ?? false
-    }
+    let shouldCancel = lock.withLock { tasks[dataTask.taskIdentifier]?.appendChunk(data) ?? false }
     if shouldCancel {
       dataTask.cancel()
     }
@@ -258,29 +268,12 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
       return
     }
     let observed = guards.peerObserver(metrics)
-    lock.withLock {
-      tasks[task.taskIdentifier]?.peers = observed
-    }
+    lock.withLock { tasks[task.taskIdentifier]?.peers = observed }
     finishIfReady(task)
   }
 
   func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-    let awaitingMetrics = lock.withLock { () -> Bool in
-      guard tasks[task.taskIdentifier] != nil else {
-        return false
-      }
-      tasks[task.taskIdentifier]?.completed = true
-      if let error, tasks[task.taskIdentifier]?.stoppedAtCap == false {
-        tasks[task.taskIdentifier]?.completionError = error
-        if tasks[task.taskIdentifier]?.policy.oversizeBehavior == .truncate,
-           tasks[task.taskIdentifier]?.buffer.isEmpty == false,
-           tasks[task.taskIdentifier]?.failure == nil
-        {
-          tasks[task.taskIdentifier]?.truncated = true
-        }
-      }
-      return tasks[task.taskIdentifier]?.checksPeer == true && tasks[task.taskIdentifier]?.peers == nil
-    }
+    let awaitingMetrics = lock.withLock { tasks[task.taskIdentifier]?.markCompleted(error: error) ?? false }
 
     if awaitingMetrics, let timeout = guards?.metricsTimeout {
       scheduleMetricsFallback(timeout, task: task)
@@ -349,8 +342,9 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
       }
       Task {
         do {
-          _ = try await validateHop(url)
+          let validatedURL = try await validateHop(url)
           var next = request
+          next.url = validatedURL
           next.httpShouldHandleCookies = false
           next.setValue(nil, forHTTPHeaderField: "Authorization")
           next.setValue(nil, forHTTPHeaderField: "Cookie")

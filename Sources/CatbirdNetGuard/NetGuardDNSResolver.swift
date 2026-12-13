@@ -192,7 +192,8 @@ public enum NetGuardDeadlineRace {
     let gate = RaceGate<Value>()
     let work = Task {
       do {
-        gate.finish(.success(try await operation()))
+        let value = try await operation()
+        gate.finish(.success(value))
       } catch {
         gate.finish(.failure(error))
       }

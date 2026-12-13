@@ -48,7 +48,9 @@ public struct NetGuardIPv6Address: Equatable, Hashable, Sendable {
 
 /// A resolved IPv4 or IPv6 address returned by DNS or parsed from a literal.
 public enum NetGuardResolvedAddress: Equatable, Hashable, Sendable {
+  // swiftlint:disable:next identifier_name
   case v4(NetGuardIPv4Address)
+  // swiftlint:disable:next identifier_name
   case v6(NetGuardIPv6Address)
 
   public var bytes: [UInt8] {
@@ -192,13 +194,13 @@ public enum NetGuardAddressPolicy {
     if first == 0 || first == 10 || first == 127 || first >= 224 {
       return true
     }
-    if first == 100 && (64 ... 127).contains(second) {
+    if first == 100, (64 ... 127).contains(second) {
       return true
     }
-    if first == 169 && second == 254 {
+    if first == 169, second == 254 {
       return true
     }
-    if first == 172 && (16 ... 31).contains(second) {
+    if first == 172, (16 ... 31).contains(second) {
       return true
     }
     return first == 192 && second == 168
@@ -208,13 +210,13 @@ public enum NetGuardAddressPolicy {
     let first = bytes[0]
     let second = bytes[1]
     let third = bytes[2]
-    if first == 192 && second == 0 && (third == 0 || third == 2) {
+    if first == 192, second == 0, third == 0 || third == 2 {
       return true
     }
-    if first == 198 && (second == 18 || second == 19) {
+    if first == 198, second == 18 || second == 19 {
       return true
     }
-    if first == 198 && second == 51 && third == 100 {
+    if first == 198, second == 51, third == 100 {
       return true
     }
     return first == 203 && second == 0 && third == 113
@@ -224,17 +226,15 @@ public enum NetGuardAddressPolicy {
 
   private static func embeddedIPv4(in bytes: [UInt8]) -> [UInt8]? {
     // IPv4-mapped (::ffff:0:0/96)
-    if bytes[0 ..< 10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+    if bytes[0 ..< 10].allSatisfy({ $0 == 0 }), bytes[10] == 0xFF, bytes[11] == 0xFF {
       return Array(bytes[12 ..< 16])
     }
     // NAT64 well-known prefix (64:ff9b::/96)
-    if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B
-      && bytes[4 ..< 12].allSatisfy({ $0 == 0 })
-    {
+    if bytes[0] == 0x00, bytes[1] == 0x64, bytes[2] == 0xFF, bytes[3] == 0x9B, bytes[4 ..< 12].allSatisfy({ $0 == 0 }) {
       return Array(bytes[12 ..< 16])
     }
     // 6to4 (2002::/16) embeds IPv4 in bytes 2..<6
-    if bytes[0] == 0x20 && bytes[1] == 0x02 {
+    if bytes[0] == 0x20, bytes[1] == 0x02 {
       return Array(bytes[2 ..< 6])
     }
     return nil
@@ -246,7 +246,7 @@ public enum NetGuardAddressPolicy {
       return true
     }
     // SIIT IPv4-translated (::ffff:0:0:0/96)
-    if bytes[0 ..< 8].allSatisfy({ $0 == 0 }) && bytes[8] == 0xFF && bytes[9] == 0xFF && bytes[10] == 0 && bytes[11] == 0 {
+    if bytes[0 ..< 8].allSatisfy({ $0 == 0 }), bytes[8] == 0xFF, bytes[9] == 0xFF, bytes[10] == 0, bytes[11] == 0 {
       return true
     }
     // Documentation (2001:db8::/32)
@@ -259,7 +259,7 @@ public enum NetGuardAddressPolicy {
       return true
     }
     // Link-local (fe80::/10) and deprecated site-local (fec0::/10)
-    if bytes[0] == 0xFE && ((bytes[1] & 0xC0) == 0x80 || (bytes[1] & 0xC0) == 0xC0) {
+    if bytes[0] == 0xFE, (bytes[1] & 0xC0) == 0x80 || (bytes[1] & 0xC0) == 0xC0 {
       return true
     }
     // Multicast (ff00::/8)

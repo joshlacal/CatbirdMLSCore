@@ -241,19 +241,28 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     var effectivePolicy = policy
     effectivePolicy.totalTimeout = transferTimeout
 
+    try Task.checkCancellation()
     let task = underlyingSession.dataTask(with: validatedRequest)
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        sessionDelegate.register(
-          task: task,
-          policy: effectivePolicy,
-          checksPeer: activeGuards != nil,
-          target: .async(continuation)
-        )
-        task.resume()
+    do {
+      let response = try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          sessionDelegate.register(
+            task: task,
+            policy: effectivePolicy,
+            checksPeer: activeGuards != nil,
+            target: .async(continuation)
+          )
+          task.resume()
+        }
+      } onCancel: {
+        sessionDelegate.cancel(taskIdentifier: task.taskIdentifier)
+        task.cancel()
       }
-    } onCancel: {
-      task.cancel()
+      try Task.checkCancellation()
+      return response
+    } catch {
+      try Task.checkCancellation()
+      throw error
     }
   }
 

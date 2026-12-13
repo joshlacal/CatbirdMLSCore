@@ -70,22 +70,22 @@ enum MLSPublicAddressPolicy {
   static func mapNetGuardError(_ error: NetGuardError) -> Error {
     switch error {
     case .missingHost:
-      return MLSOutboundHTTPValidator.ValidationError.missingHost
+      MLSOutboundHTTPValidator.ValidationError.missingHost
     case let .blockedHost(host):
-      return MLSOutboundHTTPValidator.ValidationError.disallowedHost(host)
+      MLSOutboundHTTPValidator.ValidationError.disallowedHost(host)
     case .unresolvableHost:
-      return URLError(.cannotFindHost)
+      URLError(.cannotFindHost)
     }
   }
 
   static func resolvedAddress(from bytes: [UInt8]) -> NetGuardResolvedAddress {
     switch bytes.count {
     case 4:
-      return .v4(NetGuardIPv4Address(bytes: bytes))
+      .v4(NetGuardIPv4Address(bytes: bytes))
     case 16:
-      return .v6(NetGuardIPv6Address(bytes: bytes))
+      .v6(NetGuardIPv6Address(bytes: bytes))
     default:
-      return .v4(NetGuardIPv4Address(bytes: bytes))
+      .v4(NetGuardIPv4Address(bytes: bytes))
     }
   }
 }
