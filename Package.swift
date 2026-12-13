@@ -45,11 +45,11 @@ if !forceRemote,
   sdkDependencies = [
     .package(
       url: "https://github.com/joshlacal/Petrel.git",
-      revision: "0917105ec47cc4cea96dd53bc6425eb767fd9434"
+      revision: "5e67a9da6379853b96a81febe3348ad337c07e5b"
     ),
     .package(
       url: "https://github.com/joshlacal/PetrelCatbird.git",
-      revision: "ff393b6b3b9edf72b46fe4002e90c7f434d3480a"
+      revision: "07d7d7d66693b50a3b671b7a2519759096330f8e"
     ),
   ]
 }
