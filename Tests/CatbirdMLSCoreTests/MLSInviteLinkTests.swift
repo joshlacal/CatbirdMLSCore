@@ -42,9 +42,9 @@ struct MLSInviteLinkTests {
 
   @Test func requiredSpacesScopesIncludeInviteLinkSecretCollection() {
     let mailboxScope = MLSAppGroupStorage.requiredSpacesScopes.first {
-      $0.hasPrefix("space:blue.catbird.labyrinth.mailbox?")
+      $0.hasPrefix("space:blue.catbird.partridge.mailbox?")
     }
     #expect(mailboxScope != nil)
-    #expect(mailboxScope?.contains("collection=blue.catbird.labyrinth.inviteLinkSecret") == true)
+    #expect(mailboxScope?.contains("collection=blue.catbird.partridge.inviteLinkSecret") == true)
   }
 }

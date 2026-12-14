@@ -27,8 +27,8 @@ struct MLSOutboundOwnPDSResolveDidTests {
 
   @Test func homeServiceAuthUsesExactBackupOrChatMethod() {
     let home = url("https://delivery.example")
-    for method in ["blue.catbird.chat.getOwnDevices", "blue.catbird.labyrinth.getRecoveryShareCapabilities",
-                   "blue.catbird.labyrinth.deleteAccountData"] {
+    for method in ["blue.catbird.chat.getOwnDevices", "blue.catbird.partridge.getRecoveryShareCapabilities",
+                   "blue.catbird.partridge.deleteAccountData"] {
       let request = home.appendingPathComponent("xrpc").appendingPathComponent(method)
       #expect(PetrelPlatformTransport.deliveryServiceMethod(for: request, home: home) == method)
       #expect(PetrelPlatformTransport.deliveryServiceMethod(for: request, home: ownPDS) == nil)

@@ -115,6 +115,14 @@ public enum MLSSystemMessagePresentation {
       return "Conversation status changed"
     case "message.undecryptable":
       return "This message couldn't be decrypted on this device"
+    case "device.unrecognized_own":
+      return "An unrecognized device appeared on your account. Review your devices to remove it."
+    case "leaf.unexpected_own":
+      return "An unrecognized device on your account joined this conversation."
+    case "leaf.peer_device_added":
+      return "A participant added a new device to this conversation."
+    case "peer.identity_key_changed":
+      return "A participant's safety key changed. Review and verify their new safety number."
     default:
       return payload.text ?? ""
     }

@@ -468,7 +468,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     let aliceCachedMessageId = "7a2d3b4c-5e6f-4a70-8b81-c2d3e4f5a612"
     let alicePostKickMessageId = "7a2d3b4c-5e6f-4a70-8b81-c2d3e4f5a613"
     let convoSpaceURI = conversationSpace(conversationId)
-    let personalMailboxSpaceURI = "at:space/\(aliceDid)/blue.catbird.labyrinth.mailbox/self"
+    let personalMailboxSpaceURI = "at:space/\(aliceDid)/blue.catbird.partridge.mailbox/self"
 
     // -------------------------------------------------------------------------
     // Device 1 and peer Bob: enroll, live group invite/accept/Welcome, seed Bob + Alice history
@@ -1245,7 +1245,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
 
     // 6. When Spaces is unreachable (503), prepareLabyrinthArchive throws and records a failed outcome.
     let failingDid = "did:plc:alicepreparefailaaaaaaaa"
-    let failingMailbox = "at:space/\(failingDid)/blue.catbird.labyrinth.mailbox/self"
+    let failingMailbox = "at:space/\(failingDid)/blue.catbird.partridge.mailbox/self"
     let failingDevice = try await open(try device(did: failingDid, deviceId: "a11ce011-0000-4000-8000-000000000001", label: "FailDev"))
     _ = try await failingDevice.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
     network.setStatusOverride(503, forSpace: failingMailbox)
@@ -1412,7 +1412,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
   // MARK: - Helpers
 
   private func conversationSpace(_ conversationId: String) -> String {
-    "at:space/\(dsDid)/blue.catbird.labyrinth.conversation/\(conversationId)-0"
+    "at:space/\(dsDid)/blue.catbird.partridge.conversation/\(conversationId)-0"
   }
 
   /// One device: fresh storage root, fresh Keychain backend, the account's own PDS host.

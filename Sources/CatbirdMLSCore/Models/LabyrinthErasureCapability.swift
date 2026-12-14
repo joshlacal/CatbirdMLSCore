@@ -6,9 +6,9 @@ import Foundation
 /// succeeds on the hosting PDS.
 public struct LabyrinthErasureCapability: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable, Equatable {
-    /// Single-use capability minted by `blue.catbird.labyrinth.mintErasureCapability`.
+    /// Single-use capability minted by `blue.catbird.partridge.mintErasureCapability`.
     case deliveryServiceCapability
-    /// Pre-authorized short-lived service-auth JWT scoped strictly to `blue.catbird.labyrinth.deleteAccountData`.
+    /// Pre-authorized short-lived service-auth JWT scoped strictly to `blue.catbird.partridge.deleteAccountData`.
     case preAuthorizedServiceAuth
   }
 

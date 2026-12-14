@@ -32,13 +32,13 @@ final class LabyrinthErasureCapabilityTests: XCTestCase {
         }
         observed.withLock { $0.paths.append(url.path) }
         switch url.path {
-        case "/xrpc/blue.catbird.labyrinth.mintErasureCapability":
+        case "/xrpc/blue.catbird.partridge.mintErasureCapability":
           return PlatformHttpResponse(
             status: 200,
             headers: [],
             body: Data(#"{"capabilityToken":"cap-token-xyz","expiresAt":4102444800}"#.utf8)
           )
-        case "/xrpc/blue.catbird.labyrinth.deleteAccountData":
+        case "/xrpc/blue.catbird.partridge.deleteAccountData":
           let hasHeader = request.headers.contains {
             $0.name.lowercased() == "catbird-erasure-capability" && $0.value == "cap-token-xyz"
           }
@@ -48,7 +48,7 @@ final class LabyrinthErasureCapabilityTests: XCTestCase {
             headers: [],
             body: Data(#"{"erasureCompletion":"confirmed"}"#.utf8)
           )
-        case "/xrpc/blue.catbird.labyrinth.revokeErasureCapability":
+        case "/xrpc/blue.catbird.partridge.revokeErasureCapability":
           return PlatformHttpResponse(status: 200, headers: [], body: Data())
         default:
           return PlatformHttpResponse(status: 404, headers: [], body: Data())
@@ -65,7 +65,7 @@ final class LabyrinthErasureCapabilityTests: XCTestCase {
     XCTAssertTrue(observed.withLock { $0.sawCapabilityHeader })
 
     await transport.revokeLabyrinthErasureCapability(capability)
-    let expectedPaths = ["/xrpc/blue.catbird.labyrinth.mintErasureCapability", "/xrpc/blue.catbird.labyrinth.deleteAccountData", "/xrpc/blue.catbird.labyrinth.revokeErasureCapability"]
+    let expectedPaths = ["/xrpc/blue.catbird.partridge.mintErasureCapability", "/xrpc/blue.catbird.partridge.deleteAccountData", "/xrpc/blue.catbird.partridge.revokeErasureCapability"]
     XCTAssertEqual(observed.withLock { $0.paths }, expectedPaths)
   }
 
