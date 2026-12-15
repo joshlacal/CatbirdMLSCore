@@ -1107,7 +1107,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
 
   private static func deliveryServiceMethod(for url: URL, extractedNsid: String?, home: URL?) -> String? {
     guard let home, sameOrigin(url, home), let nsid = extractedNsid,
-          nsid.hasPrefix("blue.catbird.chat.") || nsid.hasPrefix("blue.catbird.labyrinth.")
+          nsid.hasPrefix("blue.catbird.chat.") || nsid.hasPrefix("blue.catbird.partridge.")
     else { return nil }
     return nsid
   }
@@ -1210,9 +1210,12 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
 }
 
 extension PetrelPlatformTransport {
-  public static let labyrinthDeleteAccountDataNSID = "blue.catbird.labyrinth.deleteAccountData"
-  public static let labyrinthMintErasureCapabilityNSID = "blue.catbird.labyrinth.mintErasureCapability"
-  public static let labyrinthRevokeErasureCapabilityNSID = "blue.catbird.labyrinth.revokeErasureCapability"
+  public static let labyrinthDeleteAccountDataNSID = "blue.catbird.partridge.deleteAccountData"
+  public static let labyrinthMintErasureCapabilityNSID = "blue.catbird.partridge.mintErasureCapability"
+  public static let labyrinthRevokeErasureCapabilityNSID = "blue.catbird.partridge.revokeErasureCapability"
+  public static let partridgeDeleteAccountDataNSID = labyrinthDeleteAccountDataNSID
+  public static let partridgeMintErasureCapabilityNSID = labyrinthMintErasureCapabilityNSID
+  public static let partridgeRevokeErasureCapabilityNSID = labyrinthRevokeErasureCapabilityNSID
 
   /// Mints a short-lived, single-use Labyrinth erasure capability while the account's OAuth
   /// session is still live, before `com.atproto.server.deleteAccount` invalidates PDS credentials.

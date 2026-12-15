@@ -792,7 +792,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     XCTAssertEqual(
       missingSpaceScope.reason,
       .missingOAuthScopes(missingScopes: [
-        "space:blue.catbird.labyrinth.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.authorRedaction&collection=blue.catbird.labyrinth.batch&collection=blue.catbird.labyrinth.mek",
+        "space:blue.catbird.partridge.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.authorRedaction&collection=blue.catbird.partridge.batch&collection=blue.catbird.partridge.mek"
       ])
     )
 
@@ -800,8 +800,8 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     let oldScopeSession = MLSClientCoordinator.evaluateEligibility(
       pdsSupportsSpaces: true,
       grantedScopes: Array(allScopes.prefix(4)) + [
-        "space:blue.catbird.labyrinth.mailbox?manage=create&manage=delete",
-        "space:blue.catbird.labyrinth.conversation?authority=*",
+        "space:blue.catbird.partridge.mailbox?manage=create&manage=delete",
+        "space:blue.catbird.partridge.conversation?authority=*"
       ]
     )
     XCTAssertFalse(oldScopeSession.eligible)
@@ -883,7 +883,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       )
     }
     let purge: [String: Any] = [
-      "repo": repo, "collection": "blue.catbird.labyrinth.mailboxKeys", "rkey": "self", "swapRecord": "bafyreiswap",
+      "repo": repo, "collection": "blue.catbird.partridge.mailboxKeys", "rkey": "self", "swapRecord": "bafyreiswap"
     ]
     XCTAssertEqual(try deletion(purge), repo)
     XCTAssertEqual(try deletion(purge.merging(["rkey": "000000000003"]) { $1 }), repo)
@@ -909,7 +909,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       boundedSession: MLSBoundedURLSession(protocolClasses: [])
     )
     let body = try JSONSerialization.data(withJSONObject: [
-      "repo": "did:plc:alicecleanuseraaaaaaaaaa", "collection": "blue.catbird.labyrinth.mailboxKeys",
+      "repo": "did:plc:alicecleanuseraaaaaaaaaa", "collection": "blue.catbird.partridge.mailboxKeys",
       "rkey": "self", "swapRecord": "bafyreiswap",
     ])
     let request = PlatformHttpRequest(
@@ -1109,7 +1109,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
         ownPdsEndpoint: URL(string: NativeArchiveMockNetwork.pdsEndpoint(for: account)),
         actorDeviceId: device,
         httpOverride: { request in
-          if request.url.hasSuffix("/blue.catbird.labyrinth.deleteAccountData"),
+          if request.url.hasSuffix("/blue.catbird.partridge.deleteAccountData"),
              dropped.withLock({ alreadyDropped in
                if alreadyDropped { return false }
                alreadyDropped = true

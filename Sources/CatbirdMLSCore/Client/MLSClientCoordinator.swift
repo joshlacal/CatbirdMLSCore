@@ -73,6 +73,32 @@ extension JoinRequestInfo: @unchecked Sendable {}
 extension OwnJoinRequestInfo: @unchecked Sendable {}
 extension RedeemInviteLinkResult: @unchecked Sendable {}
 extension ResolveJoinRequestResult: @unchecked Sendable {}
+extension PasskeyBundleView: @unchecked Sendable {}
+extension PushWakeKind: @unchecked Sendable {}
+extension QrRendezvousChannelKind: @unchecked Sendable {}
+extension QrRendezvousQrPayload: @unchecked Sendable {}
+extension PartridgeAppHandoff: @unchecked Sendable {}
+extension RendezvousHandoffBundle: @unchecked Sendable {}
+extension QrRendezvousInitiatorHandle: @unchecked Sendable {}
+extension QrRendezvousResponderHandle: @unchecked Sendable {}
+extension WitnessCrossCheckReport: @unchecked Sendable {}
+
+/// Sequenced security-relevant `PlatformChangeEvent` delivered by the Rust SDK (`P0 S4`).
+/// Preserved in a bounded ring buffer on `MLSClientCoordinator` so burst batches never drop
+/// ghost-device, unexpected-leaf, peer-device, or peer-identity-key alerts.
+public struct MLSSecurityChangeEvent: Identifiable, Equatable, Sendable {
+  public let sequence: UInt64
+  public let occurredAt: Date
+  public let event: PlatformChangeEvent
+
+  public var id: UInt64 { sequence }
+
+  public init(sequence: UInt64, occurredAt: Date = Date(), event: PlatformChangeEvent) {
+    self.sequence = sequence
+    self.occurredAt = occurredAt
+    self.event = event
+  }
+}
 
 /// Aggregated result of restoring archived history across all active and OwnerMailbox threads.
 @PublicInit
@@ -93,11 +119,11 @@ public enum MLSAppGroupStorage {
   public static let requiredSpacesScopes: [String] = [
     "atproto",
     "blob:*/*",
-    "repo:blue.catbird.labyrinth.mailboxKeys",
+    "repo:blue.catbird.partridge.mailboxKeys",
     "repo:blue.catbird.chat.device?action=create",
     "repo:blue.catbird.chat.deviceRevocation?action=create",
-    "space:blue.catbird.labyrinth.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.circleOwnerState&collection=blue.catbird.labyrinth.device&collection=blue.catbird.labyrinth.epoch&collection=blue.catbird.labyrinth.epochMember&collection=blue.catbird.labyrinth.inviteLinkSecret&collection=blue.catbird.labyrinth.otcSession&collection=blue.catbird.labyrinth.ownerBatch&collection=blue.catbird.labyrinth.readState&collection=blue.catbird.labyrinth.virtualDevice&manage=create&manage=delete",
-    "space:blue.catbird.labyrinth.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.labyrinth.attachmentManifest&collection=blue.catbird.labyrinth.authorRedaction&collection=blue.catbird.labyrinth.batch&collection=blue.catbird.labyrinth.mek",
+    "space:blue.catbird.partridge.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.circleOwnerState&collection=blue.catbird.partridge.device&collection=blue.catbird.partridge.epoch&collection=blue.catbird.partridge.epochMember&collection=blue.catbird.partridge.inviteLinkSecret&collection=blue.catbird.partridge.otcSession&collection=blue.catbird.partridge.ownerBatch&collection=blue.catbird.partridge.readState&collection=blue.catbird.partridge.virtualDevice&manage=create&manage=delete",
+    "space:blue.catbird.partridge.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.authorRedaction&collection=blue.catbird.partridge.batch&collection=blue.catbird.partridge.mek"
   ]
 
   private static let didHashCacheLock = NSLock()
@@ -352,6 +378,21 @@ public enum MLSAppGroupStorage {
 public enum MLSPushExtensionProcessor {
   public static let genericFallbackBody = "New encrypted message"
 
+  /// Normalized check matching Rust `PushWakeKind::parse` (`P0 S4`) so iOS NSE and Rust
+  /// `catbird-mls` push processor classify `DeviceAdded` security wakes identically.
+  public static func isDeviceAddedWakeKind(_ rawKind: String) -> Bool {
+    switch rawKind.trimmingCharacters(in: .whitespacesAndNewlines) {
+    case "deviceAdded", "device_added", "device-added", "mls_device_added":
+      return true
+    default:
+      return false
+    }
+  }
+
+  public static func isDeviceAddedWake(_ wake: PushWakePayload) -> Bool {
+    isDeviceAddedWakeKind(wake.kind)
+  }
+
   private static let pushDispatchQueue = DispatchQueue(
     label: "blue.catbird.mls.nse.ffi",
     qos: .userInitiated,
@@ -399,9 +440,6 @@ public enum MLSPushExtensionProcessor {
     guard let rawConvo = (dict["conversationId"] as? String)
             ?? (dict["conversation_id"] as? String)
             ?? (dict["convo_id"] as? String),
-          let canonicalConvo = KeychainPlatformKeyStore.canonicalUUIDv4(
-            rawConvo.trimmingCharacters(in: .whitespacesAndNewlines)
-          ),
           let rawHash = (dict["recipientAccountHash"] as? String)
             ?? (dict["recipient_account_hash"] as? String)
             ?? (dict["recipient_account"] as? String)
@@ -414,6 +452,15 @@ public enum MLSPushExtensionProcessor {
       ?? (dict["kind"] as? String)
       ?? (dict["type"] as? String)
       ?? "application"
+    let trimmedConvo = rawConvo.trimmingCharacters(in: .whitespacesAndNewlines)
+    let canonicalConvo: String
+    if let parsedUUID = KeychainPlatformKeyStore.canonicalUUIDv4(trimmedConvo) {
+      canonicalConvo = parsedUUID
+    } else if isDeviceAddedWakeKind(kind), !trimmedConvo.isEmpty, trimmedConvo.utf8.count <= 128 {
+      canonicalConvo = trimmedConvo
+    } else {
+      return nil
+    }
     let generation = parseFlexibleInt64(dict["generation"]) ?? 0
     let entrySeq = parseFlexibleInt64(dict["entrySeq"])
       ?? parseFlexibleInt64(dict["entry_seq"])
@@ -478,11 +525,18 @@ public enum MLSPushExtensionProcessor {
     }
     guard isHex64Lowercase(recipientAccountHash) else { return nil }
 
-    guard let opened = try? PushWakeEnvelope.open(catbird, keys: keys, appId: appId),
-          let canonicalConvo = KeychainPlatformKeyStore.canonicalUUIDv4(
-            opened.header.conversationId.trimmingCharacters(in: .whitespacesAndNewlines)
-          )
-    else { return nil }
+    guard let opened = try? PushWakeEnvelope.open(catbird, keys: keys, appId: appId) else {
+      return nil
+    }
+    let trimmedConvo = opened.header.conversationId.trimmingCharacters(in: .whitespacesAndNewlines)
+    let canonicalConvo: String
+    if let parsedUUID = KeychainPlatformKeyStore.canonicalUUIDv4(trimmedConvo) {
+      canonicalConvo = parsedUUID
+    } else if isDeviceAddedWakeKind(opened.header.wakeKind), !trimmedConvo.isEmpty, trimmedConvo.utf8.count <= 128 {
+      canonicalConvo = trimmedConvo
+    } else {
+      return nil
+    }
 
     return PushWakePayload(
       kind: opened.header.wakeKind,
@@ -586,11 +640,19 @@ public enum MLSPushExtensionProcessor {
       let normalizedRecipientHash = wake.recipientAccountHash
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .lowercased()
+      let trimmedConvo = wake.conversationId.trimmingCharacters(in: .whitespacesAndNewlines)
+      let canonicalConvo: String
+      if let parsedUUID = KeychainPlatformKeyStore.canonicalUUIDv4(trimmedConvo) {
+        canonicalConvo = parsedUUID
+      } else if isDeviceAddedWake(wake), !trimmedConvo.isEmpty, trimmedConvo.utf8.count <= 128 {
+        canonicalConvo = trimmedConvo
+      } else {
+        throw CatbirdMLS.MlsError.InvalidInput(
+          message: "Push wake account hash or UUIDv4 conversationId failed validation"
+        )
+      }
       guard isHex64Lowercase(normalizedCallerHash),
-            normalizedCallerHash == normalizedRecipientHash,
-            let canonicalConvo = KeychainPlatformKeyStore.canonicalUUIDv4(
-              wake.conversationId.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
+            normalizedCallerHash == normalizedRecipientHash
       else {
         throw CatbirdMLS.MlsError.InvalidInput(
           message: "Push wake account hash or UUIDv4 conversationId failed validation"
@@ -599,6 +661,16 @@ public enum MLSPushExtensionProcessor {
       var normalizedWake = wake
       normalizedWake.conversationId = canonicalConvo
       normalizedWake.recipientAccountHash = normalizedCallerHash
+
+      if isDeviceAddedWake(normalizedWake) {
+        return try processPushNotification(
+          storageRoot: storageRoot.path,
+          accountDidHash: normalizedCallerHash,
+          keystore: keystore,
+          transport: nil,
+          wake: normalizedWake
+        )
+      }
 
       let mlsDir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRoot)
       let safeTransport = transport.map { UniFFINonThrowingPushFetchTransportProxy(inner: $0) }
@@ -995,8 +1067,13 @@ public final class MLSClientCoordinator {
   public private(set) var darwinWakeupCount: Int = 0
   public private(set) var changeRevision: UInt64 = 0
   public private(set) var lastChangeEvent: PlatformChangeEvent?
+  public private(set) var securityEventRevision: UInt64 = 0
+  public private(set) var recentSecurityEvents: [MLSSecurityChangeEvent] = []
   public private(set) var isClosedForSession: Bool = false
   public private(set) var isRealtimeStreamConnected: Bool = false
+
+  @ObservationIgnored private var nextSecurityEventSequence: UInt64 = 0
+  private static let maxRecentSecurityEvents = 64
 
   @ObservationIgnored private let client: CatbirdMlsClient
   @ObservationIgnored private let petrelTransport: PetrelPlatformTransport?
@@ -1961,12 +2038,31 @@ public final class MLSClientCoordinator {
   }
 
   public func registerPasskeyPrf(credentialId: Data, prfOutput32: Data) async throws -> LabyrinthBackupStatus {
+    try await registerPasskeyPrf(credentialId: credentialId, prfOutput32: prfOutput32, rpId: nil)
+  }
+
+  public func registerPasskeyPrf(
+    credentialId: Data,
+    prfOutput32: Data,
+    rpId: String?
+  ) async throws -> LabyrinthBackupStatus {
     let c = client
     let status = try await runOffMain {
-      try c.registerPasskeyPrf(credentialId: credentialId, prfOutput32: prfOutput32)
+      try c.registerPasskeyPrfWithRpId(
+        credentialId: credentialId,
+        prfOutput32: prfOutput32,
+        rpId: rpId
+      )
     }
     scheduleBackgroundOutboxDrain()
     return status
+  }
+
+  public func listPasskeyBundles(forRpId rpId: String) async throws -> [PasskeyBundleView] {
+    let c = client
+    return try await runOffMain {
+      try c.listPasskeyBundlesForRpId(rpId: rpId)
+    }
   }
 
   public func initiateOtcPairing() async throws -> OtcPairingOffer {
@@ -2179,6 +2275,48 @@ public final class MLSClientCoordinator {
       )
     }
     scheduleBackgroundOutboxDrain()
+  }
+
+  public func signSiblingLeafApproval(
+    targetDeviceId: String,
+    targetSignaturePublicKey: Data,
+    targetAuthGeneration: Int64
+  ) async throws -> String {
+    let c = client
+    return try await runOffMain {
+      try c.signSiblingLeafApproval(
+        targetDeviceId: targetDeviceId,
+        targetSignaturePublicKey: targetSignaturePublicKey,
+        targetAuthGeneration: targetAuthGeneration
+      )
+    }
+  }
+
+  public func issuedSiblingLeafApproval(targetDeviceId: String) async throws -> String? {
+    let c = client
+    return try await runOffMain {
+      try c.issuedSiblingLeafApproval(targetDeviceId: targetDeviceId)
+    }
+  }
+
+  public func storeOwnAdmissionProof(proofJson: String) async throws {
+    let c = client
+    try await runOffMain {
+      try c.storeOwnAdmissionProof(proofJson: proofJson)
+    }
+  }
+
+  public func setWitnessEndpoint(_ endpoint: String?) async throws {
+    let c = client
+    try await runOffMain {
+      try c.setWitnessEndpoint(endpoint: endpoint)
+    }
+  }
+
+  nonisolated public static func parseQrRendezvousPayload(
+    _ qrJson: String
+  ) throws -> QrRendezvousQrPayload {
+    try CatbirdMLS.parseQrRendezvousPayload(qrJson: qrJson)
   }
 
   public func listDevices() async throws -> [RegisteredDeviceInfo] {
@@ -2701,10 +2839,30 @@ public final class MLSClientCoordinator {
 
   internal func recordPlatformChanges(_ events: [PlatformChangeEvent]) {
     guard !events.isEmpty else { return }
+    var recordedSecurity = false
     for event in events {
       memberCache.handlePlatformChange(event)
       lastChangeEvent = event
+      switch event {
+      case .unrecognizedOwnDeviceDetected,
+           .unexpectedOwnLeafAdded,
+           .peerDeviceAdded,
+           .peerIdentityKeyChanged:
+        nextSecurityEventSequence &+= 1
+        recentSecurityEvents.append(
+          MLSSecurityChangeEvent(sequence: nextSecurityEventSequence, event: event)
+        )
+        if recentSecurityEvents.count > Self.maxRecentSecurityEvents {
+          recentSecurityEvents.removeFirst(recentSecurityEvents.count - Self.maxRecentSecurityEvents)
+        }
+        recordedSecurity = true
+      default:
+        break
+      }
       onChangeCallback?(event)
+    }
+    if recordedSecurity {
+      securityEventRevision &+= 1
     }
     changeRevision &+= 1
   }

@@ -675,6 +675,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func isHandleClosed() -> Bool
 
+    func issuedSiblingLeafApproval(targetDeviceId: String) throws -> String?
+
     func labyrinthBackupUnavailableReason() throws -> String?
 
     func labyrinthRecoveryPresence() throws -> LabyrinthRecoveryPresence
@@ -700,6 +702,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func listMessages(conversationId: String, beforeSeq: Int64?, limit: UInt32) throws -> [MessageRow]
 
     func listOwnJoinRequests(includeResolved: Bool) throws -> [OwnJoinRequestInfo]
+
+    func listPasskeyBundlesForRpId(rpId: String) throws -> [PasskeyBundleView]
 
     func listPendingLabyrinthQueue(conversationId: String?, limit: UInt32) throws -> [QueuedLabyrinthArchivePayload]
 
@@ -741,6 +745,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func registerPasskeyPrf(credentialId: Data, prfOutput32: Data) throws -> LabyrinthBackupStatus
 
+    func registerPasskeyPrfWithRpId(credentialId: Data, prfOutput32: Data, rpId: String?) throws -> LabyrinthBackupStatus
+
     func removeGroupMember(actorRole: MemberRole, conversationId: String, targetDid: String) throws
 
     func removeRecoveryMethod(vdeviceId: Data) throws -> LabyrinthRevocationOutcome
@@ -777,17 +783,23 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func setHistoryBackupEnabled(conversationId: String, enabled: Bool) throws -> MessageRow
 
+    func setWitnessEndpoint(endpoint: String?) throws
+
     func setupRecoveryCode() throws -> String
 
     func setupRecoveryCodeWithReceipt() throws -> GeneratedRecoveryCode
 
     func signOutAndWipe() throws
 
+    func signSiblingLeafApproval(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws -> String
+
     func startFreshLabyrinthBackup() throws -> LabyrinthBackupStatus
 
     func startOtcPairing(sixDigitCode: String) throws -> OtcInitiatedSession
 
     func startOtcPairingWithGeneratedCode() throws -> OtcInitiatedPairing
+
+    func storeOwnAdmissionProof(proofJson: String) throws
 
     func sync() throws -> UInt32
 
@@ -1194,6 +1206,13 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func issuedSiblingLeafApproval(targetDeviceId: String) throws -> String? {
+        return try FfiConverterOptionString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_issued_sibling_leaf_approval(self.uniffiClonePointer(),
+                                                                                       FfiConverterString.lower(targetDeviceId), $0)
+        })
+    }
+
     open func labyrinthBackupUnavailableReason() throws -> String? {
         return try FfiConverterOptionString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_labyrinth_backup_unavailable_reason(self.uniffiClonePointer(), $0)
@@ -1280,6 +1299,13 @@ open class CatbirdMlsClient:
         return try FfiConverterSequenceTypeOwnJoinRequestInfo.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_list_own_join_requests(self.uniffiClonePointer(),
                                                                                  FfiConverterBool.lower(includeResolved), $0)
+        })
+    }
+
+    open func listPasskeyBundlesForRpId(rpId: String) throws -> [PasskeyBundleView] {
+        return try FfiConverterSequenceTypePasskeyBundleView.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_passkey_bundles_for_rp_id(self.uniffiClonePointer(),
+                                                                                         FfiConverterString.lower(rpId), $0)
         })
     }
 
@@ -1419,6 +1445,15 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func registerPasskeyPrfWithRpId(credentialId: Data, prfOutput32: Data, rpId: String?) throws -> LabyrinthBackupStatus {
+        return try FfiConverterTypeLabyrinthBackupStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_register_passkey_prf_with_rp_id(self.uniffiClonePointer(),
+                                                                                          FfiConverterData.lower(credentialId),
+                                                                                          FfiConverterData.lower(prfOutput32),
+                                                                                          FfiConverterOptionString.lower(rpId), $0)
+        })
+    }
+
     open func removeGroupMember(actorRole: MemberRole, conversationId: String, targetDid: String) throws {
         try rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_remove_group_member(self.uniffiClonePointer(),
@@ -1554,6 +1589,13 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func setWitnessEndpoint(endpoint: String?) throws {
+        try rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_set_witness_endpoint(self.uniffiClonePointer(),
+                                                                               FfiConverterOptionString.lower(endpoint), $0)
+        }
+    }
+
     open func setupRecoveryCode() throws -> String {
         return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_setup_recovery_code(self.uniffiClonePointer(), $0)
@@ -1570,6 +1612,15 @@ open class CatbirdMlsClient:
         try rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_sign_out_and_wipe(self.uniffiClonePointer(), $0)
         }
+    }
+
+    open func signSiblingLeafApproval(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws -> String {
+        return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_sign_sibling_leaf_approval(self.uniffiClonePointer(),
+                                                                                     FfiConverterString.lower(targetDeviceId),
+                                                                                     FfiConverterData.lower(targetSignaturePublicKey),
+                                                                                     FfiConverterInt64.lower(targetAuthGeneration), $0)
+        })
     }
 
     open func startFreshLabyrinthBackup() throws -> LabyrinthBackupStatus {
@@ -1589,6 +1640,13 @@ open class CatbirdMlsClient:
         return try FfiConverterTypeOtcInitiatedPairing.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_start_otc_pairing_with_generated_code(self.uniffiClonePointer(), $0)
         })
+    }
+
+    open func storeOwnAdmissionProof(proofJson: String) throws {
+        try rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_store_own_admission_proof(self.uniffiClonePointer(),
+                                                                                    FfiConverterString.lower(proofJson), $0)
+        }
     }
 
     open func sync() throws -> UInt32 {
@@ -2939,6 +2997,312 @@ public func FfiConverterTypePushKeystore_lift(_ pointer: UnsafeMutableRawPointer
 #endif
 public func FfiConverterTypePushKeystore_lower(_ value: PushKeystore) -> UnsafeMutableRawPointer {
     return FfiConverterTypePushKeystore.lower(value)
+}
+
+/**
+ * UniFFI handle for a New Device running P2 hybrid PQ (`ML-KEM-768 + X25519`) QR rendezvous.
+ */
+public protocol QrRendezvousInitiatorHandleProtocol: AnyObject {
+    func acceptKemReply(kemAcceptBytes: Data) throws -> String
+
+    func finishHandoff(handoffFrameBytes: Data) throws -> RendezvousHandoffBundle
+
+    func offerBytes() throws -> Data
+
+    func qrPayloadJson(channelUrl: String) throws -> String
+}
+
+/**
+ * UniFFI handle for a New Device running P2 hybrid PQ (`ML-KEM-768 + X25519`) QR rendezvous.
+ */
+open class QrRendezvousInitiatorHandle:
+    QrRendezvousInitiatorHandleProtocol
+{
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    #if swift(>=5.8)
+        @_documentation(visibility: private)
+    #endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    public required init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    #if swift(>=5.8)
+        @_documentation(visibility: private)
+    #endif
+    public init(noPointer _: NoPointer) {
+        pointer = nil
+    }
+
+    #if swift(>=5.8)
+        @_documentation(visibility: private)
+    #endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_catbird_mls_fn_clone_qrrendezvousinitiatorhandle(self.pointer, $0) }
+    }
+
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_catbird_mls_fn_free_qrrendezvousinitiatorhandle(pointer, $0) }
+    }
+
+    public static func start(jktNew: String, clientId: String?, deviceLabel: String?) throws -> QrRendezvousInitiatorHandle {
+        return try FfiConverterTypeQrRendezvousInitiatorHandle.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_constructor_qrrendezvousinitiatorhandle_start(
+                FfiConverterString.lower(jktNew),
+                FfiConverterOptionString.lower(clientId),
+                FfiConverterOptionString.lower(deviceLabel), $0
+            )
+        })
+    }
+
+    open func acceptKemReply(kemAcceptBytes: Data) throws -> String {
+        return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousinitiatorhandle_accept_kem_reply(self.uniffiClonePointer(),
+                                                                                      FfiConverterData.lower(kemAcceptBytes), $0)
+        })
+    }
+
+    open func finishHandoff(handoffFrameBytes: Data) throws -> RendezvousHandoffBundle {
+        return try FfiConverterTypeRendezvousHandoffBundle.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousinitiatorhandle_finish_handoff(self.uniffiClonePointer(),
+                                                                                    FfiConverterData.lower(handoffFrameBytes), $0)
+        })
+    }
+
+    open func offerBytes() throws -> Data {
+        return try FfiConverterData.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousinitiatorhandle_offer_bytes(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func qrPayloadJson(channelUrl: String) throws -> String {
+        return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousinitiatorhandle_qr_payload_json(self.uniffiClonePointer(),
+                                                                                     FfiConverterString.lower(channelUrl), $0)
+        })
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQrRendezvousInitiatorHandle: FfiConverter {
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = QrRendezvousInitiatorHandle
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> QrRendezvousInitiatorHandle {
+        return QrRendezvousInitiatorHandle(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: QrRendezvousInitiatorHandle) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QrRendezvousInitiatorHandle {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if ptr == nil {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: QrRendezvousInitiatorHandle, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousInitiatorHandle_lift(_ pointer: UnsafeMutableRawPointer) throws -> QrRendezvousInitiatorHandle {
+    return try FfiConverterTypeQrRendezvousInitiatorHandle.lift(pointer)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousInitiatorHandle_lower(_ value: QrRendezvousInitiatorHandle) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeQrRendezvousInitiatorHandle.lower(value)
+}
+
+/**
+ * UniFFI handle for an Existing Device approving a New Device over P2 hybrid PQ QR rendezvous.
+ */
+public protocol QrRendezvousResponderHandleProtocol: AnyObject {
+    func checkCode() throws -> String
+
+    func deviceLabel() throws -> String?
+
+    func kemAcceptBytes() throws -> Data
+
+    func requestedJkt() throws -> String
+
+    func sealConfirmedHandoff(enteredCheckCode: String, bundle: RendezvousHandoffBundle) throws -> Data
+}
+
+/**
+ * UniFFI handle for an Existing Device approving a New Device over P2 hybrid PQ QR rendezvous.
+ */
+open class QrRendezvousResponderHandle:
+    QrRendezvousResponderHandleProtocol
+{
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    #if swift(>=5.8)
+        @_documentation(visibility: private)
+    #endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    public required init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    #if swift(>=5.8)
+        @_documentation(visibility: private)
+    #endif
+    public init(noPointer _: NoPointer) {
+        pointer = nil
+    }
+
+    #if swift(>=5.8)
+        @_documentation(visibility: private)
+    #endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_catbird_mls_fn_clone_qrrendezvousresponderhandle(self.pointer, $0) }
+    }
+
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_catbird_mls_fn_free_qrrendezvousresponderhandle(pointer, $0) }
+    }
+
+    public static func acceptOffer(qrJson: String, offerBytes: Data) throws -> QrRendezvousResponderHandle {
+        return try FfiConverterTypeQrRendezvousResponderHandle.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_constructor_qrrendezvousresponderhandle_accept_offer(
+                FfiConverterString.lower(qrJson),
+                FfiConverterData.lower(offerBytes), $0
+            )
+        })
+    }
+
+    open func checkCode() throws -> String {
+        return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousresponderhandle_check_code(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func deviceLabel() throws -> String? {
+        return try FfiConverterOptionString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousresponderhandle_device_label(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func kemAcceptBytes() throws -> Data {
+        return try FfiConverterData.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousresponderhandle_kem_accept_bytes(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func requestedJkt() throws -> String {
+        return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousresponderhandle_requested_jkt(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func sealConfirmedHandoff(enteredCheckCode: String, bundle: RendezvousHandoffBundle) throws -> Data {
+        return try FfiConverterData.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_qrrendezvousresponderhandle_seal_confirmed_handoff(self.uniffiClonePointer(),
+                                                                                            FfiConverterString.lower(enteredCheckCode),
+                                                                                            FfiConverterTypeRendezvousHandoffBundle.lower(bundle), $0)
+        })
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQrRendezvousResponderHandle: FfiConverter {
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = QrRendezvousResponderHandle
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> QrRendezvousResponderHandle {
+        return QrRendezvousResponderHandle(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: QrRendezvousResponderHandle) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QrRendezvousResponderHandle {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if ptr == nil {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: QrRendezvousResponderHandle, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousResponderHandle_lift(_ pointer: UnsafeMutableRawPointer) throws -> QrRendezvousResponderHandle {
+    return try FfiConverterTypeQrRendezvousResponderHandle.lift(pointer)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousResponderHandle_lower(_ value: QrRendezvousResponderHandle) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeQrRendezvousResponderHandle.lower(value)
 }
 
 public struct AddMembersResult {
@@ -9476,6 +9840,187 @@ public func FfiConverterTypeParsedInviteLinkDto_lower(_ value: ParsedInviteLinkD
 }
 
 /**
+ * Application-level Partridge E2EE handoff carried inside `RendezvousHandoffBundle.app_handoff`.
+ */
+public struct PartridgeAppHandoff {
+    /**
+     * Base64url-encoded 32-byte Partridge epoch root secret.
+     */
+    public var partridgeEpochRoot: String
+    /**
+     * Base64url-encoded 64-byte Ed25519 signature for `approveDevice` / sibling approval.
+     */
+    public var siblingApproveSig: String
+    /**
+     * JSON-serialized `blue.catbird.chat.defs#siblingLeafApproval` certificate enabling
+     * immediate dual-proof `add` leaf recovery into existing MLS conversations.
+     */
+    public var siblingLeafCertJson: String
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(
+        /* 
+         * Base64url-encoded 32-byte Partridge epoch root secret.
+         */ partridgeEpochRoot: String,
+        /* 
+            * Base64url-encoded 64-byte Ed25519 signature for `approveDevice` / sibling approval.
+            */ siblingApproveSig: String,
+        /* 
+            * JSON-serialized `blue.catbird.chat.defs#siblingLeafApproval` certificate enabling
+            * immediate dual-proof `add` leaf recovery into existing MLS conversations.
+            */ siblingLeafCertJson: String
+    ) {
+        self.partridgeEpochRoot = partridgeEpochRoot
+        self.siblingApproveSig = siblingApproveSig
+        self.siblingLeafCertJson = siblingLeafCertJson
+    }
+}
+
+extension PartridgeAppHandoff: Equatable, Hashable {
+    public static func == (lhs: PartridgeAppHandoff, rhs: PartridgeAppHandoff) -> Bool {
+        if lhs.partridgeEpochRoot != rhs.partridgeEpochRoot {
+            return false
+        }
+        if lhs.siblingApproveSig != rhs.siblingApproveSig {
+            return false
+        }
+        if lhs.siblingLeafCertJson != rhs.siblingLeafCertJson {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(partridgeEpochRoot)
+        hasher.combine(siblingApproveSig)
+        hasher.combine(siblingLeafCertJson)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePartridgeAppHandoff: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PartridgeAppHandoff {
+        return
+            try PartridgeAppHandoff(
+                partridgeEpochRoot: FfiConverterString.read(from: &buf),
+                siblingApproveSig: FfiConverterString.read(from: &buf),
+                siblingLeafCertJson: FfiConverterString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: PartridgeAppHandoff, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.partridgeEpochRoot, into: &buf)
+        FfiConverterString.write(value.siblingApproveSig, into: &buf)
+        FfiConverterString.write(value.siblingLeafCertJson, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePartridgeAppHandoff_lift(_ buf: RustBuffer) throws -> PartridgeAppHandoff {
+    return try FfiConverterTypePartridgeAppHandoff.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePartridgeAppHandoff_lower(_ value: PartridgeAppHandoff) -> RustBuffer {
+    return FfiConverterTypePartridgeAppHandoff.lower(value)
+}
+
+/**
+ * Verified metadata for a registered WebAuthn passkey virtual-device bundle (`U3`).
+ */
+public struct PasskeyBundleView {
+    public var vdeviceId: Data
+    public var credentialId: Data
+    public var rpId: String?
+    public var createdAt: String
+    public var lastUsedAt: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(vdeviceId: Data, credentialId: Data, rpId: String?, createdAt: String, lastUsedAt: String?) {
+        self.vdeviceId = vdeviceId
+        self.credentialId = credentialId
+        self.rpId = rpId
+        self.createdAt = createdAt
+        self.lastUsedAt = lastUsedAt
+    }
+}
+
+extension PasskeyBundleView: Equatable, Hashable {
+    public static func == (lhs: PasskeyBundleView, rhs: PasskeyBundleView) -> Bool {
+        if lhs.vdeviceId != rhs.vdeviceId {
+            return false
+        }
+        if lhs.credentialId != rhs.credentialId {
+            return false
+        }
+        if lhs.rpId != rhs.rpId {
+            return false
+        }
+        if lhs.createdAt != rhs.createdAt {
+            return false
+        }
+        if lhs.lastUsedAt != rhs.lastUsedAt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(vdeviceId)
+        hasher.combine(credentialId)
+        hasher.combine(rpId)
+        hasher.combine(createdAt)
+        hasher.combine(lastUsedAt)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePasskeyBundleView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PasskeyBundleView {
+        return
+            try PasskeyBundleView(
+                vdeviceId: FfiConverterData.read(from: &buf),
+                credentialId: FfiConverterData.read(from: &buf),
+                rpId: FfiConverterOptionString.read(from: &buf),
+                createdAt: FfiConverterString.read(from: &buf),
+                lastUsedAt: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: PasskeyBundleView, into buf: inout [UInt8]) {
+        FfiConverterData.write(value.vdeviceId, into: &buf)
+        FfiConverterData.write(value.credentialId, into: &buf)
+        FfiConverterOptionString.write(value.rpId, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterOptionString.write(value.lastUsedAt, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePasskeyBundleView_lift(_ buf: RustBuffer) throws -> PasskeyBundleView {
+    return try FfiConverterTypePasskeyBundleView.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePasskeyBundleView_lower(_ value: PasskeyBundleView) -> RustBuffer {
+    return FfiConverterTypePasskeyBundleView.lower(value)
+}
+
+/**
  * Safety-number & 72-hour hold metadata for a peer mailbox full-chain reset (`repin_peer`).
  */
 public struct PeerRepinProposalInfo {
@@ -10605,6 +11150,93 @@ public func FfiConverterTypePushWakePayload_lower(_ value: PushWakePayload) -> R
 }
 
 /**
+ * Compact QR payload displayed by the New Device (draft spec §4.2 step 5).
+ */
+public struct QrRendezvousQrPayload {
+    public var v: UInt8
+    /**
+     * Relay channel URL (`https://.../rendezvous/<id>`) or `OwnerMailbox` rendezvous URI
+     * (`at:space/<did>/blue.catbird.partridge.mailbox/self#<session_id>`).
+     */
+    public var r: String
+    /**
+     * Base64url-encoded 32-byte `offer_digest = SHA-256("ATPROTO-RENDEZVOUS-OFFER-V1" || offer_bytes)`.
+     */
+    public var k: String
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(v: UInt8,
+                /* 
+                    * Relay channel URL (`https://.../rendezvous/<id>`) or `OwnerMailbox` rendezvous URI
+                    * (`at:space/<did>/blue.catbird.partridge.mailbox/self#<session_id>`).
+                    */ r: String,
+                /* 
+                    * Base64url-encoded 32-byte `offer_digest = SHA-256("ATPROTO-RENDEZVOUS-OFFER-V1" || offer_bytes)`.
+                    */ k: String)
+    {
+        self.v = v
+        self.r = r
+        self.k = k
+    }
+}
+
+extension QrRendezvousQrPayload: Equatable, Hashable {
+    public static func == (lhs: QrRendezvousQrPayload, rhs: QrRendezvousQrPayload) -> Bool {
+        if lhs.v != rhs.v {
+            return false
+        }
+        if lhs.r != rhs.r {
+            return false
+        }
+        if lhs.k != rhs.k {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(v)
+        hasher.combine(r)
+        hasher.combine(k)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQrRendezvousQrPayload: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QrRendezvousQrPayload {
+        return
+            try QrRendezvousQrPayload(
+                v: FfiConverterUInt8.read(from: &buf),
+                r: FfiConverterString.read(from: &buf),
+                k: FfiConverterString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: QrRendezvousQrPayload, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.v, into: &buf)
+        FfiConverterString.write(value.r, into: &buf)
+        FfiConverterString.write(value.k, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousQrPayload_lift(_ buf: RustBuffer) throws -> QrRendezvousQrPayload {
+    return try FfiConverterTypeQrRendezvousQrPayload.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousQrPayload_lower(_ value: QrRendezvousQrPayload) -> RustBuffer {
+    return FfiConverterTypeQrRendezvousQrPayload.lower(value)
+}
+
+/**
  * Durable outbox envelope persisted in `labyrinth_queue.payload_bytes` atomically inside
  * `CatbirdMlsClient::send_message`'s `write_tx` (`Spec §5 I6`, `[CB-30]`, `[CB-22]`).
  */
@@ -11171,6 +11803,190 @@ public func FfiConverterTypeRemoveProposalInfo_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeRemoveProposalInfo_lower(_ value: RemoveProposalInfo) -> RustBuffer {
     return FfiConverterTypeRemoveProposalInfo.lower(value)
+}
+
+/**
+ * Relay creation metadata returned by `POST /rendezvous` (`201 Created`, draft spec §3.2).
+ */
+public struct RendezvousChannelCreated {
+    public var id: String
+    public var url: String
+    public var expiresIn: UInt64
+    public var etag: String
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(id: String, url: String, expiresIn: UInt64, etag: String) {
+        self.id = id
+        self.url = url
+        self.expiresIn = expiresIn
+        self.etag = etag
+    }
+}
+
+extension RendezvousChannelCreated: Equatable, Hashable {
+    public static func == (lhs: RendezvousChannelCreated, rhs: RendezvousChannelCreated) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.url != rhs.url {
+            return false
+        }
+        if lhs.expiresIn != rhs.expiresIn {
+            return false
+        }
+        if lhs.etag != rhs.etag {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(url)
+        hasher.combine(expiresIn)
+        hasher.combine(etag)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRendezvousChannelCreated: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RendezvousChannelCreated {
+        return
+            try RendezvousChannelCreated(
+                id: FfiConverterString.read(from: &buf),
+                url: FfiConverterString.read(from: &buf),
+                expiresIn: FfiConverterUInt64.read(from: &buf),
+                etag: FfiConverterString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: RendezvousChannelCreated, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterUInt64.write(value.expiresIn, into: &buf)
+        FfiConverterString.write(value.etag, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRendezvousChannelCreated_lift(_ buf: RustBuffer) throws -> RendezvousChannelCreated {
+    return try FfiConverterTypeRendezvousChannelCreated.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRendezvousChannelCreated_lower(_ value: RendezvousChannelCreated) -> RustBuffer {
+    return FfiConverterTypeRendezvousChannelCreated.lower(value)
+}
+
+/**
+ * Unified plaintext handoff bundle encrypted under the hybrid PQ session key (draft spec §4.5).
+ */
+public struct RendezvousHandoffBundle {
+    public var v: UInt8
+    public var did: String
+    public var issuer: String?
+    public var tokenEndpoint: String?
+    public var delegatedAuthCode: String?
+    public var scope: String?
+    public var appHandoff: PartridgeAppHandoff?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(v: UInt8, did: String, issuer: String?, tokenEndpoint: String?, delegatedAuthCode: String?, scope: String?, appHandoff: PartridgeAppHandoff?) {
+        self.v = v
+        self.did = did
+        self.issuer = issuer
+        self.tokenEndpoint = tokenEndpoint
+        self.delegatedAuthCode = delegatedAuthCode
+        self.scope = scope
+        self.appHandoff = appHandoff
+    }
+}
+
+extension RendezvousHandoffBundle: Equatable, Hashable {
+    public static func == (lhs: RendezvousHandoffBundle, rhs: RendezvousHandoffBundle) -> Bool {
+        if lhs.v != rhs.v {
+            return false
+        }
+        if lhs.did != rhs.did {
+            return false
+        }
+        if lhs.issuer != rhs.issuer {
+            return false
+        }
+        if lhs.tokenEndpoint != rhs.tokenEndpoint {
+            return false
+        }
+        if lhs.delegatedAuthCode != rhs.delegatedAuthCode {
+            return false
+        }
+        if lhs.scope != rhs.scope {
+            return false
+        }
+        if lhs.appHandoff != rhs.appHandoff {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(v)
+        hasher.combine(did)
+        hasher.combine(issuer)
+        hasher.combine(tokenEndpoint)
+        hasher.combine(delegatedAuthCode)
+        hasher.combine(scope)
+        hasher.combine(appHandoff)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRendezvousHandoffBundle: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RendezvousHandoffBundle {
+        return
+            try RendezvousHandoffBundle(
+                v: FfiConverterUInt8.read(from: &buf),
+                did: FfiConverterString.read(from: &buf),
+                issuer: FfiConverterOptionString.read(from: &buf),
+                tokenEndpoint: FfiConverterOptionString.read(from: &buf),
+                delegatedAuthCode: FfiConverterOptionString.read(from: &buf),
+                scope: FfiConverterOptionString.read(from: &buf),
+                appHandoff: FfiConverterOptionTypePartridgeAppHandoff.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: RendezvousHandoffBundle, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.v, into: &buf)
+        FfiConverterString.write(value.did, into: &buf)
+        FfiConverterOptionString.write(value.issuer, into: &buf)
+        FfiConverterOptionString.write(value.tokenEndpoint, into: &buf)
+        FfiConverterOptionString.write(value.delegatedAuthCode, into: &buf)
+        FfiConverterOptionString.write(value.scope, into: &buf)
+        FfiConverterOptionTypePartridgeAppHandoff.write(value.appHandoff, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRendezvousHandoffBundle_lift(_ buf: RustBuffer) throws -> RendezvousHandoffBundle {
+    return try FfiConverterTypeRendezvousHandoffBundle.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRendezvousHandoffBundle_lower(_ value: RendezvousHandoffBundle) -> RustBuffer {
+    return FfiConverterTypeRendezvousHandoffBundle.lower(value)
 }
 
 public struct RequestCapabilities {
@@ -12821,6 +13637,113 @@ public func FfiConverterTypeWelcomeResult_lift(_ buf: RustBuffer) throws -> Welc
 #endif
 public func FfiConverterTypeWelcomeResult_lower(_ value: WelcomeResult) -> RustBuffer {
     return FfiConverterTypeWelcomeResult.lower(value)
+}
+
+/**
+ * Result of cross-checking a PDS `blue.catbird.chat.device` map against a witness snapshot.
+ */
+public struct WitnessCrossCheckReport {
+    public var witnessAvailable: Bool
+    public var anomaliesDetected: Bool
+    /**
+     * Active witness-observed device IDs omitted by the PDS (possible split-view hiding).
+     */
+    public var missingFromPdsDevices: [String]
+    /**
+     * Device IDs whose witness-observed public key contradicts the PDS record.
+     */
+    public var divergentDeviceKeys: [String]
+    /**
+     * Anomaly kind strings recorded by the firehose witness for this actor.
+     */
+    public var recordedAnomalies: [String]
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(witnessAvailable: Bool, anomaliesDetected: Bool,
+                /* 
+                    * Active witness-observed device IDs omitted by the PDS (possible split-view hiding).
+                    */ missingFromPdsDevices: [String],
+                /* 
+                    * Device IDs whose witness-observed public key contradicts the PDS record.
+                    */ divergentDeviceKeys: [String],
+                /* 
+                    * Anomaly kind strings recorded by the firehose witness for this actor.
+                    */ recordedAnomalies: [String])
+    {
+        self.witnessAvailable = witnessAvailable
+        self.anomaliesDetected = anomaliesDetected
+        self.missingFromPdsDevices = missingFromPdsDevices
+        self.divergentDeviceKeys = divergentDeviceKeys
+        self.recordedAnomalies = recordedAnomalies
+    }
+}
+
+extension WitnessCrossCheckReport: Equatable, Hashable {
+    public static func == (lhs: WitnessCrossCheckReport, rhs: WitnessCrossCheckReport) -> Bool {
+        if lhs.witnessAvailable != rhs.witnessAvailable {
+            return false
+        }
+        if lhs.anomaliesDetected != rhs.anomaliesDetected {
+            return false
+        }
+        if lhs.missingFromPdsDevices != rhs.missingFromPdsDevices {
+            return false
+        }
+        if lhs.divergentDeviceKeys != rhs.divergentDeviceKeys {
+            return false
+        }
+        if lhs.recordedAnomalies != rhs.recordedAnomalies {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(witnessAvailable)
+        hasher.combine(anomaliesDetected)
+        hasher.combine(missingFromPdsDevices)
+        hasher.combine(divergentDeviceKeys)
+        hasher.combine(recordedAnomalies)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWitnessCrossCheckReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WitnessCrossCheckReport {
+        return
+            try WitnessCrossCheckReport(
+                witnessAvailable: FfiConverterBool.read(from: &buf),
+                anomaliesDetected: FfiConverterBool.read(from: &buf),
+                missingFromPdsDevices: FfiConverterSequenceString.read(from: &buf),
+                divergentDeviceKeys: FfiConverterSequenceString.read(from: &buf),
+                recordedAnomalies: FfiConverterSequenceString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: WitnessCrossCheckReport, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.witnessAvailable, into: &buf)
+        FfiConverterBool.write(value.anomaliesDetected, into: &buf)
+        FfiConverterSequenceString.write(value.missingFromPdsDevices, into: &buf)
+        FfiConverterSequenceString.write(value.divergentDeviceKeys, into: &buf)
+        FfiConverterSequenceString.write(value.recordedAnomalies, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWitnessCrossCheckReport_lift(_ buf: RustBuffer) throws -> WitnessCrossCheckReport {
+    return try FfiConverterTypeWitnessCrossCheckReport.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWitnessCrossCheckReport_lower(_ value: WitnessCrossCheckReport) -> RustBuffer {
+    return FfiConverterTypeWitnessCrossCheckReport.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -14899,6 +15822,24 @@ public enum PlatformChangeEvent {
     case joinRequestsUpdated(conversationId: String, kind: String, joinRequestId: String)
     case spacesEligibilityChanged(eligible: Bool)
     case labyrinthStatusChanged(epochSeq: UInt64)
+    /**
+     * High-urgency alert when an unrecognized, `pds_only`, `pending_approval`, or
+     * witness-divergent sibling device is detected on this account (`P0 S4`).
+     */
+    case unrecognizedOwnDeviceDetected(deviceId: String, status: String)
+    /**
+     * High-urgency alert when an unrecognized same-DID MLS leaf is merged into a group (`P0 S4`).
+     */
+    case unexpectedOwnLeafAdded(conversationId: String, deviceId: String)
+    /**
+     * Non-blocking inline alert when a peer adds a new device leaf to a group (`P0 S4`).
+     */
+    case peerDeviceAdded(conversationId: String, peerDid: String, deviceId: String)
+    /**
+     * Non-blocking thread alert when a peer's `#atproto` DID signing key changes or
+     * fails a firehose witness cross-check (`P0 S4`).
+     */
+    case peerIdentityKeyChanged(peerDid: String)
     case backgrounded
     case resumed
 }
@@ -14928,9 +15869,17 @@ public struct FfiConverterTypePlatformChangeEvent: FfiConverterRustBuffer {
 
         case 8: return try .labyrinthStatusChanged(epochSeq: FfiConverterUInt64.read(from: &buf))
 
-        case 9: return .backgrounded
+        case 9: return try .unrecognizedOwnDeviceDetected(deviceId: FfiConverterString.read(from: &buf), status: FfiConverterString.read(from: &buf))
 
-        case 10: return .resumed
+        case 10: return try .unexpectedOwnLeafAdded(conversationId: FfiConverterString.read(from: &buf), deviceId: FfiConverterString.read(from: &buf))
+
+        case 11: return try .peerDeviceAdded(conversationId: FfiConverterString.read(from: &buf), peerDid: FfiConverterString.read(from: &buf), deviceId: FfiConverterString.read(from: &buf))
+
+        case 12: return try .peerIdentityKeyChanged(peerDid: FfiConverterString.read(from: &buf))
+
+        case 13: return .backgrounded
+
+        case 14: return .resumed
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -14970,11 +15919,31 @@ public struct FfiConverterTypePlatformChangeEvent: FfiConverterRustBuffer {
             writeInt(&buf, Int32(8))
             FfiConverterUInt64.write(epochSeq, into: &buf)
 
-        case .backgrounded:
+        case let .unrecognizedOwnDeviceDetected(deviceId, status):
             writeInt(&buf, Int32(9))
+            FfiConverterString.write(deviceId, into: &buf)
+            FfiConverterString.write(status, into: &buf)
+
+        case let .unexpectedOwnLeafAdded(conversationId, deviceId):
+            writeInt(&buf, Int32(10))
+            FfiConverterString.write(conversationId, into: &buf)
+            FfiConverterString.write(deviceId, into: &buf)
+
+        case let .peerDeviceAdded(conversationId, peerDid, deviceId):
+            writeInt(&buf, Int32(11))
+            FfiConverterString.write(conversationId, into: &buf)
+            FfiConverterString.write(peerDid, into: &buf)
+            FfiConverterString.write(deviceId, into: &buf)
+
+        case let .peerIdentityKeyChanged(peerDid):
+            writeInt(&buf, Int32(12))
+            FfiConverterString.write(peerDid, into: &buf)
+
+        case .backgrounded:
+            writeInt(&buf, Int32(13))
 
         case .resumed:
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(14))
         }
     }
 }
@@ -15123,6 +16092,147 @@ public func FfiConverterTypeProposalInfo_lower(_ value: ProposalInfo) -> RustBuf
 }
 
 extension ProposalInfo: Equatable, Hashable {}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/* 
+ * Normalized classification of a [`PushWakePayload::kind`] value (`P0 S4`).
+ */
+
+public enum PushWakeKind {
+    case application
+    case commit
+    case welcome
+    case request
+    case deviceAdded
+    case other(raw: String)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePushWakeKind: FfiConverterRustBuffer {
+    typealias SwiftType = PushWakeKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PushWakeKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .application
+
+        case 2: return .commit
+
+        case 3: return .welcome
+
+        case 4: return .request
+
+        case 5: return .deviceAdded
+
+        case 6: return try .other(raw: FfiConverterString.read(from: &buf))
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PushWakeKind, into buf: inout [UInt8]) {
+        switch value {
+        case .application:
+            writeInt(&buf, Int32(1))
+
+        case .commit:
+            writeInt(&buf, Int32(2))
+
+        case .welcome:
+            writeInt(&buf, Int32(3))
+
+        case .request:
+            writeInt(&buf, Int32(4))
+
+        case .deviceAdded:
+            writeInt(&buf, Int32(5))
+
+        case let .other(raw):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(raw, into: &buf)
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePushWakeKind_lift(_ buf: RustBuffer) throws -> PushWakeKind {
+    return try FfiConverterTypePushWakeKind.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePushWakeKind_lower(_ value: PushWakeKind) -> RustBuffer {
+    return FfiConverterTypePushWakeKind.lower(value)
+}
+
+extension PushWakeKind: Equatable, Hashable {}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/* 
+ * Transport channel carrying the 3-stage handshake.
+ */
+
+public enum QrRendezvousChannelKind {
+    /**
+     * Optional untrusted stateless HTTP relay (`https://<relay>/rendezvous/<id>`).
+     */
+    case statelessRelay
+    /**
+     * Universal baseline fallback over the user's authenticated `OwnerMailbox` Space.
+     */
+    case ownerMailboxSpace
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQrRendezvousChannelKind: FfiConverterRustBuffer {
+    typealias SwiftType = QrRendezvousChannelKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QrRendezvousChannelKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .statelessRelay
+
+        case 2: return .ownerMailboxSpace
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: QrRendezvousChannelKind, into buf: inout [UInt8]) {
+        switch value {
+        case .statelessRelay:
+            writeInt(&buf, Int32(1))
+
+        case .ownerMailboxSpace:
+            writeInt(&buf, Int32(2))
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousChannelKind_lift(_ buf: RustBuffer) throws -> QrRendezvousChannelKind {
+    return try FfiConverterTypeQrRendezvousChannelKind.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrRendezvousChannelKind_lower(_ value: QrRendezvousChannelKind) -> RustBuffer {
+    return FfiConverterTypeQrRendezvousChannelKind.lower(value)
+}
+
+extension QrRendezvousChannelKind: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
@@ -16718,6 +17828,30 @@ private struct FfiConverterOptionTypeMailboxReadStateRecord: FfiConverterRustBuf
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterOptionTypePartridgeAppHandoff: FfiConverterRustBuffer {
+    typealias SwiftType = PartridgeAppHandoff?
+
+    static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePartridgeAppHandoff.write(value, into: &buf)
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePartridgeAppHandoff.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterOptionTypePendingGroupCreationStatus: FfiConverterRustBuffer {
     typealias SwiftType = PendingGroupCreationStatus?
 
@@ -17361,6 +18495,31 @@ private struct FfiConverterSequenceTypeOwnJoinRequestInfo: FfiConverterRustBuffe
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterSequenceTypePasskeyBundleView: FfiConverterRustBuffer {
+    typealias SwiftType = [PasskeyBundleView]
+
+    static func write(_ value: [PasskeyBundleView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePasskeyBundleView.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PasskeyBundleView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PasskeyBundleView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypePasskeyBundleView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterSequenceTypePendingGroupCreationStatus: FfiConverterRustBuffer {
     typealias SwiftType = [PendingGroupCreationStatus]
 
@@ -17863,6 +19022,14 @@ public func parseInviteLinkUrl(rawUrlOrFragment: String) throws -> ParsedInviteL
     })
 }
 
+public func parseQrRendezvousPayload(qrJson: String) throws -> QrRendezvousQrPayload {
+    return try FfiConverterTypeQrRendezvousQrPayload.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_func_parse_qr_rendezvous_payload(
+            FfiConverterString.lower(qrJson), $0
+        )
+    })
+}
+
 /**
  * Prepare one generated clean-chat route for iOS/Android. `request_json` must
  * be the platform's generated DTO JSON, not a hand-maintained wire schema.
@@ -17970,6 +19137,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_func_parse_invite_link_url() != 989 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_func_parse_qr_rendezvous_payload() != 39605 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_func_prepare_clean_chat_request() != 38872 {
@@ -18119,6 +19289,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_is_handle_closed() != 20885 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_issued_sibling_leaf_approval() != 54261 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_labyrinth_backup_unavailable_reason() != 46433 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18156,6 +19329,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_own_join_requests() != 10208 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_passkey_bundles_for_rp_id() != 21387 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_pending_labyrinth_queue() != 20194 {
@@ -18218,6 +19394,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_register_passkey_prf() != 59933 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_register_passkey_prf_with_rp_id() != 34098 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_remove_group_member() != 53894 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18272,6 +19451,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_set_history_backup_enabled() != 41785 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_set_witness_endpoint() != 26356 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_setup_recovery_code() != 11225 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18281,6 +19463,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_sign_out_and_wipe() != 8292 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_sign_sibling_leaf_approval() != 49554 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_start_fresh_labyrinth_backup() != 54686 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18288,6 +19473,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_start_otc_pairing_with_generated_code() != 19032 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_store_own_admission_proof() != 34332 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_sync() != 27939 {
@@ -18356,7 +19544,40 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_pushkeystore_load_cached_chat_dpop_token() != 11225 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousinitiatorhandle_accept_kem_reply() != 31276 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousinitiatorhandle_finish_handoff() != 4642 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousinitiatorhandle_offer_bytes() != 59756 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousinitiatorhandle_qr_payload_json() != 60008 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousresponderhandle_check_code() != 19652 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousresponderhandle_device_label() != 58074 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousresponderhandle_kem_accept_bytes() != 57635 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousresponderhandle_requested_jkt() != 10811 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_qrrendezvousresponderhandle_seal_confirmed_handoff() != 8184 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_constructor_catbirdmlsclient_open() != 52762 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_constructor_qrrendezvousinitiatorhandle_start() != 32893 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_constructor_qrrendezvousresponderhandle_accept_offer() != 4992 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_credentialvalidator_validate_credential() != 26399 {

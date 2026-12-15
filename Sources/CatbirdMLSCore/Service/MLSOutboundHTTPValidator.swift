@@ -48,13 +48,13 @@ enum MLSOutboundHTTPValidator {
     "blue.catbird.chat.",
     "blue.catbird.mlsChat.",
     "blue.catbird.mls.",
-    "blue.catbird.labyrinth.",
+    "blue.catbird.partridge.",
     "blue.catbird.push.",
     "com.atproto.space.",
   ]
 
   /// Exact `com.atproto.*` procedures/queries the native core sends: ATProto Space attachment
-  /// blob staging (`atproto#5187`) and public `blue.catbird.labyrinth.mailboxKeys` CAS/discovery.
+  /// blob staging (`atproto#5187`) and public `blue.catbird.partridge.mailboxKeys` CAS/discovery.
   /// Destructive or unrelated repo endpoints (`applyWrites`, etc.) remain blocked; `deleteRecord`
   /// passes only in the shape `mailboxKeysDeletionRepo(method:body:)` accepts.
   static let allowedPreparedRequestExactNSIDs: Set<String> = [
@@ -131,8 +131,8 @@ enum MLSOutboundHTTPValidator {
 
   static let deleteRecordNSID = "com.atproto.repo.deleteRecord"
 
-  /// The only permitted `com.atproto.repo.deleteRecord`: native Labyrinth account deletion
-  /// (`delete_all_mailbox_keys`) removing one public `blue.catbird.labyrinth.mailboxKeys` record
+  /// The only permitted `com.atproto.repo.deleteRecord`: native Partridge account deletion
+  /// (`delete_all_mailbox_keys`) removing one public `blue.catbird.partridge.mailboxKeys` record
   /// (`self` or a 12-digit per-epoch copy) under `swapRecord` CAS. Returns the target repo DID,
   /// which the caller must bind to the signed-in session before sending.
   static func mailboxKeysDeletionRepo(method: String, body: Data?) throws -> String {
@@ -140,7 +140,7 @@ enum MLSOutboundHTTPValidator {
           let body,
           let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
           Set(object.keys) == ["repo", "collection", "rkey", "swapRecord"],
-          object["collection"] as? String == "blue.catbird.labyrinth.mailboxKeys",
+          object["collection"] as? String == "blue.catbird.partridge.mailboxKeys",
           let rkey = object["rkey"] as? String,
           rkey == "self" || (rkey.utf8.count == 12 && rkey.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }),
           let swapRecord = object["swapRecord"] as? String, !swapRecord.isEmpty,

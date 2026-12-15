@@ -400,7 +400,8 @@ jobs:
           python3 Scripts/ffi-release.py local-manifest
           swift build
           Scripts/generate-signed-wake-fixture.sh "$CATBIRD_MLS_NATIVE_DIR"
-          CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1 swift test --skip CatbirdMLSGolden50Tests
+          CATBIRD_MLS_LOCAL_INTEGRATION=1 CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1 \
+            Scripts/ci-swift-test.sh "$RUNNER_TEMP/swift-test.log"
 
       - name: Archive paired release and provenance
         working-directory: CatbirdMLSCore

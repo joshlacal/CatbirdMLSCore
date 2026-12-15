@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Runs the package's Swift tests the way pull-request CI does: against the
-# published CatbirdMLSFFI release and the Package.swift revisions of Petrel and
-# PetrelCatbird (CATBIRD_MLS_LOCAL_INTEGRATION=0), skipping only the cases that
-# cannot pass in that mode. Any other failure fails the run.
+# Runs the package's Swift tests against either the published CatbirdMLSFFI
+# release (default: CATBIRD_MLS_LOCAL_INTEGRATION=0, used by PR CI) or a
+# locally built release XCFramework (CATBIRD_MLS_LOCAL_INTEGRATION=1, used by
+# build-ffi.yml), skipping only Golden50 and the 19 synthetic-`did:plc` tests
+# that require the non-distributable debug `--cfg catbird_mls_xctest_fixture`
+# archive (`DevelopmentIntegration/run-native-archive-tests.sh`).
 #
 # Usage: Scripts/ci-swift-test.sh [LOG_FILE]
 set -euo pipefail
@@ -10,15 +12,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 log="${1:-.build/ci-swift-test.log}"
 mkdir -p "$(dirname "$log")"
-export CATBIRD_MLS_LOCAL_INTEGRATION=0
+export CATBIRD_MLS_LOCAL_INTEGRATION="${CATBIRD_MLS_LOCAL_INTEGRATION:-0}"
 
-# Remote-mode exclusions. With the published v1.5.44 framework these tests
-# resolve their synthetic did:plc identities over the network and fail with
-# "DID document fetch for did:plc:... failed with HTTP 404" (or the same error
-# wrapped as "native_space_did_document"), on main as well as on any change.
-# They pass against a locally built framework (.github/workflows/nightly-local-ffi.yml,
-# .github/workflows/build-ffi.yml, and DevelopmentIntegration/run-local.sh).
-# Remove an entry once it passes here.
+# Synthetic-`did:plc` archive-fixture exclusions. Production/release XCFrameworks
+# (both published releases and locally built release frameworks from
+# `rebuild-ffi.sh` / `build-ffi.yml`) deliberately omit
+# `--cfg catbird_mls_xctest_fixture` so release binaries never accept in-process
+# mock PLC DID documents. These 19 tests therefore resolve synthetic `did:plc:*`
+# identities against public PLC and fail with HTTP 404 unless run via
+# `DevelopmentIntegration/run-native-archive-tests.sh` against the separate
+# debug fixture archive.
 remote_mode_failures=(
   AppGroupAndKeychainInvariantsTests/testI9PrepareForBackgroundClosesSqliteHandleAndResumesCleanly
   AppGroupAndKeychainInvariantsTests/testMissingReplyIsRecoverableThroughTheGeneratedTransportCallback
@@ -66,6 +69,11 @@ if grep -Eq "Executed [0-9]+ tests?, with ([0-9]+ tests? skipped and )?[1-9][0-9
   echo "An XCTest bundle reported failures" >&2
   exit 1
 fi
+if [[ "${CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE:-0}" = "1" ]] \
+  && grep -Eq "Executed [0-9]+ tests?, with [1-9][0-9]* tests? skipped" "$log"; then
+  echo "An XCTest bundle reported skipped tests while CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1" >&2
+  exit 1
+fi
 if ! grep -Eq "Executed [1-9][0-9]* tests?, with" "$log"; then
   echo "No XCTest cases ran" >&2
   exit 1
@@ -74,4 +82,4 @@ if ! grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$log"
   echo "No passing Swift Testing run was reported" >&2
   exit 1
 fi
-echo "Swift tests passed with ${#remote_mode_failures[@]} remote-mode exclusions and Golden50 skipped"
+echo "Swift tests passed with ${#remote_mode_failures[@]} xctest-fixture exclusions and Golden50 skipped"
