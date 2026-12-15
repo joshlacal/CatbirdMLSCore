@@ -1,5 +1,5 @@
 {
-  "originHash" : "c189d7dbde7789311690fefe9766b948350a35ebca147b0210391f25166f49e8",
+  "originHash" : "41219c5a081bc466413882bbd6a4be4d28e52d560ce1e2f829367a17e8f22643",
   "pins" : [
     {
       "identity" : "petrel",
@@ -14,7 +14,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/PetrelCatbird.git",
       "state" : {
-        "revision" : "51143a7354ce59a831a36bddab5e0fc56e2bcb23"
+        "revision" : "619743d72809d85a1a95cb99f984430582d9da20"
       }
     },
     {
