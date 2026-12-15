@@ -132,7 +132,7 @@
   },
   "identity": {
     "algorithm": "sha256",
-    "canonical_sha256": "0ae3b64401c7693eb01a73382975076576664aa89d59156cf9f513c221059412"
+    "canonical_sha256": "2f452f39bfcf9acc50844d1943122b546d1fef20c5dac9ccda15d5c816ac4ceb"
   },
   "interface": {
     "generated_swift": {
@@ -158,15 +158,15 @@
       "Petrel": "../../Petrel",
       "PetrelCatbird": "../../PetrelCatbird"
     },
-    "manifest_sha256": "b58c4593ee857f6b71f09cd9ab395e23c6b48f64425b2cd5770f124259b71d1c",
+    "manifest_sha256": "ccf8e5553eeaac8d83abc55f0457c95766b1a7db72da5fc5acc204e968648f65",
     "path": ".."
   },
-  "qualification": "unreviewed-candidate",
+  "qualification": "reviewed-source",
   "schema_version": 2,
   "scope": "apple-native-uniffi",
   "selected_inputs": {
     "path": "spaces-selected-inputs.json",
-    "sha256": "f6c27ed087f2272901dd90a6665999f520069cc4d7a93393b2fa7652281a5ae2"
+    "sha256": "24a0e3d55d31b1c3fecda41067887938beac1f988cb0f829311fb963d06b6156"
   },
   "source": {
     "bundle_sha256": "75c98bc995bd3b2ee1d42542ec06fdb2df5cd40c9f44820501e3b31a2d70bf3f",
