@@ -799,7 +799,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
       return Reply(status: 200, headers: ["Content-Type": "application/octet-stream"], body: bytes)
     case "com.atproto.space.getSpace":
       return reply(200, ["uri": space.raw, "policy": [
-        "$type": "blue.catbird.partridge.conversationPolicy", "authority": space.authority,
+        "$type": "blue.catbird.partridge.conversationPolicy", "authority": space.authority
       ]])
     default:
       throw Fault(message: "unsupported Space read")
@@ -1216,7 +1216,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
           "deviceId": deviceId,
           "keyId": JWTBase64URL.encode(Data(SHA256.hash(data: key))),
           "signingPublicKey": ["$bytes": key.base64EncodedString()],
-          "status": "active",
+          "status": "active"
         ]
       }])
     case "blue.catbird.partridge.getMemberDevices":

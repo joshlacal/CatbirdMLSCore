@@ -1,7 +1,7 @@
 import Foundation
 
 /// Untrusted stateless HTTP rendezvous relay client implementing Section 3 of
-/// `docs/specs/atproto-device-delegation-rendezvous-draft.md`:
+/// `docs/specs/partridge-stateless-qr-rendezvous.md`:
 /// - `POST /rendezvous` (`seq = 1`, ≤ 16 KiB opaque bytes, 180 s TTL)
 /// - `GET /rendezvous/:id` (supports `If-None-Match` → `304 Not Modified`)
 /// - `PUT /rendezvous/:id` (supports `If-Match` monotonic state transitions `1 → 2 → 3`)
@@ -56,47 +56,23 @@ public struct MLSQrRendezvousClient: Sendable {
 
     public var errorDescription: String? {
       switch self {
-      case .invalidRelayURL(let raw):
-        return "Invalid rendezvous relay URL: \(raw)"
-      case .invalidFrameSize(let size):
-        return "Rendezvous payload size \(size) bytes is outside 1...\(MLSQrRendezvousClient.maxFrameBytes) bytes"
-      case .httpStatus(let code):
-        return "Rendezvous relay returned HTTP \(code)"
+      case let .invalidRelayURL(raw):
+        "Invalid rendezvous relay URL: \(raw)"
+      case let .invalidFrameSize(size):
+        "Rendezvous payload size \(size) bytes is outside 1...\(MLSQrRendezvousClient.maxFrameBytes) bytes"
+      case let .httpStatus(code):
+        "Rendezvous relay returned HTTP \(code)"
       case .preconditionFailed:
-        return "Rendezvous channel state changed concurrently (HTTP 412)"
+        "Rendezvous channel state changed concurrently (HTTP 412)"
       case .conflict:
-        return "Rendezvous channel already completed (HTTP 409)"
+        "Rendezvous channel already completed (HTTP 409)"
       case .rateLimited:
-        return "Rendezvous relay rate limit reached (HTTP 429)"
+        "Rendezvous relay rate limit reached (HTTP 429)"
       case .capacityReached:
-        return "Rendezvous relay is temporarily at capacity (HTTP 503)"
+        "Rendezvous relay is temporarily at capacity (HTTP 503)"
       case .malformedResponse:
-        return "Rendezvous relay returned a malformed response"
+        "Rendezvous relay returned a malformed response"
       }
-    }
-  }
-
-  private struct CreateResponseJSON: Decodable {
-    let id: String
-    let url: String
-    let expiresIn: Int
-    let etag: String
-
-    private enum CodingKeys: String, CodingKey {
-      case id
-      case url
-      case expiresIn = "expires_in"
-      case etag
-    }
-  }
-
-  private struct PutResponseJSON: Decodable {
-    let etag: String
-    let expiresIn: Int
-
-    private enum CodingKeys: String, CodingKey {
-      case etag
-      case expiresIn = "expires_in"
     }
   }
 
@@ -138,7 +114,7 @@ public struct MLSQrRendezvousClient: Sendable {
     let (data, http) = try await perform(request, maxBytes: Self.maxMetadataResponseBytes)
     try checkStatus(http.statusCode, expected: [200, 201])
 
-    guard let parsed = try? JSONDecoder().decode(CreateResponseJSON.self, from: data),
+    guard let parsed = try? JSONDecoder().decode(RendezvousCreateResponseJSON.self, from: data),
           !parsed.id.isEmpty,
           let resolvedURL = Self.resolveChannelURL(parsed.url, relativeTo: relayBaseURL)
     else {
@@ -214,7 +190,7 @@ public struct MLSQrRendezvousClient: Sendable {
     let (data, http) = try await perform(request, maxBytes: Self.maxMetadataResponseBytes)
     try checkStatus(http.statusCode, expected: [200])
 
-    if let parsed = try? JSONDecoder().decode(PutResponseJSON.self, from: data) {
+    if let parsed = try? JSONDecoder().decode(RendezvousPutResponseJSON.self, from: data) {
       return PutOutcome(etag: parsed.etag, expiresIn: parsed.expiresIn)
     }
     let fallbackEtag = http.value(forHTTPHeaderField: "ETag") ?? ""
@@ -234,10 +210,12 @@ public struct MLSQrRendezvousClient: Sendable {
     request.cachePolicy = .reloadIgnoringLocalCacheData
     _ = try? await perform(request, maxBytes: Self.maxMetadataResponseBytes)
   }
+}
 
-  // MARK: - Private Helpers
+// MARK: - Private Helpers
 
-  private func validateRelayURL(_ url: URL) throws {
+private extension MLSQrRendezvousClient {
+  func validateRelayURL(_ url: URL) throws {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
           components.user == nil,
           components.password == nil,
@@ -249,10 +227,8 @@ public struct MLSQrRendezvousClient: Sendable {
     else {
       throw RelayError.invalidRelayURL(url.absoluteString)
     }
-    if allowLoopbackForTesting,
-       scheme == "http",
-       host == "127.0.0.1" || host == "::1" || host == "localhost"
-    {
+    let isLoopback = host == "127.0.0.1" || host == "::1" || host == "localhost"
+    if allowLoopbackForTesting, scheme == "http", isLoopback {
       return
     }
     do {
@@ -262,12 +238,14 @@ public struct MLSQrRendezvousClient: Sendable {
     }
   }
 
-  private static func rendezvousCollectionURL(from base: URL) -> URL {
+  static func rendezvousCollectionURL(from base: URL) -> URL {
     guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
       return base.appendingPathComponent("rendezvous")
     }
     var path = components.path
-    while path.hasSuffix("/") { path.removeLast() }
+    while path.hasSuffix("/") {
+      path.removeLast()
+    }
     if !path.hasSuffix("/rendezvous") {
       path += "/rendezvous"
     }
@@ -277,7 +255,7 @@ public struct MLSQrRendezvousClient: Sendable {
     return components.url ?? base.appendingPathComponent("rendezvous")
   }
 
-  private static func resolveChannelURL(_ raw: String, relativeTo base: URL) -> URL? {
+  static func resolveChannelURL(_ raw: String, relativeTo base: URL) -> URL? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.hasPrefix("/") {
       guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
@@ -291,7 +269,7 @@ public struct MLSQrRendezvousClient: Sendable {
     return URL(string: trimmed)
   }
 
-  private func perform(_ request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
+  func perform(_ request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
     if let customSession {
       return try await MLSBoundedURLSession.fetchData(for: request, maxBytes: maxBytes, session: customSession)
     }
@@ -302,8 +280,10 @@ public struct MLSQrRendezvousClient: Sendable {
     )
   }
 
-  private func checkStatus(_ status: Int, expected: Set<Int>) throws {
-    if expected.contains(status) { return }
+  func checkStatus(_ status: Int, expected: Set<Int>) throws {
+    if expected.contains(status) {
+      return
+    }
     switch status {
     case 409:
       throw RelayError.conflict
@@ -316,5 +296,29 @@ public struct MLSQrRendezvousClient: Sendable {
     default:
       throw RelayError.httpStatus(status)
     }
+  }
+}
+
+private struct RendezvousCreateResponseJSON: Decodable {
+  let id: String
+  let url: String
+  let expiresIn: Int
+  let etag: String
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case url
+    case expiresIn = "expires_in"
+    case etag
+  }
+}
+
+private struct RendezvousPutResponseJSON: Decodable {
+  let etag: String
+  let expiresIn: Int
+
+  private enum CodingKeys: String, CodingKey {
+    case etag
+    case expiresIn = "expires_in"
   }
 }

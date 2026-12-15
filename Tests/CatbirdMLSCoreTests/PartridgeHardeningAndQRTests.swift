@@ -23,11 +23,17 @@ struct PartridgeHardeningAndQRTests {
   }
 
   private final class NoopPushKeystore: PushKeystore, @unchecked Sendable {
-    func loadDbKey(accountDidHash: String) throws -> Data {
+    func loadDbKey(accountDidHash _: String) throws -> Data {
       Data(repeating: 0x01, count: 32)
     }
-    func loadSignatureKeypair(keyId: String) throws -> Data? { nil }
-    func loadCachedChatDpopToken(accountDidHash: String) throws -> String? { nil }
+
+    func loadSignatureKeypair(keyId _: String) throws -> Data? {
+      nil
+    }
+
+    func loadCachedChatDpopToken(accountDidHash _: String) throws -> String? {
+      nil
+    }
   }
 
   @Test("MLSPushExtensionProcessor routes all DeviceAdded wake variants through Rust without touching SQLite")
@@ -39,15 +45,8 @@ struct PartridgeHardeningAndQRTests {
     let keystore = NoopPushKeystore()
 
     for rawKind in ["deviceAdded", "device_added", "device-added", "mls_device_added"] {
-      let decoded = MLSPushExtensionProcessor.decodePushWakePayload(from: [
-        "kind": rawKind,
-        "conversation_id": newDeviceId,
-        "generation": 0,
-        "entry_seq": 1,
-        "message_id": "",
-        "recipient_account_hash": accountHash,
-        "fetch_required": false,
-      ])
+      let userInfo: [AnyHashable: Any] = ["kind": rawKind, "conversation_id": newDeviceId, "generation": 0, "entry_seq": 1, "message_id": "", "recipient_account_hash": accountHash, "fetch_required": false]
+      let decoded = MLSPushExtensionProcessor.decodePushWakePayload(from: userInfo)
       let wake = try #require(decoded, "Expected decodePushWakePayload to accept \(rawKind)")
       #expect(MLSPushExtensionProcessor.isDeviceAddedWake(wake))
 
@@ -64,6 +63,22 @@ struct PartridgeHardeningAndQRTests {
       #expect(preview.body.contains("open Catbird to remove it"))
       #expect(preview.conversationId == newDeviceId)
     }
+  }
+
+  private static func makePartridgeHandoffBundle() -> RendezvousHandoffBundle {
+    RendezvousHandoffBundle(
+      v: 1,
+      did: "did:plc:alicepartridge0000000000",
+      issuer: nil,
+      tokenEndpoint: nil,
+      delegatedAuthCode: nil,
+      scope: nil,
+      appHandoff: PartridgeAppHandoff(
+        partridgeEpochRoot: Data(repeating: 0xAA, count: 32).base64EncodedString(),
+        siblingApproveSig: Data(repeating: 0xBB, count: 64).base64EncodedString(),
+        siblingLeafCertJson: #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval"}"#
+      )
+    )
   }
 
   @Test("P2 hybrid-PQ QR rendezvous 3-stage roundtrip derives matching 2-digit check code and rejects wrong code")
@@ -83,38 +98,19 @@ struct PartridgeHardeningAndQRTests {
     #expect(parsed.r == channelUrl)
     #expect(!parsed.k.isEmpty)
 
-    let responder = try QrRendezvousResponderHandle.acceptOffer(
-      qrJson: qrJson,
-      offerBytes: offerBytes
-    )
+    let responder = try QrRendezvousResponderHandle.acceptOffer(qrJson: qrJson, offerBytes: offerBytes)
     #expect(try responder.requestedJkt() == jkt)
     #expect(try responder.deviceLabel() == "iPhone 17 Pro (iOS)")
 
-    let kemAccept = try responder.kemAcceptBytes()
-    let initiatorCheckCode = try initiator.acceptKemReply(kemAcceptBytes: kemAccept)
+    let initiatorCheckCode = try initiator.acceptKemReply(kemAcceptBytes: responder.kemAcceptBytes())
     let responderCheckCode = try responder.checkCode()
     #expect(initiatorCheckCode.count == 2)
     #expect(initiatorCheckCode == responderCheckCode)
 
-    let bundle = RendezvousHandoffBundle(
-      v: 1,
-      did: "did:plc:alicepartridge0000000000",
-      issuer: "https://swan.catbird.blue",
-      tokenEndpoint: "https://swan.catbird.blue/oauth/token",
-      delegatedAuthCode: "single-use-60s-code",
-      scope: "atproto",
-      appHandoff: PartridgeAppHandoff(
-        partridgeEpochRoot: Data(repeating: 0xAA, count: 32).base64EncodedString(),
-        siblingApproveSig: Data(repeating: 0xBB, count: 64).base64EncodedString(),
-        siblingLeafCertJson: #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval"}"#
-      )
-    )
+    let bundle = Self.makePartridgeHandoffBundle()
 
     // Wrong 2-digit check code must throw and consume/zeroize the responder handle (anti-brute-force).
-    let wrongResponder = try QrRendezvousResponderHandle.acceptOffer(
-      qrJson: qrJson,
-      offerBytes: offerBytes
-    )
+    let wrongResponder = try QrRendezvousResponderHandle.acceptOffer(qrJson: qrJson, offerBytes: offerBytes)
     let wrongExpected = try wrongResponder.checkCode()
     let wrongCode = wrongExpected == "00" ? "01" : "00"
     #expect(throws: Error.self) {
@@ -132,12 +128,15 @@ struct PartridgeHardeningAndQRTests {
   }
 
   @Test("MLSQrRendezvousClient rejects non-HTTPS, loopback, and oversized relay requests")
-  func qrRendezvousClientSSRFAndSizeGuards() async {
+  func qrRendezvousClientSSRFAndSizeGuards() async throws {
     let client = MLSQrRendezvousClient()
+    let insecureRelayURL = try #require(URL(string: "http://chat.catbird.blue"))
+    let loopbackChannelURL = try #require(URL(string: "https://127.0.0.1/rendezvous/abc"))
+    let validRelayURL = try #require(URL(string: "https://chat.catbird.blue"))
 
     do {
       _ = try await client.createChannel(
-        relayBaseURL: URL(string: "http://chat.catbird.blue")!,
+        relayBaseURL: insecureRelayURL,
         offerBytes: Data("{}".utf8)
       )
       Issue.record("Expected invalidRelayURL for HTTP relayBaseURL")
@@ -153,7 +152,7 @@ struct PartridgeHardeningAndQRTests {
 
     do {
       _ = try await client.fetchChannel(
-        url: URL(string: "https://127.0.0.1/rendezvous/abc")!,
+        url: loopbackChannelURL,
         ifNoneMatch: nil
       )
       Issue.record("Expected invalidRelayURL for loopback channel URL")
@@ -169,7 +168,7 @@ struct PartridgeHardeningAndQRTests {
 
     do {
       _ = try await client.createChannel(
-        relayBaseURL: URL(string: "https://chat.catbird.blue")!,
+        relayBaseURL: validRelayURL,
         offerBytes: Data(repeating: 0x41, count: MLSQrRendezvousClient.maxFrameBytes + 1)
       )
       Issue.record("Expected invalidFrameSize for oversized offer")

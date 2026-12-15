@@ -792,7 +792,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     XCTAssertEqual(
       missingSpaceScope.reason,
       .missingOAuthScopes(missingScopes: [
-        "space:blue.catbird.partridge.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.authorRedaction&collection=blue.catbird.partridge.batch&collection=blue.catbird.partridge.mek",
+        "space:blue.catbird.partridge.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.authorRedaction&collection=blue.catbird.partridge.batch&collection=blue.catbird.partridge.mek"
       ])
     )
 
@@ -801,7 +801,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       pdsSupportsSpaces: true,
       grantedScopes: Array(allScopes.prefix(4)) + [
         "space:blue.catbird.partridge.mailbox?manage=create&manage=delete",
-        "space:blue.catbird.partridge.conversation?authority=*",
+        "space:blue.catbird.partridge.conversation?authority=*"
       ]
     )
     XCTAssertFalse(oldScopeSession.eligible)
@@ -883,7 +883,7 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       )
     }
     let purge: [String: Any] = [
-      "repo": repo, "collection": "blue.catbird.partridge.mailboxKeys", "rkey": "self", "swapRecord": "bafyreiswap",
+      "repo": repo, "collection": "blue.catbird.partridge.mailboxKeys", "rkey": "self", "swapRecord": "bafyreiswap"
     ]
     XCTAssertEqual(try deletion(purge), repo)
     XCTAssertEqual(try deletion(purge.merging(["rkey": "000000000003"]) { $1 }), repo)
