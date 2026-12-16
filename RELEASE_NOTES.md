@@ -19,7 +19,7 @@
 
 `v1.5.46` (`#94`, `catbird-mls` `1e20815e`, `labyrinth` `156e1a4d`) completes the clean-slate Partridge wire/lexicon cutover and 5-plane `mls-ds` decoupling (`CB-44`–`CB-48`):
 
-- **`blue.catbird.partridge.*` namespace & decoupled planes:** Severed all history-backup, Space-relay, directory, and recovery-share duties from `mls-ds` onto owner-authority conversation shards (`#atproto_spaces` / `catbird-space-read-cap+jwt`), `#labyrinth_witness`, `#labyrinth_recovery` (`RecoveryCustodianBinding`), and offline `SequencerReceiptKeyBinding` verification.
+- **`blue.catbird.partridge.*` namespace & decoupled planes:** Added owner-authority conversation shards (`#atproto_spaces` / `catbird-space-read-cap+jwt`), separate `#labyrinth_witness` and `#labyrinth_recovery` endpoints, and offline `SequencerReceiptKeyBinding` verification. See [Space availability](docs/labyrinth-space-availability.md) for the verified home-service fallback.
 - **Dual-proof recovery, `DeviceAdded` push routing & P2 QR rendezvous:** Anchors `recoveryChainProof` against a local pin or trusted MLS leaf, routes `DeviceAdded` push wakes and S4 security events, and adds `MLSQrRendezvousClient` for post-OAuth stateless QR Partridge device handoff.
 
 ## v1.5.45 — `CircleOwnerState` CRDTs, `CatbirdNetGuard`, Quoted Replies & `ReplayDetected` Retry (2026-12-13)

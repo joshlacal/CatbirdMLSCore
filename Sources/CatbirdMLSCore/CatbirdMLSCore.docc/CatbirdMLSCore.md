@@ -1,14 +1,23 @@
 # ``CatbirdMLSCore``
 
-Apple host framework bridging Catbird apps and Notification Service Extensions (NSEs) to the Rust `catbird-mls` SDK (`CatbirdMLSFFI` `v1.5.48`, OpenMLS `0.10.0-rc.1` hybrid post-quantum ciphersuite `0x0010` `MLKEM768X25519`).
+Use Messaging Layer Security (MLS) in an Apple app and its Notification Service Extension.
 
 ## Overview
 
-Rust owns MLS group state, the per-account SQLCipher database, ordered synchronization, Circles cryptography, and 5-plane decoupled Partridge (`labyrinth` crate, wire namespace `blue.catbird.partridge.*`, `CB-44`–`CB-48`) message-history backup. `CatbirdMLSCore` supplies the Apple platform integrations:
+The Rust client manages encrypted groups, synchronization, the per-account SQLCipher database, Circles cryptography and Partridge history backup. CatbirdMLSCore connects that client to Apple storage, networking and app lifecycle APIs.
 
-- **Coordinator & Lifecycle (`MLSClientCoordinator`, `MLSAppGroupStorage`):** `@MainActor @Observable` coordinator running Rust operations off the main actor, managing canonicalized DID database paths (`<App Group>/catbird-mls/<sha256(did)>.db`), required `blue.catbird.partridge.*` OAuth scope checks, `prepareForBackground()` WAL checkpointing (`I9`), and explicit `retireCurrentDevice()` wipe flows.
-- **NSE Background Decryption (`MLSPushExtensionProcessor`):** Opens the shared App Group SQLCipher file in low-memory `OpenMode::PushExtension` without refreshing OAuth tokens (`I10`), reconciles cross-process writes through `PRAGMA data_version` inside `BEGIN IMMEDIATE` (`I7`), defers safely on unverified inline commits, and posts `blue.catbird.mls.nseDidCommit` (`I11`) after verified commits so the foreground app reloads immediately.
-- **Transport & Network Hardening (`PetrelPlatformTransport`, `CatbirdNetGuard`, `MLSOutboundHTTPValidator`):** Built on `Petrel` (`3.3.0`, `5e67a9da`) and `PetrelCatbird` (`619743d7`). Routes `blue.catbird.chat.*` directly to the home `mls-ds` (retrying idempotent `GET` requests once with fresh `getServiceAuth` on HTTP 401 `ReplayDetected`), forwards Space MAC/credential/`catbird-space-read-cap+jwt` headers verbatim to PDSes / `#atproto_spaces`, reaches `#labyrinth_witness` and `#labyrinth_recovery`, and enforces SSRF, DNS, and redirect blocks via `CatbirdNetGuard`.
-- **Partridge Hardening & Device Handoff (`MLSQrRendezvousClient`):** Supports Workstream D (`0xFF02` MLS leaf epoch-floor rollback defense, v6 MLS-bound `AES-256-DNDK-GCM` archive AAD, explicit Hard Shred), Workstream C (`generation+1` sequencer migration & control-seq markers), and post-OAuth stateless QR Partridge device handoff.
+### Coordinate the app and notification extension
 
-The `CatbirdMLS` target contains the UniFFI-generated Swift bindings (`Sources/CatbirdMLS/CatbirdMLS.swift`, rebuilt via `ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh`). To build or test locally against sibling checkouts, see the [package build instructions](https://github.com/joshlacal/CatbirdMLSCore#building).
+`MLSClientCoordinator` runs Rust operations off the main actor. `MLSAppGroupStorage` locates the shared database using a hash of the account’s decentralized identifier. Check `requiredSpacesScopes` for the OAuth grants needed for backup. Call `prepareForBackground()` to checkpoint the write-ahead log before suspension.
+
+`MLSPushExtensionProcessor` opens the shared database in push-extension mode without refreshing OAuth tokens. It defers unverified inline commits. After a verified commit, the extension posts `blue.catbird.mls.nseDidCommit` so the foreground app can reload shared state.
+
+### Route chat and backup requests
+
+`PetrelPlatformTransport` sends chat requests to the account’s home delivery service. An idempotent GET that receives HTTP 401 with `ReplayDetected` gets one retry with a fresh service token. `CatbirdNetGuard` and `MLSOutboundHTTPValidator` check outbound requests.
+
+The transport forwards Space credentials and read capabilities to the account’s data server or Spaces host. Partridge uses the `blue.catbird.partridge.*` namespace for encrypted history. Witness and recovery services can be separate, with a verified home-service fallback. `MLSQrRendezvousClient` supports device handoff after sign-in.
+
+### Match the Swift interface to the native framework
+
+Use `Package.swift` at the package revision your app resolves to identify the `CatbirdMLSFFI` archive and remote Petrel and PetrelCatbird revisions. `Package.resolved` records the Swift dependency graph. The release receipt in `Scripts/ffi-release-inputs.json` pairs the archive with the generated `CatbirdMLS` Swift interface and identifies the native sources. Follow the [package build instructions](https://github.com/joshlacal/CatbirdMLSCore#building) to select remote dependencies or verify local checkouts.

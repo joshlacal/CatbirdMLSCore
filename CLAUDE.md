@@ -4,26 +4,28 @@ Guidance for coding agents when working in `CatbirdMLSCore`.
 
 ## Overview
 
-`CatbirdMLSCore` is the thin Swift host layer over the Rust `catbird-mls` SDK (UniFFI `CatbirdMlsClient`, OpenMLS `0.10.0-rc.1` hybrid PQ suite `0x0010` `MLKEM768X25519`), shared by the Catbird app and its Notification Service Extension (NSE). Rust owns MLS/OpenMLS state, the SQLCipher database, sync, Circles crypto, the 5-plane decoupled Partridge (`labyrinth` crate, `blue.catbird.partridge.*`, `CB-44`–`CB-48`) archive, and push decryption. This package supplies only what needs Apple APIs: Keychain, App Group paths and file protection, the Petrel-backed HTTP transport, `CatbirdNetGuard` SSRF/DNS/redirect hardening, stateless QR Partridge handoff (`MLSQrRendezvousClient`), NSE entry points and Darwin notifications. There is no GRDB, no Swift MLS state and no Swift-side database schema.
+`CatbirdMLSCore` is the thin Swift host layer over the Rust `catbird-mls` SDK (UniFFI `CatbirdMlsClient`, hybrid OpenMLS suite `0x0010` `MLKEM768X25519`), shared by the Catbird app and its Notification Service Extension (NSE). Rust owns MLS/OpenMLS state, the SQLCipher database, sync, Circles crypto, the 5-plane decoupled Partridge (`labyrinth` crate, `blue.catbird.partridge.*`, `CB-44`–`CB-48`) archive, and push decryption. This package supplies only what needs Apple APIs: Keychain, App Group paths and file protection, the Petrel-backed HTTP transport, `CatbirdNetGuard` SSRF/DNS/redirect hardening, stateless QR Partridge handoff (`MLSQrRendezvousClient`), NSE entry points and Darwin notifications. There is no GRDB, no Swift MLS state and no Swift-side database schema.
 
-Release status (2026-12-16): **`v1.5.48`** (`checksum: 36492e8a88a1a55c7aa52722a43a87bba7a44986fc80da1f2620c52eb7f721ba`) is the published release-qualified Apple XCFramework on `main`, built from `catbird-mls` `5818029b9b56` and `labyrinth` `0fd437c1df0b` (Workstream D `#96`: `0xFF02` leaf floor, v6 MLS-bound AAD, explicit Hard Shred; Workstream C resilience `#95`; Partridge cutover `#94`), alongside `Petrel` `3.3.0` (`5e67a9da6379853b96a81febe3348ad337c07e5b`) and `PetrelCatbird` (`619743d72809d85a1a95cb99f984430582d9da20`). Native sources, generated interface hash and archive digest are recorded in `Scripts/ffi-release-inputs.json`. Rebuild after any source change (see [FFI workflow](#ffi-workflow)).
+For this checkout’s remote dependencies, read [Package.swift](Package.swift) and [Package.resolved](Package.resolved). The [release receipt](Scripts/ffi-release-inputs.json) identifies the native framework tag, source commits and SHA-256 digests for the archive and generated Swift interface. The Swift SDK revisions may differ from their Rust counterparts. See the [FFI workflow](#ffi-workflow) when changing native sources.
 
 ## Commands
 
+Export `CTL_AGENT` with your registered agent name before running these commands.
+
 ```bash
 # Build/test against exact sibling checkouts (verifies graph + framework manifest, writes provenance)
-CTL_AGENT=<agent> ~/.cargo/bin/ctl run --slot xcode -- \
+~/.cargo/bin/ctl run --slot xcode -- \
   DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration
 
-CTL_AGENT=<agent> ~/.cargo/bin/ctl run --slot xcode -- \
+~/.cargo/bin/ctl run --slot xcode -- \
   DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration --filter AppGroupAndKeychainInvariantsTests
 
-# Build strictly against published v1.5.48 binary + remote Petrel/PetrelCatbird pins
+# Use the native archive and remote SDK revisions selected in Package.swift
 unset CATBIRD_MLS_FFI_PATH
-CATBIRD_MLS_LOCAL_INTEGRATION=0 swift build
+CATBIRD_MLS_LOCAL_INTEGRATION=0 ~/.cargo/bin/ctl run --slot xcode -- swift build
 
 # Rebuild local 7-target Apple XCFramework + UniFFI Swift bindings
-CTL_AGENT=<agent> CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh
+CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh
 
 # Tooling tests
 python3 -m unittest discover -s Scripts/tests -v
@@ -55,20 +57,11 @@ Never boot or touch the `iPhone 18 Pro Max` simulator (`51D953A5-461C-42C0-A947-
 - **Keychain.** `KeychainPlatformKeyStore` (service `blue.catbird.mls.clean-slate`) creates items with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, keyed by `sha256(normalized_did)`, in the shared access group resolved at runtime.
 - **Device IDs.** Device IDs must be canonical UUIDv4. The verified native `LabyrinthSession` archive fails closed and rejects anything else.
 
-## Spaces eligibility and OAuth scopes (`blue.catbird.partridge.*`)
+## Spaces eligibility and OAuth scopes
 
-Following the Partridge clean-slate cutover (`#94`, `v1.5.46`), `MLSAppGroupStorage.requiredSpacesScopes` requires the explicit **`blue.catbird.partridge.*`** grants:
+Use `MLSAppGroupStorage.requiredSpacesScopes` in [MLSClientCoordinator.swift](Sources/CatbirdMLSCore/Client/MLSClientCoordinator.swift) for the exact grants. Check the full list, including `atproto`, blob access, mailbox keys, the `action=create` grants for both `blue.catbird.chat.device` and `blue.catbird.chat.deviceRevocation`, and the explicit `blue.catbird.partridge.*` Space actions and collections. The mailbox collection list includes `blue.catbird.partridge.inviteLinkSecret`. Keep the Swift list, Rust’s `REQUIRED_LABYRINTH_OAUTH_SCOPES`, Nest, Android and Catmos synchronized when the contract changes.
 
-- `atproto`
-- `blob:*/*`
-- `repo:blue.catbird.partridge.mailboxKeys`
-- `repo:blue.catbird.chat.device`
-- `space:blue.catbird.partridge.mailbox?action=create&action=delete&action=read&action=update&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.circleOwnerState&collection=blue.catbird.partridge.device&collection=blue.catbird.partridge.epoch&collection=blue.catbird.partridge.epochMember&collection=blue.catbird.partridge.otcSession&collection=blue.catbird.partridge.ownerBatch&collection=blue.catbird.partridge.readState&collection=blue.catbird.partridge.virtualDevice&manage=create&manage=delete`
-- `space:blue.catbird.partridge.conversation?action=create&action=delete&action=read&action=update&authority=*&collection=blue.catbird.partridge.attachmentManifest&collection=blue.catbird.partridge.authorRedaction&collection=blue.catbird.partridge.batch&collection=blue.catbird.partridge.mek`
-
-*(Verify exact collection parameters in `MLSAppGroupStorage.requiredSpacesScopes` / `catbird_mls::REQUIRED_LABYRINTH_OAUTH_SCOPES` whenever adding a collection; keep Swift, Rust, Nest, Android, and `catmos` synchronized.)*
-
-`MLSClientCoordinator.evaluateEligibility(...)` and `checkSpacesEligibility(grantedScopes:)` report any gap as `.missingOAuthScopes(missingScopes:)`. Any session holding retired `blue.catbird.labyrinth.*` scopes or default-action `space:...?manage=create&manage=delete` / `space:...?authority=*` forms is ineligible and must re-authorize (`/auth/upgrade` on Nest).
+Use `MLSClientCoordinator.evaluateEligibility(...)` with known host support or `checkSpacesEligibility(grantedScopes:)` on a running client. Inspect the result’s `reason`. A host without Spaces support yields `.pdsDoesNotSupportSpaces`. Missing grants on a supported host yield `.missingOAuthScopes(missingScopes:)`. Retired `blue.catbird.labyrinth.*` scopes and default-action Space grants alone are insufficient. Request the missing grants through Nest’s `/auth/upgrade` flow.
 
 ## Outbound request rules
 
@@ -77,11 +70,17 @@ Following the Partridge clean-slate cutover (`#94`, `v1.5.46`), `MLSAppGroupStor
 ## FFI workflow
 
 1. Change Rust in `../catbird-mls`, `../catbird-atproto` or `../labyrinth`, then commit or checkpoint it; the receipt records published commits, not dirty working copies.
-2. Run `CTL_AGENT=<agent> CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh` to build all seven Apple targets with `CATBIRD_MLS_FEATURES=labyrinth` (it refuses a build without `labyrinth`). It preserves the previous framework and interface under `_trash/ffi-rebuild/<UTC>/`, installs `Sources/CatbirdMLSFFI.xcframework` and `Sources/CatbirdMLS/CatbirdMLS.swift`, and writes `labyrinth-space-protocol.json` only after proving `catbird-mls`, `catbird-atproto` and the complete `labyrinth` workspace stayed unchanged.
+2. Run `CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh` to build all seven Apple targets with `CATBIRD_MLS_FEATURES=labyrinth` (it refuses a build without `labyrinth`). It preserves the previous framework and interface under `_trash/ffi-rebuild/<UTC>/`, installs `Sources/CatbirdMLSFFI.xcframework` and `Sources/CatbirdMLS/CatbirdMLS.swift`, and writes `labyrinth-space-protocol.json` only after proving `catbird-mls`, `catbird-atproto` and the complete `labyrinth` workspace stayed unchanged.
 3. Regenerate and verify `DevelopmentIntegration/spaces-apple-artifact-manifest.json` (commands in [DevelopmentIntegration/README.md](DevelopmentIntegration/README.md)).
 4. Run tests through `DevelopmentIntegration/run-local.sh` inside `ctl run --slot xcode`.
 
-`Package.swift` selects the FFI in this order: `CATBIRD_MLS_FFI_PATH` (must name a marker-verified local or simulator framework, otherwise evaluation stops), then a marker-verified `Sources/CatbirdMLSFFI.xcframework`, then a marker-verified `Sources/CatbirdMLSFFISimulator.xcframework`, then the published binary pinned in `Scripts/ffi-release-inputs.json`. `CATBIRD_MLS_LOCAL_INTEGRATION=0` skips sibling packages and automatic local-framework selection. The **`v1.5.48`** binary matches the checked-in `CatbirdMLS.swift` (`Scripts/ffi-release-inputs.json` records its generated Swift SHA-256, archive checksum `36492e8a88a1a55c7aa52722a43a87bba7a44986fc80da1f2620c52eb7f721ba`, and exact source commits, and `Package.swift` enforces them). Any interface change requires a new immutable release built with it, gated by CI Swift tests (`#91`) and Josh's approval.
+The [package manifest](Package.swift) selects the native framework in this order.
+
+1. An explicit `CATBIRD_MLS_FFI_PATH` must point to a verified full, simulator-only or device-only framework in this package. The device-only candidate requires explicit selection and cannot qualify a release.
+2. Unless `CATBIRD_MLS_LOCAL_INTEGRATION=0`, the manifest checks for `Sources/CatbirdMLSFFI.xcframework` first, then `Sources/CatbirdMLSFFISimulator.xcframework`. A failed verification stops selection.
+3. Without a local selection, the manifest uses the archive URL and checksum from `Package.swift`. In the checkout it checks the generated binding hash, tag and digest against [the release receipt](Scripts/ffi-release-inputs.json), and the native source commits against [the artifact manifest](DevelopmentIntegration/spaces-apple-artifact-manifest.json). SwiftPM verifies the downloaded archive checksum.
+
+A change to the generated interface requires a matching immutable framework release, the CI Swift tests and Josh’s approval.
 
 ## Deterministic coverage (`catbird-sim`)
 

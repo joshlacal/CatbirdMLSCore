@@ -4,16 +4,15 @@ How to work inside `CatbirdMLSCore`. Keep changes small and consistent with the 
 
 ## Build & Test Workflow
 
-Agents SHOULD build and test autonomously through the `ctl` Xcode slot when working in the shared workspace (`CTL_AGENT=<agent> ~/.cargo/bin/ctl run --slot xcode -- <cmd>`). Verify changes before reporting completion.
+In the shared workspace, export `CTL_AGENT` with your registered agent name and run builds and tests through `~/.cargo/bin/ctl run --slot xcode -- <cmd>`. Verify changes before reporting completion.
 
 See `~/Developer/AGENTS.md` for global agent guidelines.
 
-## Current Release & Dependency Pins (`main`)
+## Native framework and Swift dependencies
 
-- **`CatbirdMLSFFI`:** `v1.5.48` (`checksum: 36492e8a88a1a55c7aa52722a43a87bba7a44986fc80da1f2620c52eb7f721ba`), built from `catbird-mls` `5818029b9b56` and `labyrinth` `0fd437c1df0b` (OpenMLS `0.10.0-rc.1` suite `0x0010`, 5-plane `CB-44`–`CB-48` decoupling, Partridge `blue.catbird.partridge.*` cutover `#94`, Workstream C resilience `#95`, Workstream D `#96`).
-- **`Petrel`:** `3.3.0` (`5e67a9da6379853b96a81febe3348ad337c07e5b`).
-- **`PetrelCatbird`:** `619743d72809d85a1a95cb99f984430582d9da20`.
-- `Package.swift` cross-checks `CatbirdMLS.swift`'s SHA-256 against `Scripts/ffi-release-inputs.json` and `DevelopmentIntegration/spaces-apple-artifact-manifest.json` at manifest evaluation time.
+- Use this checkout’s [Package.swift](Package.swift) for the remote `Petrel` and `PetrelCatbird` revisions and the `CatbirdMLSFFI` download URL and checksum. Check [Package.resolved](Package.resolved) for the remote dependency graph.
+- [Scripts/ffi-release-inputs.json](Scripts/ffi-release-inputs.json) records the native release tag, source commits and SHA-256 digests for the archive and generated Swift interface. Check the Swift and Rust source revisions separately.
+- For a remote build, unset `CATBIRD_MLS_FFI_PATH` and set `CATBIRD_MLS_LOCAL_INTEGRATION=0`. An explicit path takes priority even when local integration is disabled. The manifest checks the release receipt against the generated Swift interface, [selected inputs](DevelopmentIntegration/spaces-selected-inputs.json) and [Apple artifact manifest](DevelopmentIntegration/spaces-apple-artifact-manifest.json) in a materialized checkout.
 
 ## Project Structure & Modules
 - `Sources/CatbirdMLSCore/Client` — `MLSAppGroupStorage` (App Group paths, DID hashing, `blue.catbird.partridge.*` scopes), `MLSPushExtensionProcessor` (NSE SQLCipher background decryption & `blue.catbird.mls.nseDidCommit` wakeups), `MLSClientCoordinator`, `MLSRealtimeStreamController`.
@@ -27,9 +26,9 @@ See `~/Developer/AGENTS.md` for global agent guidelines.
 - `DevelopmentIntegration/` — sibling-integration wrapper and the Space artifact manifests (receipts).
 
 ## Build, Test, and Development Commands
-- `CTL_AGENT=<agent> ~/.cargo/bin/ctl run --slot xcode -- DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration` — test against exact sibling checkouts with graph and framework verification.
-- `unset CATBIRD_MLS_FFI_PATH && CATBIRD_MLS_LOCAL_INTEGRATION=0 swift build` — build strictly against the published `v1.5.48` binary and remote `Petrel` / `PetrelCatbird` pins.
-- `CTL_AGENT=<agent> CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh` — rebuild the 7-target Apple XCFramework and generated interface from sibling `catbird-mls`, `catbird-atproto`, and `labyrinth`; then regenerate and verify `DevelopmentIntegration/spaces-apple-artifact-manifest.json` (see `DevelopmentIntegration/README.md`).
+- `~/.cargo/bin/ctl run --slot xcode -- DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration` — test against exact sibling checkouts with graph and framework verification.
+- `unset CATBIRD_MLS_FFI_PATH && CATBIRD_MLS_LOCAL_INTEGRATION=0 ~/.cargo/bin/ctl run --slot xcode -- swift build` — build with this revision’s remote framework and Swift dependencies.
+- `CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh` — rebuild the 7-target Apple XCFramework and generated interface from sibling `catbird-mls`, `catbird-atproto`, and `labyrinth`; then regenerate and verify `DevelopmentIntegration/spaces-apple-artifact-manifest.json` (see `DevelopmentIntegration/README.md`).
 - `python3 -m unittest discover -s Scripts/tests -v` — FFI and manifest tooling tests.
 
 ## Coding Style & Naming Conventions
