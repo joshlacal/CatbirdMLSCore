@@ -152,6 +152,50 @@ class PackageSelectionTests(unittest.TestCase):
                 binding = next(target for target in manifest["targets"] if target["name"] == "CatbirdMLS")
                 self.assertEqual(binding["path"], "Sources/CatbirdMLS")
 
+    def test_device_candidate_requires_explicit_path_and_own_receipt(self):
+        framework = self.package / "Sources/CatbirdMLSFFIDevice.xcframework"
+        key = "ios-arm64/libCatbirdMLSFFI.a"
+        library = framework / key
+        library.parent.mkdir(parents=True)
+        library.write_bytes(b"fixture library")
+        info = framework / "Info.plist"
+        info.write_bytes(b"fixture device info")
+        marker = framework / "labyrinth-space-protocol.json"
+        scope = "ios-arm64-device-only"
+        marker.write_text(json.dumps({
+            "protocolVersion": 20261023, "features": ["labyrinth"],
+            "artifactScope": scope, "sourceFingerprint": "0" * 64,
+            "generatedSwiftSHA256": hashlib.sha256(self.binding.read_bytes()).hexdigest(),
+            "librarySHA256": {key: hashlib.sha256(library.read_bytes()).hexdigest()},
+        }))
+        receipt = self.package / ".build/qualified-device-ffi.json"
+        receipt.parent.mkdir(exist_ok=True)
+        selection = self.package / "DevelopmentIntegration/spaces-selected-inputs.json"
+        receipt.write_text(json.dumps({
+            "scope": "apple-native-uniffi-device-only",
+            "qualification": "unreviewed-candidate",
+            "build": {"apple_artifact_scope": scope, "apple_targets": ["aarch64-apple-ios"]},
+            "source": {"bundle_sha256": "0" * 64},
+            "selected_inputs": {"sha256": hashlib.sha256(selection.read_bytes()).hexdigest()},
+            "framework": {"files": {str(p.relative_to(framework)): {"sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+                                    for p in (library, marker, info)}},
+        }))
+
+        result, manifest = dump_package(self.package, local=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ffi = next(target for target in manifest["targets"] if target["name"] == "CatbirdMLSFFI")
+        self.assertIn("CatbirdMLSFFI.xcframework.zip", ffi["url"])
+
+        explicit = {"CATBIRD_MLS_FFI_PATH": str(framework)}
+        result, manifest = dump_package(self.package, local=True, extra_environment=explicit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ffi = next(target for target in manifest["targets"] if target["name"] == "CatbirdMLSFFI")
+        self.assertEqual(ffi["path"], "Sources/CatbirdMLSFFIDevice.xcframework")
+        receipt.rename(receipt.with_name("qualified-simulator-ffi.json"))
+        result, _ = dump_package(self.package, local=True, extra_environment=explicit)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CATBIRD_MLS_FFI_PATH does not match", result.stderr)
+
     def test_manifest_rejects_ambiguous_local_selection_value(self):
         result, _ = dump_package(self.package, extra_environment={"CATBIRD_MLS_LOCAL_INTEGRATION": "yes"})
         self.assertNotEqual(result.returncode, 0)

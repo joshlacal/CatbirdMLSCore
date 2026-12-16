@@ -34,7 +34,8 @@ ensure_ios_sdk
 export CATBIRD_MLS_APPLE_SCOPE="${CATBIRD_MLS_APPLE_SCOPE:-apple-all-targets}"
 case "$CATBIRD_MLS_APPLE_SCOPE" in
     apple-all-targets) framework_name="CatbirdMLSFFI.xcframework" ;;
-    ios-arm64-simulator-only) framework_name="CatbirdMLSFFISimulator.xcframework" ;;
+    ios-arm64-simulator-only) framework_name="CatbirdMLSFFISimulator.xcframework"; receipt_name="qualified-simulator-ffi.json" ;;
+    ios-arm64-device-only) framework_name="CatbirdMLSFFIDevice.xcframework"; receipt_name="qualified-device-ffi.json" ;;
     *) echo "Unsupported Apple artifact scope: $CATBIRD_MLS_APPLE_SCOPE" >&2; exit 1 ;;
 esac
 
@@ -187,12 +188,12 @@ echo "📄 Step 4: Updating Swift bindings..."
 mkdir -p "$space_bindings_dir"
 cp build/bindings/CatbirdMLS.swift "$space_bindings_dir/"
 echo "✅ Swift bindings updated"
-if [ "$CATBIRD_MLS_APPLE_SCOPE" = ios-arm64-simulator-only ]; then
+if [ "$CATBIRD_MLS_APPLE_SCOPE" != apple-all-targets ]; then
     python3 "$artifact_manifest_tool" generate --qualification unreviewed-candidate \
         --core "$core_dir" --native "$native_dir" --atproto "$atproto_dir" --labyrinth "$labyrinth_dir" \
         --petrel "$core_dir/../Petrel" --petrel-catbird "$core_dir/../PetrelCatbird" \
         --selected-inputs "$core_dir/DevelopmentIntegration/spaces-selected-inputs.json" \
-        --framework "$core_dir/Sources/$framework_name" --output "$core_dir/.build/qualified-simulator-ffi.json"
+        --framework "$core_dir/Sources/$framework_name" --output "$core_dir/.build/$receipt_name"
 fi
 
 

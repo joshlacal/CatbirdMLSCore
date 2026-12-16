@@ -108,7 +108,7 @@ class AppleArtifactManifestTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def build(self, framework=None):
+    def build(self, framework=None, qualification="unreviewed-candidate"):
         return self.module.build_manifest(
             core=self.core,
             native=self.native,
@@ -118,7 +118,7 @@ class AppleArtifactManifestTests(unittest.TestCase):
             petrel_catbird=self.petrel_catbird,
             selected_inputs=self.selected,
             identities=self.identities,
-            qualification="unreviewed-candidate",
+            qualification=qualification,
             framework=framework,
             toolchains={"rustc": "rustc fixture", "swift": "swift fixture"},
         )
@@ -246,6 +246,35 @@ class AppleArtifactManifestTests(unittest.TestCase):
         path = self.root / "simulator-manifest.json"
         self.module.write_manifest(path, manifest)
         self.module.verify_manifest(path)
+
+    def test_device_artifact_is_an_arm64_only_candidate(self):
+        full = self.core / "Sources/CatbirdMLSFFI.xcframework"
+        framework = self.core / "Sources/CatbirdMLSFFIDevice.xcframework"
+        full.rename(framework)
+        marker_path = framework / "labyrinth-space-protocol.json"
+        marker = json.loads(marker_path.read_text())
+        marker["artifactScope"] = "ios-arm64-device-only"
+        marker_path.write_text(json.dumps(marker))
+        with self.assertRaisesRegex(RuntimeError, "architecture matrix"):
+            self.build(framework)
+        plist = framework / "Info.plist"
+        value = plistlib.loads(plist.read_bytes())
+        device = next(item for item in value["AvailableLibraries"]
+                      if item["LibraryIdentifier"] == "ios-arm64")
+        value["AvailableLibraries"] = [device]
+        plist.write_bytes(plistlib.dumps(value))
+        manifest = self.build(framework)
+        self.assertEqual(manifest["scope"], "apple-native-uniffi-device-only")
+        self.assertEqual(manifest["build"]["apple_targets"], ["aarch64-apple-ios"])
+        path = self.root / "qualified-device-ffi.json"
+        self.module.write_manifest(path, manifest)
+        self.module.verify_manifest(path)
+        with self.assertRaisesRegex(RuntimeError, "unreviewed candidate"):
+            self.build(framework, qualification="reviewed-source")
+        device["SupportedPlatformVariant"] = "simulator"
+        plist.write_bytes(plistlib.dumps(value))
+        with self.assertRaisesRegex(RuntimeError, "architecture matrix"):
+            self.build(framework)
 
     def test_verify_rejects_changed_native_source(self):
         manifest = self.build()

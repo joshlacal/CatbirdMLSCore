@@ -12,7 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class RebuildPreservationTests(unittest.TestCase):
     def check_rebuild_retains_every_replaced_artifact(self, scope):
-        framework_name = "CatbirdMLSFFISimulator.xcframework" if scope == "ios-arm64-simulator-only" else "CatbirdMLSFFI.xcframework"
+        framework_name = {
+            "apple-all-targets": "CatbirdMLSFFI.xcframework",
+            "ios-arm64-device-only": "CatbirdMLSFFIDevice.xcframework",
+            "ios-arm64-simulator-only": "CatbirdMLSFFISimulator.xcframework",
+        }[scope]
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
             core = workspace / "CatbirdMLSCore"
@@ -59,16 +63,18 @@ class RebuildPreservationTests(unittest.TestCase):
             (other / "keep").write_text("unselected framework")
 
             # Use the same slice layout the rebuild hashes before replacing the package.
-            # The simulator path also issues a source receipt; only the VCS/tool identities are fixtures.
-            slice_id = "ios-arm64-simulator"
+            # Partial builds also issue a source receipt. Only VCS/tool identities are fixtures.
+            device = scope == "ios-arm64-device-only"
+            slice_id = "ios-arm64" if device else "ios-arm64-simulator"
             slice_library = Path(slice_id) / "libCatbirdMLSFFI.a"
             with (workspace / "slice-info.plist").open("wb") as file:
                 plistlib.dump({"AvailableLibraries": [{
                     "LibraryIdentifier": slice_id, "LibraryPath": "libCatbirdMLSFFI.a",
-                    "SupportedPlatform": "ios", "SupportedPlatformVariant": "simulator",
+                    "SupportedPlatform": "ios",
+                    **({} if device else {"SupportedPlatformVariant": "simulator"}),
                     "SupportedArchitectures": ["arm64"],
                 }]}, file)
-            if scope == "ios-arm64-simulator-only":
+            if scope != "apple-all-targets":
                 (core / "DevelopmentIntegration").mkdir()
                 (core / "DevelopmentIntegration/spaces-selected-inputs.json").write_text('{"repos":[]}')
                 (core / "Package.swift").write_text("// fixture")
@@ -131,6 +137,11 @@ class RebuildPreservationTests(unittest.TestCase):
             import json
             marker = json.loads((framework / "labyrinth-space-protocol.json").read_text())
             self.assertEqual(marker["artifactScope"], scope)
+            if device:
+                receipt = json.loads((core / ".build/qualified-device-ffi.json").read_text())
+                self.assertEqual(receipt["scope"], "apple-native-uniffi-device-only")
+                self.assertFalse((core / ".build/qualified-simulator-ffi.json").exists())
+                self.assertFalse((core / "DevelopmentIntegration/spaces-apple-artifact-manifest.json").exists())
             expected_fingerprint = subprocess.run(
                 [
                     "python3",
@@ -156,6 +167,9 @@ class RebuildPreservationTests(unittest.TestCase):
 
     def test_simulator_rebuild_is_separate_and_marked_partial(self):
         self.check_rebuild_retains_every_replaced_artifact("ios-arm64-simulator-only")
+
+    def test_device_rebuild_is_separate_and_marked_partial(self):
+        self.check_rebuild_retains_every_replaced_artifact("ios-arm64-device-only")
 
     def test_rebuild_rejects_native_source_change_during_generation(self):
         with tempfile.TemporaryDirectory() as directory:

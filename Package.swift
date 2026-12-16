@@ -58,6 +58,8 @@ let localFFI = "Sources/CatbirdMLSFFI.xcframework"
 let localFFIPath = packageRoot.appendingPathComponent(localFFI).standardizedFileURL
 let simulatorFFI = "Sources/CatbirdMLSFFISimulator.xcframework"
 let simulatorFFIPath = packageRoot.appendingPathComponent(simulatorFFI).standardizedFileURL
+let deviceFFI = "Sources/CatbirdMLSFFIDevice.xcframework"
+let deviceFFIPath = packageRoot.appendingPathComponent(deviceFFI).standardizedFileURL
 
 func readObject(_ file: URL) -> [String: Any]? {
   guard let data = try? Data(contentsOf: file) else { return nil }
@@ -76,7 +78,13 @@ func digest(_ file: URL) -> String? {
 let bindingHash = digest(packageRoot.appendingPathComponent("Sources/CatbirdMLS/CatbirdMLS.swift"))
 
 func qualifiedLocalArtifact(_ url: URL, scope: String) -> Bool {
-  let receiptPath = scope == "apple-all-targets" ? "DevelopmentIntegration/spaces-apple-artifact-manifest.json" : ".build/qualified-simulator-ffi.json"
+  let receiptPath: String
+  switch scope {
+  case "apple-all-targets": receiptPath = "DevelopmentIntegration/spaces-apple-artifact-manifest.json"
+  case "ios-arm64-simulator-only": receiptPath = ".build/qualified-simulator-ffi.json"
+  case "ios-arm64-device-only": receiptPath = ".build/qualified-device-ffi.json"
+  default: return false
+  }
   let receiptURL = packageRoot.appendingPathComponent(receiptPath)
   let selectedInputs = packageRoot.appendingPathComponent("DevelopmentIntegration/spaces-selected-inputs.json")
   guard let receipt = readObject(receiptURL),
@@ -93,6 +101,16 @@ func qualifiedLocalArtifact(_ url: URL, scope: String) -> Bool {
         let files = framework["files"] as? [String: [String: Any]],
         Set(libraryHashes.keys) == Set(files.keys.filter { $0.hasSuffix("/libCatbirdMLSFFI.a") })
   else { return false }
+  if scope == "ios-arm64-device-only" {
+    guard receipt["scope"] as? String == "apple-native-uniffi-device-only",
+          receipt["qualification"] as? String == "unreviewed-candidate",
+          let build = receipt["build"] as? [String: Any],
+          build["apple_artifact_scope"] as? String == scope,
+          build["apple_targets"] as? [String] == ["aarch64-apple-ios"],
+          Set(libraryHashes.keys) == ["ios-arm64/libCatbirdMLSFFI.a"],
+          files["Info.plist"] != nil, files["labyrinth-space-protocol.json"] != nil
+    else { return false }
+  }
   return files.allSatisfy { path, record in
     guard let expected = record["sha256"] as? String else { return false }
     return digest(url.appendingPathComponent(path)) == expected
@@ -103,7 +121,9 @@ let selectedLocalRelativeFFI: String? = {
   let candidates = [(localFFI, localFFIPath, "apple-all-targets"), (simulatorFFI, simulatorFFIPath, "ios-arm64-simulator-only")]
   if let explicit = environment["CATBIRD_MLS_FFI_PATH"] {
     let selected = URL(fileURLWithPath: explicit).standardizedFileURL
-    guard let (name, url, scope) = candidates.first(where: { $0.1 == selected }), qualifiedLocalArtifact(url, scope: scope) else {
+    // A one-device candidate must never participate in automatic or release selection.
+    let explicitCandidates = candidates + [(deviceFFI, deviceFFIPath, "ios-arm64-device-only")]
+    guard let (name, url, scope) = explicitCandidates.first(where: { $0.1 == selected }), qualifiedLocalArtifact(url, scope: scope) else {
       fatalError("CATBIRD_MLS_FFI_PATH does not match the recorded native source, Swift bindings and library checksums. Rebuild the XCFramework and regenerate its Apple artifact manifest.")
     }
     return name
