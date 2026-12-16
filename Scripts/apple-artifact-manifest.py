@@ -19,6 +19,7 @@ EXCLUDED_NATIVE_PARTS = {
     "target",
     "CatbirdMLSFFI.xcframework",
     "CatbirdMLSFFISimulator.xcframework",
+    "CatbirdMLSFFIDevice.xcframework",
 }
 # Rust embeds JSON contracts with include_str!, and shell/Python scripts drive
 # the native build and binding generation. A source receipt must detect changes
@@ -32,6 +33,19 @@ APPLE_TARGETS = {
         "x86_64-apple-ios-macabi",
     ],
     "ios-arm64-simulator-only": ["aarch64-apple-ios-sim"],
+    "ios-arm64-device-only": ["aarch64-apple-ios"],
+}
+
+APPLE_FRAMEWORK_NAMES = {
+    "apple-all-targets": "CatbirdMLSFFI.xcframework",
+    "ios-arm64-simulator-only": "CatbirdMLSFFISimulator.xcframework",
+    "ios-arm64-device-only": "CatbirdMLSFFIDevice.xcframework",
+}
+
+APPLE_MANIFEST_SCOPES = {
+    "apple-all-targets": "apple-native-uniffi",
+    "ios-arm64-simulator-only": "apple-native-uniffi-simulator-only",
+    "ios-arm64-device-only": "apple-native-uniffi-device-only",
 }
 
 
@@ -311,6 +325,7 @@ def validate_framework_scope(framework, scope):
             ("macos", None, ("arm64", "x86_64")),
         },
         "ios-arm64-simulator-only": {("ios", "simulator", ("arm64",))},
+        "ios-arm64-device-only": {("ios", None, ("arm64",))},
     }.get(scope)
     if expected is None or actual != expected or len(framework["libraries"]) != len(expected):
         raise RuntimeError("Native framework architecture matrix does not match artifact scope")
@@ -385,7 +400,9 @@ def build_manifest(
     artifact_scope = marker.get("artifactScope")
     framework_identity = framework_record(framework, base)
     validate_framework_scope(framework_identity, artifact_scope)
-    expected_name = "CatbirdMLSFFISimulator.xcframework" if artifact_scope == "ios-arm64-simulator-only" else "CatbirdMLSFFI.xcframework"
+    expected_name = APPLE_FRAMEWORK_NAMES[artifact_scope]
+    if artifact_scope == "ios-arm64-device-only" and qualification != "unreviewed-candidate":
+        raise RuntimeError("A device-only artifact must remain an unreviewed candidate")
     if framework != core / "Sources" / expected_name:
         raise RuntimeError("Native framework path does not match artifact scope")
     if not selected_inputs.is_file():
@@ -404,7 +421,7 @@ def build_manifest(
     source = bundle["native"]
     manifest = {
         "schema_version": 1 if base is None else 2,
-        "scope": "apple-native-uniffi-simulator-only" if artifact_scope == "ios-arm64-simulator-only" else "apple-native-uniffi",
+        "scope": APPLE_MANIFEST_SCOPES[artifact_scope],
         "qualification": qualification,
         "selected_inputs": {
             "path": recorded_path(selected_inputs, base),
@@ -533,7 +550,12 @@ def verify_manifest(path):
     framework = manifest["framework"]
     framework_path = located(framework["path"])
     current_framework = framework_record(framework_path)
-    validate_framework_scope(current_framework, manifest["build"]["apple_artifact_scope"])
+    artifact_scope = manifest["build"]["apple_artifact_scope"]
+    validate_framework_scope(current_framework, artifact_scope)
+    require_equal(manifest["scope"], APPLE_MANIFEST_SCOPES[artifact_scope], "manifest scope")
+    require_equal(framework_path, core / "Sources" / APPLE_FRAMEWORK_NAMES[artifact_scope], "framework scope path")
+    if artifact_scope == "ios-arm64-device-only":
+        require_equal(manifest["qualification"], "unreviewed-candidate", "device candidate qualification")
     require_equal(manifest["build"]["apple_targets"], APPLE_TARGETS[manifest["build"]["apple_artifact_scope"]], "artifact target scope")
     require_equal(current_framework["files"], framework["files"], "framework file map")
     require_equal(current_framework["libraries"], framework["libraries"], "framework architecture matrix")
