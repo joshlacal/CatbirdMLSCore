@@ -36,17 +36,21 @@ class ArtifactGuards(unittest.TestCase):
                 z.writestr(name, body)
         return data.getvalue()
 
-    def build_fixture(self, mutate=None):
+    def build_fixture(self, mutate=None, features=None):
         framework = {'Info.plist': b'plist fixture'}
         paired = {'CatbirdMLS.swift': b'Swift fixture', 'CatbirdMLSFFI.h': b'header fixture', 'CatbirdMLSFFI.modulemap': b'module fixture'}
+        if features is not None:
+            framework['labyrinth-space-protocol.json'] = json.dumps({'features': features}).encode()
         binary = self.zip_bytes({'CatbirdMLSFFI.xcframework/' + k: v for k, v in framework.items()})
         resolved = json.dumps({'pins': [{'identity': 'dependency', 'state': {'revision': 'f' * 40}}]}).encode()
         libraries = [{'SupportedPlatform': p, 'SupportedPlatformVariant': v, 'SupportedArchitectures': sorted(archs)} for (p, v), archs in a.ffi.MATRIX.items()]
-        proof = {'inputs': {'sources': self.expected['sources'], 'release_tag': 'v1.5.18', 'committed_swift_sha256': self.digest(paired['CatbirdMLS.swift'])},
+        proof = {'inputs': {'sources': self.expected['sources'], 'release_tag': self.expected['release_tag'], 'committed_swift_sha256': self.digest(paired['CatbirdMLS.swift'])},
                  'workflow_run': {'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': '1' * 40},
                  'archive': {'name': 'CatbirdMLSFFI.xcframework.zip', 'size_bytes': len(binary), 'sha256': self.digest(binary)},
                  'verification': {'libraries': libraries, 'framework_sha256': {k: self.digest(v) for k, v in framework.items()}, 'paired_files_sha256': {k: self.digest(v) for k, v in paired.items()}},
                  'resolved_swift_dependencies': {name: {'sha256': self.digest(resolved), 'pins': json.loads(resolved)['pins']} for name in ('CatbirdMLSCore', 'PetrelCatbird')}}
+        if features is not None:
+            proof['inputs']['features'] = features
         if mutate:
             mutate(proof)
         files = {'CatbirdMLSFFI.xcframework.zip': binary, 'CatbirdMLSFFI.xcframework.zip.sha256': self.digest(binary) + '  CatbirdMLSFFI.xcframework.zip\n', 'release-support/ffi-provenance.json': json.dumps(proof)}
@@ -68,6 +72,33 @@ class ArtifactGuards(unittest.TestCase):
         self.assertEqual(receipt['artifact_id'], 456)
         self.assertFalse((self.workspace / 'metadata/CatbirdMLSFFI.xcframework.zip').exists())
         self.assertTrue((self.workspace / 'metadata/ffi-provenance.json').exists())
+
+    def test_staged_receipt_records_verified_features(self):
+        self.expected['release_tag'] = 'v1.5.49'
+        features = ['labyrinth', 'state-v4-compat']
+        self.build_fixture(features=features)
+        self.assertEqual(self.verify()['features'], features)
+
+    def test_rejects_staged_artifact_without_writer_evidence(self):
+        self.expected['release_tag'] = 'v1.5.49'
+        self.build_fixture()
+        with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
+            self.verify()
+
+    def test_rejects_default_writer_despite_staged_provenance(self):
+        self.expected['release_tag'] = 'v1.5.49'
+
+        def claim_staged(proof):
+            proof['inputs']['features'] = ['labyrinth', 'state-v4-compat']
+
+        self.build_fixture(claim_staged, features=['labyrinth'])
+        with self.assertRaisesRegex(ValueError, 'framework features'):
+            self.verify()
+
+    def test_staged_publication_rejects_receipt_without_writer(self):
+        self.expected['release_tag'] = 'v1.5.49'
+        with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
+            a.publication(self.workspace, self.expected, {'features': ['labyrinth']}, 'a' * 40, {})
 
     def test_rejects_unsuccessful_or_wrong_run(self):
         self.build_fixture()

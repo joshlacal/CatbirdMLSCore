@@ -361,6 +361,40 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
         self.assertEqual(len(marker['librarySHA256']), 4)
         self.assertEqual(len(list((self.root / 'release-support/slices').glob('*-manifest.json'))), 4)
 
+    def test_staged_writer_survives_every_apple_slice(self):
+        features = ['labyrinth', 'state-v4-compat']
+        with patch.dict(os.environ, {'RELEASE_TAG': 'v1.5.49', 'CATBIRD_MLS_FEATURES': ','.join(features)}):
+            ffi.preflight(self.root)
+            inputs = json.loads((self.root / 'release-support/inputs.json').read_text())
+            self.assertEqual(inputs['features'], features)
+            slices = self.produce_all_slices()
+            ffi.assemble(self.root, slices)
+            ffi.verify(self.root)
+            marker = self.root / 'Sources/CatbirdMLSFFI.xcframework/labyrinth-space-protocol.json'
+            evidence = json.loads(marker.read_text())
+            self.assertEqual(evidence['features'], features)
+            self.assertEqual(len(evidence['librarySHA256']), 4)
+            for path in slices.glob('*/slice-manifest.json'):
+                self.assertEqual(json.loads(path.read_text())['features'], features)
+            marker.write_text(json.dumps({**evidence, 'features': ['labyrinth']}))
+            with self.assertRaisesRegex(ValueError, 'framework features'):
+                ffi.verify(self.root)
+
+    def test_staged_writer_rejects_default_and_drifted_features(self):
+        with patch.dict(os.environ, {'RELEASE_TAG': 'v1.5.49'}):
+            with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
+                ffi.preflight(self.root)
+            with patch.dict(os.environ, {'CATBIRD_MLS_FEATURES': 'labyrinth,state-v4-compat'}):
+                ffi.preflight(self.root)
+                slices = self.produce_all_slices()
+            with self.assertRaisesRegex(ValueError, 'features'):
+                ffi.assemble(self.root, slices)
+
+    def test_release_workflow_passes_staged_features_to_cargo(self):
+        workflow = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()
+        self.assertIn("inputs.release_tag == 'v1.5.49' && 'labyrinth,state-v4-compat' || 'labyrinth'", workflow)
+        self.assertIn('cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"', workflow)
+
     def test_package_slice_rejects_binding_drift(self):
         ffi.preflight(self.root)
         native = self.parent / 'catbird-mls'
@@ -416,6 +450,7 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
             ('run_id', lambda d: d['workflow_run'].update({'GITHUB_RUN_ID': '111111'}), 'workflow_run'),
             ('toolchain', lambda d: d['toolchain'].update({'rustc': 'rustc 1.90.0'}), 'toolchain'),
             ('source', lambda d: d['sources'].update({'catbird-mls': 'f' * 40}), 'sources'),
+            ('features', lambda d: d.update({'features': ['labyrinth', 'state-v4-compat']}), 'features'),
         ):
             with self.subTest(label=label):
                 mutated = json.loads(json.dumps(original))

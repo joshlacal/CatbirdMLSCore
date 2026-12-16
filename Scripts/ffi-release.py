@@ -37,6 +37,8 @@ XCFRAMEWORK_VARIANTS = (
 )
 PAIRED_FILES = ('CatbirdMLS.swift', 'CatbirdMLSFFI.h', 'CatbirdMLSFFI.modulemap')
 SPACE_PROTOCOL_VERSION = 20261023
+STAGED_WRITER_TAG = 'v1.5.49'
+STAGED_WRITER_FEATURES = ['labyrinth', 'state-v4-compat']
 
 
 def require(condition, message):
@@ -147,10 +149,18 @@ def source_bundle_fingerprint(native):
     return manifest_tools()['source_bundle_fingerprint'](native, (atproto, labyrinth))
 
 
-def parse_features():
+def check_writer_features(release, features):
+    # Older receipts predate feature selection. Only this rollout requires
+    # the binding-aware v4 writer until every shared-vault reader supports v5.
+    if release == STAGED_WRITER_TAG:
+        require(features == STAGED_WRITER_FEATURES, f'{release} requires features labyrinth,state-v4-compat')
+
+
+def parse_features(release):
     raw = os.environ.get('CATBIRD_MLS_FEATURES', '')
     features = sorted(set(filter(None, re.split(r'[\s,]+', raw))))
     require('labyrinth' in features, 'CATBIRD_MLS_FEATURES must include labyrinth')
+    check_writer_features(release, features)
     return features
 
 
@@ -209,6 +219,7 @@ def normalize_xcframework_plist(plist_path):
 def preflight(root):
     release = os.environ['RELEASE_TAG']
     require(re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', release), 'Use a new versioned release tag')
+    features = parse_features(release) if release == STAGED_WRITER_TAG else None
     native = native_checkout(root)
     sdk_hashes = native_sdks(native)
     native_refs = {'Petrel-rust': 'PETREL_RUST_REF', 'PetrelCatbird-rust': 'PETREL_CATBIRD_RUST_REF'}
@@ -239,6 +250,7 @@ def preflight(root):
     bundle_fingerprint = source_bundle_fingerprint(native)
     save(support / 'inputs.json', {
         'sources': sources, 'release_tag': release,
+        **({'features': features} if features else {}),
         **({'native_sdk_sources_sha256': sdk_hashes} if sdk_hashes else {}),
         **({'source_fingerprint': bundle_fingerprint} if bundle_fingerprint else {}),
         'committed_swift_sha256': sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift'),
@@ -271,7 +283,7 @@ def package_slice(root, shard, targets, output_dir, with_bindings=False):
     inputs = json.loads((support / 'inputs.json').read_text())
     native = native_checkout(root)
     verify_native_inputs_unchanged(root, inputs, native, require_fingerprint=True)
-    features = parse_features()
+    features = parse_features(inputs['release_tag'])
     build_env = required_build_env()
     target_dir = Path(os.environ.get('CARGO_TARGET_DIR', str(native / 'target'))).resolve()
     out = Path(output_dir)
@@ -329,7 +341,7 @@ def assemble(root, slices_dir):
     inputs = json.loads((support / 'inputs.json').read_text())
     native = native_checkout(root)
     verify_native_inputs_unchanged(root, inputs, native, require_fingerprint=True)
-    expected_features = parse_features()
+    expected_features = parse_features(inputs['release_tag'])
     expected_build_env = required_build_env()
     expected_toolchain = native_toolchain()
     expected_run = workflow_run_identity()
@@ -455,6 +467,10 @@ def verify(root):
     require(sha(binding) == inputs['committed_swift_sha256'], 'Generated Swift differs from committed paired bindings')
     require(sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift') == inputs['committed_swift_sha256'], 'Committed Swift was replaced')
     framework = root / 'Sources/CatbirdMLSFFI.xcframework'
+    check_writer_features(inputs['release_tag'], inputs.get('features'))
+    if 'features' in inputs:
+        marker = json.loads((framework / 'labyrinth-space-protocol.json').read_text())
+        require(marker.get('features') == inputs['features'], 'Assembled framework features differ from preflight')
     with (framework / 'Info.plist').open('rb') as stream:
         entries = validate_matrix(plistlib.load(stream))
     for entry in entries:

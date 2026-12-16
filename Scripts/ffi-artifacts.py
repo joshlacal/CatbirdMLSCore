@@ -69,6 +69,8 @@ def verify(expected, run, artifact, workspace):
     proof = load(support / 'ffi-provenance.json')
     ffi.require(proof['inputs']['sources'] == expected['sources'], 'Provenance source revisions mismatch')
     ffi.require(proof['inputs']['release_tag'] == expected['release_tag'], 'Provenance release tag mismatch')
+    features = proof['inputs'].get('features')
+    ffi.check_writer_features(expected['release_tag'], features)
     ffi.require(proof['workflow_run']['GITHUB_RUN_ID'] == str(expected['source_run_id']), 'Provenance run mismatch')
     ffi.require(proof['workflow_run']['GITHUB_RUN_ATTEMPT'] == str(expected['source_run_attempt']), 'Provenance attempt mismatch')
     ffi.require(proof['workflow_run']['GITHUB_SHA'] == expected['sources']['CatbirdMLSCore'], 'Provenance Core head mismatch')
@@ -85,15 +87,20 @@ def verify(expected, run, artifact, workspace):
         ffi.require(ffi.sha(support / name) == expected_hash, 'Paired file mismatch: ' + name)
     ffi.require(verification['paired_files_sha256']['CatbirdMLS.swift'] == proof['inputs']['committed_swift_sha256'], 'Committed binding digest mismatch')
     actual_framework = {}
+    marker_features = None
     with zipfile.ZipFile(binary) as archive:
         for entry in safe_members(archive):
             if entry.is_dir() or entry.filename.startswith('__MACOSX/'):
                 continue
             path = PurePosixPath(entry.filename)
             ffi.require(path.parts[0] == 'CatbirdMLSFFI.xcframework', 'Unexpected binary archive root')
+            if features is not None and entry.filename == 'CatbirdMLSFFI.xcframework/labyrinth-space-protocol.json':
+                ffi.require(entry.file_size <= 64 * 1024, 'Unexpected framework marker size')
+                marker_features = json.loads(archive.read(entry)).get('features')
             with archive.open(entry) as stream:
                 actual_framework[str(PurePosixPath(*path.parts[1:]))] = hash_stream(stream)
     ffi.require(actual_framework == verification['framework_sha256'], 'Archived framework differs from verified framework')
+    ffi.require(marker_features == features, 'Archived framework features differ from preflight')
     ffi.require(set(proof['resolved_swift_dependencies']) == {'CatbirdMLSCore', 'PetrelCatbird'}, 'Incomplete resolved dependency provenance')
     for name, resolution in proof['resolved_swift_dependencies'].items():
         resolved = support / (name + '.Package.resolved')
@@ -110,6 +117,7 @@ def verify(expected, run, artifact, workspace):
         'artifact_id': artifact['id'], 'artifact_digest': artifact['digest'],
         'archive_sha256': archive_sha, 'archive_size_bytes': binary.stat().st_size,
         'release_tag': expected['release_tag'], 'metadata_files_sha256': ffi.files(metadata),
+        **({'features': features} if features is not None else {}),
         'framework_file_count': len(actual_framework), 'scope': 'Verified remote build artifact; no native rebuild or publication.',
     }
     ffi.save(metadata / 'handoff-receipt.json', receipt)
@@ -118,6 +126,7 @@ def verify(expected, run, artifact, workspace):
 
 
 def publication(root, expected, receipt, final_sha, tag):
+    ffi.check_writer_features(expected['release_tag'], receipt.get('features'))
     ffi.require(re.fullmatch(r'[0-9a-f]{40}', final_sha), 'Final commit must be immutable')
     ffi.require(tag['object']['type'] == 'commit' and tag['object']['sha'] == final_sha, 'Existing release tag does not name final commit')
     ffi.require(tag['ref'] == 'refs/tags/' + expected['release_tag'], 'Unexpected release tag')
