@@ -2,7 +2,7 @@
 
 Partridge (implemented in the `labyrinth` crate using the active **`blue.catbird.partridge.*`** wire and lexicon namespace) provides encrypted message-history backup through the Rust MLS client (`catbird-mls`). On native platforms it runs inside `CatbirdMlsClient` as the verified `LabyrinthSession` archive, sending every Space, PDS, `#labyrinth_witness`, and `#labyrinth_recovery` request through the platform's `PlatformTransport`. There is no separate Space callback for a platform to implement or advertise.
 
-Following the 5-plane `mls-ds` decoupling (`CB-44`–`CB-48`), **`mls-ds` hosts zero Spaces, stores zero directory heads, and holds zero recovery shares**:
+The target design separates Space hosting, witnessing and recovery from delivery. The native client can fall back to its verified home delivery service, which still exposes compatibility routes. Check which endpoints the account actually uses before diagnosing an outage.
 - Personal mailboxes live in `at:space/{did}/blue.catbird.partridge.mailbox/self` on the account's PDS or `#atproto_spaces` sidecar (`atproto-spacesd`).
 - Conversation archives live in each writer's **owner-authority conversation shard** (`at:space/{writerDid}/blue.catbird.partridge.conversation/{conversationId}-{generation}`, `CB-45`–`CB-46`), read directly from each writer's PDS or `atproto-spacesd` via deterministic Ed25519 `catbird-space-read-cap+jwt` capability proofs.
 - Epoch heads and `RecoveryCustodianBinding` records are witnessed on standalone `#labyrinth_witness` (`labyrinth-witness`, `CB-47`) and reinforced in MLS trees by the `0xFF02` leaf capability floor (`Workstream D`, `#96`).
