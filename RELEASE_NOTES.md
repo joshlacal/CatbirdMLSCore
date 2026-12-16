@@ -1,5 +1,34 @@
 # CatbirdMLSCore release notes
 
+## v1.5.48 — Workstream D: `0xFF02` Leaf Floor, v6 MLS-Bound AAD & Explicit Hard Shred (2026-12-15)
+
+`v1.5.48` (`checksum: 36492e8a88a1a55c7aa52722a43a87bba7a44986fc80da1f2620c52eb7f721ba`) ships the Workstream D native framework (`#96`), built from `catbird-mls` `5818029b9b56`, `labyrinth` `0fd437c1df0b`, `Petrel` `5e67a9da` (`3.3.0`), and `PetrelCatbird` `619743d7`:
+
+- **`0xFF02` MLS leaf capability floor:** Advertises and enforces `PartridgeEpochFloorExt` (`0xFF02`) on Partridge-enabled MLS leaves so peers reject directory epoch rollbacks against the MLS ratchet tree.
+- **v6 MLS-bound archive AAD & GGM `VaultKeyTable`:** Binds MLS group, epoch, and message coordinates directly into `AES-256-DNDK-GCM` v6 archive AAD (`verifyLoadedMessageMlsBinding`) and supports explicit per-message Hard Shred (`PartridgeHardShredReport`).
+
+## v1.5.47 — Workstream C: MLS Resilience & Sequencer Migration (2026-12-15)
+
+`v1.5.47` (`#95`, `catbird-mls` `17f7f9f5`, `labyrinth` `d9ca1312`, `PetrelCatbird` `51143a73`) lands Workstream C live-delivery and archive resilience:
+
+- **Admin-signed `generation+1` sequencer migration (P2-5a):** Supports `ResetSequencerMigration`, deterministic sequencer precedence resolution, and `SequencerEquivocationAlert` surfacing.
+- **Control-seq archive markers (P2-6):** Archives encrypted control-sequence markers and surfaces `missingReceiptSeqs` in `HistoryPage` for gap-free `I13` sequence accounting.
+- **P0/P1 client resilience:** Hardens NSE inline-commit deferral, 1:1 coordinator pinning, zero-leaf reset recovery, and send-journal hygiene.
+
+## v1.5.46 — Partridge Cutover, 5-Plane Decoupling & Stateless QR Handoff (2026-12-14)
+
+`v1.5.46` (`#94`, `catbird-mls` `1e20815e`, `labyrinth` `156e1a4d`) completes the clean-slate Partridge wire/lexicon cutover and 5-plane `mls-ds` decoupling (`CB-44`–`CB-48`):
+
+- **`blue.catbird.partridge.*` namespace & decoupled planes:** Severed all history-backup, Space-relay, directory, and recovery-share duties from `mls-ds` onto owner-authority conversation shards (`#atproto_spaces` / `catbird-space-read-cap+jwt`), `#labyrinth_witness`, `#labyrinth_recovery` (`RecoveryCustodianBinding`), and offline `SequencerReceiptKeyBinding` verification.
+- **Dual-proof recovery, `DeviceAdded` push routing & P2 QR rendezvous:** Anchors `recoveryChainProof` against a local pin or trusted MLS leaf, routes `DeviceAdded` push wakes and S4 security events, and adds `MLSQrRendezvousClient` for post-OAuth stateless QR Partridge device handoff.
+
+## v1.5.45 — `CircleOwnerState` CRDTs, `CatbirdNetGuard`, Quoted Replies & `ReplayDetected` Retry (2026-12-13)
+
+`v1.5.45` (`catbird-mls` `24e07b60`, `labyrinth` `16860d4f`, `Petrel` `3.3.0` `5e67a9da` `#92`) consolidates transport and Circles hardening:
+
+- **Version-primary `CircleOwnerState` CRDTs & device retirement:** Picks up associative `(birth_ver, tombstone_rank, val)` `CircleOwnerState` semilattice merges and `retireCurrentDevice` / `joinAdd` tightening.
+- **Transport & model enhancements:** Extracts `CatbirdNetGuard` (`#89`), retries idempotent `GET` requests once with fresh `getServiceAuth` on HTTP 401 `ReplayDetected` (`#88`), adds `MLSReplyReference` quoted replies to `MLSMessagePayload` (`#90`), and gates FFI releases on full Swift tests plus nightly local-FFI CI (`#91`).
+
 ## v1.5.42
 
 Apps can call `pendingGroupCreations()` to list group creations the client has journaled across a restart. When the delivery service rate-limits creation, the native client records the retry delay. Read the pending status before retrying a conversation. The release pairs the generated Swift API with the matching seven-target Apple binary. [Release files](https://github.com/joshlacal/CatbirdMLSCore/releases/tag/v1.5.42)
@@ -16,17 +45,3 @@ Apps can call `pendingGroupCreations()` to list group creations the client has j
 ## MLS Chat v2 device lifecycle release
 
 This release pairs the Swift API with the native MLS library used by device admission, durable leave, and canonical message synchronization. It fixes the missing recovery, leave-presentation, availability, and canonical-event APIs seen when the app resolved Core v1.5.17. Consumers must use the released Package.swift revision as a unit; mixing generated Swift with an earlier native archive is unsupported.
-
-Existing direct conversations can be adopted on a device that needs admission. Pending invitations require an explicit decision. Leaving a conversation retains readable local history and exposes pending, removed, and closed states consistently. Welcome processing and its acknowledgement are durable across interruption. Canonical stream events use the same Rust projection as synchronization, and fresh inventory requests share bounded retry handling.
-
-### Release archive verification
-
-The [immutable release build](https://github.com/joshlacal/CatbirdMLSCore/actions/runs/34004430583) passed the native build for all seven Apple target architectures, verified the four XCFramework variants and paired headers, and confirmed that generated Swift exactly matches the committed binding. The published SDK passed 16 tests, and Core built successfully against the newly built binary. The archive records all five source revisions, transitive Swift package revisions, and file checksums.
-
-### Verification carried forward from the source-identical integration
-
-- Core:279 selected tests passed, with the full package and test target compiled.
-- iOS:38 selected app tests passed; simulator and generic-device builds passed.
-- Live multi-device checks covered direct-conversation adoption, invitation acceptance, account-wide leave, restart, and ordered delivery through subscription rotation.
-
-These counts refer to the selected suites. Four unfiltered Core test failures were reproduced on the preceding baseline. A fresh device cannot recover historical plaintext automatically. A leafless group may need another active member to establish current account membership before an interrupted leave can finish safely.
