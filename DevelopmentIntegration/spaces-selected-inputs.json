@@ -4,20 +4,20 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "38858e099cce50ed0c7887a40c2667c49b1cd349",
-      "source_jj_commit": "38858e099cce50ed0c7887a40c2667c49b1cd349"
+      "source_git_head": "7e18a1734873c023e6c304f53cc821251ee54b81",
+      "source_jj_commit": "7e18a1734873c023e6c304f53cc821251ee54b81"
     },
     "Petrel": {
       "path": "Petrel",
       "repository": "Petrel",
-      "source_git_head": "5e67a9da6379853b96a81febe3348ad337c07e5b",
-      "source_jj_commit": "5e67a9da6379853b96a81febe3348ad337c07e5b"
+      "source_git_head": "bda23aaafbfed16454bc1f70c389302b42d8d1ae",
+      "source_jj_commit": "bda23aaafbfed16454bc1f70c389302b42d8d1ae"
     },
     "PetrelCatbird": {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "619743d72809d85a1a95cb99f984430582d9da20",
-      "source_jj_commit": "619743d72809d85a1a95cb99f984430582d9da20"
+      "source_git_head": "807f32110a9af79b6c34db54089fa933739a3740",
+      "source_jj_commit": "807f32110a9af79b6c34db54089fa933739a3740"
     },
     "catbird-atproto": {
       "path": "catbird-atproto",
@@ -28,17 +28,17 @@
     "catbird-mls": {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "5818029b9b5620ff3b82c16460df7cc51efeb697",
-      "source_jj_commit": "5818029b9b5620ff3b82c16460df7cc51efeb697"
+      "source_git_head": "a73661ca873d4065c8788dbdbc59511a59032dc0",
+      "source_jj_commit": "a73661ca873d4065c8788dbdbc59511a59032dc0"
     },
     "labyrinth": {
       "path": "labyrinth",
       "repository": "labyrinth",
-      "source_git_head": "0fd437c1df0bb192fe28ef1198518a0942d26c2a",
-      "source_jj_commit": "0fd437c1df0bb192fe28ef1198518a0942d26c2a"
+      "source_git_head": "2ef95a9fe4b2a6578d7c155811ffd070f19436f2",
+      "source_jj_commit": "2ef95a9fe4b2a6578d7c155811ffd070f19436f2"
     }
   },
   "schema_version": 2,
-  "scope": "The Swift package uses its selected public SDK revisions. The v1.5.48 Apple framework was built from the immutable Rust revisions under native-inputs.",
+  "scope": "The v1.5.49 Apple framework and Swift wrappers use the same SDK revisions. All seven architectures include the version 4 compatible backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
