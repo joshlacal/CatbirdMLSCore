@@ -380,6 +380,13 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'framework features'):
                 ffi.verify(self.root)
 
+    def test_v1_5_50_also_requires_the_v4_writer(self):
+        for tag in ('v1.5.49', 'v1.5.50'):
+            with patch.dict(os.environ, {'RELEASE_TAG': tag, 'CATBIRD_MLS_FEATURES': 'labyrinth'}):
+                with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
+                    ffi.check_writer_features(tag, ['labyrinth'])
+        ffi.check_writer_features('v1.5.51', ['labyrinth'])
+
     def test_staged_writer_rejects_default_and_drifted_features(self):
         with patch.dict(os.environ, {'RELEASE_TAG': 'v1.5.49'}):
             with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
@@ -392,7 +399,7 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
 
     def test_release_workflow_passes_staged_features_to_cargo(self):
         workflow = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()
-        self.assertIn("inputs.release_tag == 'v1.5.49' && 'labyrinth,state-v4-compat' || 'labyrinth'", workflow)
+        self.assertIn("(inputs.release_tag == 'v1.5.49' || inputs.release_tag == 'v1.5.50') && 'labyrinth,state-v4-compat' || 'labyrinth'", workflow)
         self.assertIn('cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"', workflow)
 
     def test_package_slice_rejects_binding_drift(self):
