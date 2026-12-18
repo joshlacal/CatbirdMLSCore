@@ -103,7 +103,7 @@ struct MLSBoundedSessionNetworkGuardTests {
     }
   }
 
-  @Test func syncFetchFailsWhenConnectedPeerIsPrivate() async throws {
+  @Test func syncFetchFailsWhenConnectedPeerIsPrivate() async {
     let session = Self.session(peer: "fd00::7")
     let outcome: Result<Void, Error> = await withCheckedContinuation { continuation in
       DispatchQueue.global().async {

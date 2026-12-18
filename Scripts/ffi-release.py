@@ -37,7 +37,9 @@ XCFRAMEWORK_VARIANTS = (
 )
 PAIRED_FILES = ('CatbirdMLS.swift', 'CatbirdMLSFFI.h', 'CatbirdMLSFFI.modulemap')
 SPACE_PROTOCOL_VERSION = 20261023
-STAGED_WRITER_TAG = 'v1.5.49'
+# Releases that must keep writing the binding-aware v4 vault format, so
+# installations still on the v1.5.48 reader can open shared vaults.
+STAGED_WRITER_TAGS = frozenset({'v1.5.49', 'v1.5.50'})
 STAGED_WRITER_FEATURES = ['labyrinth', 'state-v4-compat']
 
 
@@ -152,7 +154,7 @@ def source_bundle_fingerprint(native):
 def check_writer_features(release, features):
     # Older receipts predate feature selection. Only this rollout requires
     # the binding-aware v4 writer until every shared-vault reader supports v5.
-    if release == STAGED_WRITER_TAG:
+    if release in STAGED_WRITER_TAGS:
         require(features == STAGED_WRITER_FEATURES, f'{release} requires features labyrinth,state-v4-compat')
 
 
@@ -219,7 +221,7 @@ def normalize_xcframework_plist(plist_path):
 def preflight(root):
     release = os.environ['RELEASE_TAG']
     require(re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', release), 'Use a new versioned release tag')
-    features = parse_features(release) if release == STAGED_WRITER_TAG else None
+    features = parse_features(release) if release in STAGED_WRITER_TAGS else None
     native = native_checkout(root)
     sdk_hashes = native_sdks(native)
     native_refs = {'Petrel-rust': 'PETREL_RUST_REF', 'PetrelCatbird-rust': 'PETREL_CATBIRD_RUST_REF'}
