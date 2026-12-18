@@ -236,6 +236,56 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
     await coordinator.close()
   }
 
+  /// `listDevices()` re-emits an unrecognized-own-device alert for every flagged
+  /// device on each call, and device screens reload on `securityEventRevision`.
+  /// A repeat sighting must not count as a new event, or that reload loops forever.
+  func testRepeatUnrecognizedOwnDeviceAlertIsNotANewSecurityEvent() async throws {
+    let keystore = KeychainPlatformKeyStore(
+      service: "blue.catbird.mls.test.\(UUID().uuidString)",
+      backend: RecordingKeychainBackend()
+    )
+    let config = CatbirdMlsClientConfig(
+      storageRoot: tempRoot.path,
+      accountDid: "did:web:RepeatAlert.example",
+      deviceId: "5a0f1c2e-3b4d-4e6f-8a7b-9c0d1e2f3a42",
+      homeDsDid: "did:web:chat.catbird.blue",
+      homeDsEndpoint: "https://chat.catbird.blue",
+      pdsEndpoint: "https://pds.catbird.blue"
+    )
+    let coordinator = try await MainActor.run {
+      try MLSClientCoordinator(config: config, keystore: keystore, transport: StubPlatformTransport())
+    }
+
+    await MainActor.run {
+      let alert = PlatformChangeEvent.unrecognizedOwnDeviceDetected(
+        deviceId: "A82DDF50-4E75-4E87-BFFF-A23DBA969C0E",
+        status: "pds_only"
+      )
+      coordinator.recordPlatformChanges([alert])
+      let security = coordinator.securityEventRevision
+      let change = coordinator.changeRevision
+      XCTAssertEqual(coordinator.recentSecurityEvents.count, 1)
+
+      // Same device and status, as the next `listDevices()` reports it (any case).
+      coordinator.recordPlatformChanges([
+        .unrecognizedOwnDeviceDetected(deviceId: "a82ddf50-4e75-4e87-bfff-a23dba969c0e", status: "pds_only")
+      ])
+      XCTAssertEqual(coordinator.securityEventRevision, security)
+      XCTAssertEqual(coordinator.changeRevision, change)
+      XCTAssertEqual(coordinator.recentSecurityEvents.count, 1)
+
+      // A new status for the same device is a new alert.
+      coordinator.recordPlatformChanges([
+        .unrecognizedOwnDeviceDetected(deviceId: "a82ddf50-4e75-4e87-bfff-a23dba969c0e", status: "pending_approval")
+      ])
+      XCTAssertEqual(coordinator.securityEventRevision, security + 1)
+      XCTAssertEqual(coordinator.changeRevision, change + 1)
+      XCTAssertEqual(coordinator.recentSecurityEvents.count, 2)
+    }
+
+    await coordinator.close()
+  }
+
   func testProtectionPassRepairsExistingFileAfterItsBackupAttributeChanges() throws {
     let file = tempRoot.appendingPathComponent("existing.db")
     try Data([0]).write(to: file)

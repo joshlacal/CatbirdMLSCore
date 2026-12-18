@@ -1073,6 +1073,11 @@ public final class MLSClientCoordinator {
   public private(set) var isRealtimeStreamConnected: Bool = false
 
   @ObservationIgnored private var nextSecurityEventSequence: UInt64 = 0
+  /// Unrecognized own devices already reported, keyed by device id and status.
+  /// `listDevices()` re-emits the alert for every flagged device on each call, and
+  /// screens refresh their device list on `securityEventRevision`; counting only
+  /// first sightings keeps that refresh from triggering itself forever.
+  @ObservationIgnored private var reportedUnrecognizedOwnDevices: Set<String> = []
   private static let maxRecentSecurityEvents = 64
 
   @ObservationIgnored private let client: CatbirdMlsClient
@@ -2840,7 +2845,15 @@ public final class MLSClientCoordinator {
   internal func recordPlatformChanges(_ events: [PlatformChangeEvent]) {
     guard !events.isEmpty else { return }
     var recordedSecurity = false
+    var recordedChange = false
     for event in events {
+      if case let .unrecognizedOwnDeviceDetected(deviceId, status) = event,
+         !reportedUnrecognizedOwnDevices.insert("\(deviceId.lowercased())|\(status)").inserted
+      {
+        // A repeat sighting from `listDevices()`; already recorded and announced.
+        continue
+      }
+      recordedChange = true
       memberCache.handlePlatformChange(event)
       lastChangeEvent = event
       switch event {
@@ -2864,7 +2877,9 @@ public final class MLSClientCoordinator {
     if recordedSecurity {
       securityEventRevision &+= 1
     }
-    changeRevision &+= 1
+    if recordedChange {
+      changeRevision &+= 1
+    }
   }
 
   fileprivate func handleDarwinNotification() {
