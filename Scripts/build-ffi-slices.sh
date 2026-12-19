@@ -18,6 +18,7 @@
 #   CARGO_TARGET_DIR        shared target directory (default <native>/target)
 #   FFI_MIN_FREE_GB         when free disk drops below this, delete the per-target
 #                           output of shards already packaged (default 0: never)
+#   FFI_SWIFTFORMAT_VERSION SwiftFormat the binding shard requires on PATH (default 0.64.0)
 set -euo pipefail
 
 core_dir="$(CDPATH="" cd -- "$(dirname "$0")/.." && pwd)"
@@ -60,6 +61,18 @@ if [[ ${#requested[@]} -gt 0 ]]; then
   for name in "${requested[@]}"; do
     grep -q "^${name}	" <<<"$plan" || { echo "build-ffi-slices.sh: unknown shard $name" >&2; exit 2; }
   done
+fi
+
+# uniffi-bindgen formats the bindings with the first swiftformat on PATH, and the
+# committed bindings were formatted by the pinned release. Check it before any build.
+binding_shard="$(awk -F'\t' '$2 == "bindings" {print $1}' <<<"$plan")"
+if [[ ${#requested[@]} -eq 0 ]] || printf '%s\n' "${requested[@]}" | grep -qx "$binding_shard"; then
+  swiftformat_pin="${FFI_SWIFTFORMAT_VERSION:-0.64.0}"
+  found="$(swiftformat --version 2>/dev/null || echo none)"
+  if [[ "$found" != "$swiftformat_pin" ]]; then
+    echo "build-ffi-slices.sh: binding generation needs SwiftFormat $swiftformat_pin first on PATH, found $found" >&2
+    exit 1
+  fi
 fi
 
 built_targets=()

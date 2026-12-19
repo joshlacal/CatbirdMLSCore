@@ -532,6 +532,20 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
         assemble_section = text.split('\n  assemble:\n', 1)[1]
         self.assertRegex(assemble_section, r'(?m)^\s+name: catbird-mls-ffi\s*$')
 
+    def test_local_release_and_workflow_pin_the_same_swiftformat(self):
+        import re
+        scripts = Path(__file__).parents[1]
+        workflow = (scripts.parent / '.github/workflows/build-ffi.yml').read_text()
+        local = (scripts / 'local-ffi-release.sh').read_text()
+        builder = (scripts / 'build-ffi-slices.sh').read_text()
+        versions = set(re.findall(r'SWIFTFORMAT_VERSION: "([0-9.]+)"', workflow))
+        digests = set(re.findall(r'SWIFTFORMAT_SHA256: "([0-9a-f]{64})"', workflow))
+        self.assertEqual(len(versions), 1)
+        self.assertEqual(len(digests), 1)
+        self.assertIn(f'swiftformat_version={versions.pop()}', local)
+        self.assertIn(f'swiftformat_sha256={digests.pop()}', local)
+        self.assertIn('FFI_SWIFTFORMAT_VERSION:-' + re.search(r'swiftformat_version=([0-9.]+)', local).group(1), builder)
+
     def test_build_ffi_workflow_defaults_to_one_runner_and_checks_pairs_first(self):
         import re
         text = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()

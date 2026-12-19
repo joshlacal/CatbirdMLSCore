@@ -108,6 +108,23 @@ fetch() {
   [[ "$(git -C "$path" rev-parse HEAD)" == "$ref" ]]
   echo "Fetched $repo@$ref -> ${path#"$workdir"/}"
 }
+# The binding shard needs the SwiftFormat release that formatted the committed
+# bindings (same pin and checksum as build-ffi.yml).
+swiftformat_version=0.64.0
+swiftformat_sha256=95ea62625d0b898a7af870293311ae6f09e4a3147ecd900593687e4b9ab2fd98
+if [[ "$(swiftformat --version 2>/dev/null || true)" != "$swiftformat_version" ]]; then
+  tools="$workdir/tools/swiftformat-$swiftformat_version"
+  mkdir -p "$tools"
+  curl -fsSL --retry 5 -o "$tools/swiftformat.zip" \
+    "https://github.com/nicklockwood/SwiftFormat/releases/download/$swiftformat_version/swiftformat.zip"
+  echo "$swiftformat_sha256  $tools/swiftformat.zip" | shasum -a 256 -c -
+  unzip -q -o "$tools/swiftformat.zip" -d "$tools"
+  chmod +x "$tools/swiftformat"
+  PATH="$tools:$PATH"
+  export PATH
+fi
+[[ "$(swiftformat --version)" == "$swiftformat_version" ]]
+
 fetch CatbirdMLSCore "$core_ref" "$workdir/CatbirdMLSCore"
 fetch Petrel "$petrel_ref" "$workdir/Petrel"
 fetch PetrelCatbird "$petrel_catbird_ref" "$workdir/PetrelCatbird"
