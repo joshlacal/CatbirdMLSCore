@@ -4,8 +4,8 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "157cb3a568fe059bc9cf5b45d021ec7f85896fe6",
-      "source_jj_commit": "157cb3a568fe059bc9cf5b45d021ec7f85896fe6"
+      "source_git_head": "df9306079bf7c1a5a2e4d1018a65950e343c5839",
+      "source_jj_commit": "df9306079bf7c1a5a2e4d1018a65950e343c5839"
     },
     "Petrel": {
       "path": "Petrel",
@@ -28,8 +28,8 @@
     "catbird-mls": {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "6b19a859499088e56de144b8e935a80637ed5f31",
-      "source_jj_commit": "6b19a859499088e56de144b8e935a80637ed5f31"
+      "source_git_head": "e325c96dee98055264d6719f6bd6faa42dd31729",
+      "source_jj_commit": "e325c96dee98055264d6719f6bd6faa42dd31729"
     },
     "labyrinth": {
       "path": "labyrinth",
@@ -39,6 +39,6 @@
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.50 Apple framework adds the verified device directory cache (catbird-mls 6b19a859) and keeps the version 4 compatible backup writer on all seven architectures. Its Rust PetrelCatbird input is 619743d7, byte-identical in rust/ and lexicons/ to the selected Swift revision.",
+  "scope": "The v1.5.52 Apple framework batches device directory proofs during a group join (catbird-mls e325c96d) on all seven architectures. Its Rust and Swift PetrelCatbird inputs are the same commit, 807f3211. It is built with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
