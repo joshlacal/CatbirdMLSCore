@@ -34,9 +34,17 @@ on:
         required: false
         type: string
       petrel_catbird_rust_ref:
-        description: Full native PetrelCatbird commit SHA (defaults to petrel_catbird_ref)
+        description: Full native PetrelCatbird commit SHA; must equal petrel_catbird_ref (omit it)
         required: false
         type: string
+      runner_mode:
+        description: single builds all slices on one macOS runner; matrix uses four parallel runners
+        required: false
+        default: single
+        type: choice
+        options:
+          - single
+          - matrix
 
 permissions:
   contents: read
@@ -82,6 +90,9 @@ jobs:
         with:
           path: CatbirdMLSCore
           persist-credentials: false
+      - name: Refuse a split Swift and native PetrelCatbird pair
+        working-directory: CatbirdMLSCore
+        run: python3 Scripts/ffi-release.py check-paired-inputs
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: joshlacal/catbird-mls
@@ -137,6 +148,7 @@ jobs:
   build-slices:
     name: Build Rust slice (${{ matrix.shard }})
     needs: preflight
+    if: inputs.runner_mode == 'matrix'
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
@@ -263,55 +275,29 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-
 
-      - name: Build Rust targets for this shard
-        working-directory: native-inputs/catbird-mls
-        run: |
-          set -euo pipefail
-          export CARGO_TARGET_DIR="$PWD/target"
-          # Full DWARF pushed the archive past the 2 GiB GitHub release asset limit; line tables keep file:line symbolication.
-          export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
-          for target in ${{ matrix.targets }}; do
-            echo "Building $target..."
-            cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"
-          done
-
-      - name: Generate Swift bindings and check committed drift
-        if: ${{ matrix.generate_bindings }}
-        working-directory: native-inputs/catbird-mls
-        run: |
-          set -euo pipefail
-          export CARGO_TARGET_DIR="$PWD/target"
-          mkdir -p build/bindings
-          cargo run --locked --bin uniffi-bindgen generate \
-            --library "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcatbird_mls.dylib" \
-            --language swift \
-            --out-dir build/bindings \
-            --config uniffi.toml
-          cmp build/bindings/CatbirdMLS.swift ../../CatbirdMLSCore/Sources/CatbirdMLS/CatbirdMLS.swift
-
-      - name: Package verified slice artifact
+      - name: Build and package this shard
         working-directory: CatbirdMLSCore
-        run: |
-          set -euo pipefail
-          args=(--shard "${{ matrix.shard }}" --targets ${{ matrix.targets }} --output "$RUNNER_TEMP/slice-out")
-          if [ "${{ matrix.generate_bindings }}" = "true" ]; then
-            args+=(--with-bindings)
-          fi
-          python3 Scripts/ffi-release.py package-slice "${args[@]}"
+        run: Scripts/build-ffi-slices.sh --output "$RUNNER_TEMP/slice-out" --shard "${{ matrix.shard }}"
 
       - name: Upload slice artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffi-slice-${{ matrix.shard }}
-          path: ${{ runner.temp }}/slice-out/
+          path: ${{ runner.temp }}/slice-out/${{ matrix.shard }}/
           retention-days: 1
           if-no-files-found: error
 
   assemble:
     name: Assemble and verify CatbirdMLSFFI.xcframework
     needs: [preflight, build-slices]
+    # In single mode build-slices is skipped and this job builds every slice,
+    # so a release waits in one macOS queue instead of five.
+    if: >-
+      !cancelled() && needs.preflight.result == 'success' &&
+      (needs.build-slices.result == 'success' ||
+       (inputs.runner_mode != 'matrix' && needs.build-slices.result == 'skipped'))
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.runner_mode == 'matrix' && 90 || 300 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -360,8 +346,28 @@ jobs:
           path: native-inputs/PetrelCatbird
           persist-credentials: false
 
-      - name: Install pinned Rust toolchain for provenance verification
+      - name: Install pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      # uniffi-bindgen formats the Swift bindings with whichever swiftformat is
+      # first on PATH. The committed bindings were formatted by SwiftFormat
+      # 0.64.0; the runner image's newer Homebrew copy formats differently and
+      # fails the committed-bindings comparison. Pin the upstream release.
+      - name: Install pinned SwiftFormat for binding generation
+        if: inputs.runner_mode != 'matrix'
+        env:
+          SWIFTFORMAT_VERSION: "0.64.0"
+          SWIFTFORMAT_SHA256: "95ea62625d0b898a7af870293311ae6f09e4a3147ecd900593687e4b9ab2fd98"
+        run: |
+          dir="$RUNNER_TEMP/swiftformat-$SWIFTFORMAT_VERSION"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/swiftformat.zip" \
+            "https://github.com/nicklockwood/SwiftFormat/releases/download/$SWIFTFORMAT_VERSION/swiftformat.zip"
+          echo "$SWIFTFORMAT_SHA256  $dir/swiftformat.zip" | shasum -a 256 -c -
+          unzip -q -o "$dir/swiftformat.zip" -d "$dir"
+          chmod +x "$dir/swiftformat"
+          test "$("$dir/swiftformat" --version)" = "$SWIFTFORMAT_VERSION"
+          echo "$dir" >> "$GITHUB_PATH"
 
       - name: Select the Xcode toolchain required by the Swift packages
         run: |
@@ -379,7 +385,43 @@ jobs:
         working-directory: PetrelCatbird
         run: swift test
 
+      - name: Free disposable runner tool caches when disk is tight
+        if: inputs.runner_mode != 'matrix'
+        run: |
+          df -h /
+          sudo rm -rf /Users/runner/Library/Android /usr/local/lib/android /usr/local/share/dotnet || true
+          avail_kb="$(df -Pk / | awk 'NR==2 {print $4}')"
+          if [ "$avail_kb" -lt 52428800 ]; then
+            selected="$(xcode-select -p | sed -E 's#(/Applications/[^/]+\.app).*#\1#')"
+            for app in /Applications/Xcode*.app; do
+              [ "$app" = "$selected" ] || sudo rm -rf "$app"
+            done
+          fi
+          df -h /
+
+      - name: Cache Cargo registry and shared build outputs
+        if: inputs.runner_mode != 'matrix'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            native-inputs/catbird-mls/target
+          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-all-slices-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-all-slices-
+
+      - name: Build and package every slice on this runner
+        if: inputs.runner_mode != 'matrix'
+        working-directory: CatbirdMLSCore
+        env:
+          # Drop finished targets' outputs only if the shared target dir runs the disk low.
+          FFI_MIN_FREE_GB: "20"
+        run: Scripts/build-ffi-slices.sh --output "$RUNNER_TEMP/ffi-slices"
+
       - name: Download built slice artifacts
+        if: inputs.runner_mode == 'matrix'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ffi-slice-*
