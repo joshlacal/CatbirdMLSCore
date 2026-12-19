@@ -36,6 +36,21 @@ XCFRAMEWORK_VARIANTS = (
     ('macos', ('aarch64-apple-darwin', 'x86_64-apple-darwin')),
 )
 PAIRED_FILES = ('CatbirdMLS.swift', 'CatbirdMLSFFI.h', 'CatbirdMLSFFI.modulemap')
+# Build shards: (name, Rust targets, generates the paired Swift bindings).
+# The binding shard is first so a binding drift fails before the long builds.
+SHARDS = (
+    ('macos-host-bindings', ('aarch64-apple-darwin',), True),
+    ('ios-simulator', ('aarch64-apple-ios-sim', 'x86_64-apple-ios'), False),
+    ('maccatalyst', ('aarch64-apple-ios-macabi', 'x86_64-apple-ios-macabi'), False),
+    ('ios-device-macos-x64', ('aarch64-apple-ios', 'x86_64-apple-darwin'), False),
+)
+# The Swift PetrelCatbird package and its native Rust crate must come from one
+# commit. The artifact manifest reads both identities from one checkout, so a
+# split pair used to surface only after the multi-hour native build. Petrel's
+# Swift and Rust revisions may still differ.
+PAIRED_SDK_REFS = {
+    'PetrelCatbird': ('PETREL_CATBIRD_REF', 'PETREL_CATBIRD_RUST_REF'),
+}
 SPACE_PROTOCOL_VERSION = 20261023
 # Releases that must keep writing the binding-aware v4 vault format, so
 # installations still on the v1.5.48 reader can open shared vaults.
@@ -218,7 +233,23 @@ def normalize_xcframework_plist(plist_path):
     os.replace(temporary_path, plist_path)
 
 
+def check_paired_inputs():
+    for name, (swift_env, rust_env) in PAIRED_SDK_REFS.items():
+        swift = os.environ.get(swift_env, '')
+        rust = os.environ.get(rust_env, '') or swift
+        require(re.fullmatch(r'[0-9a-f]{40}', swift), f'{swift_env} must be a full commit SHA')
+        require(rust == swift,
+                f'Native {name} revision {rust} ({rust_env}) differs from Swift {name} revision {swift} '
+                f'({swift_env}). Build both from one commit: omit {rust_env.lower()} or set it to {swift_env.lower()}.')
+
+
+def shard_plan():
+    return '\n'.join(f"{name}\t{'bindings' if bindings else '-'}\t{' '.join(targets)}"
+                     for name, targets, bindings in SHARDS)
+
+
 def preflight(root):
+    check_paired_inputs()
     release = os.environ['RELEASE_TAG']
     require(re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', release), 'Use a new versioned release tag')
     features = parse_features(release) if release in STAGED_WRITER_TAGS else None
@@ -525,7 +556,8 @@ def provenance(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('phase', choices=('preflight', 'package-slice', 'assemble', 'verify', 'local-manifest', 'provenance'))
+    parser.add_argument('phase', choices=('check-paired-inputs', 'shard-plan', 'preflight', 'package-slice',
+                                          'assemble', 'verify', 'local-manifest', 'provenance'))
     parser.add_argument('--shard')
     parser.add_argument('--targets', nargs='+')
     parser.add_argument('--output')
@@ -533,7 +565,11 @@ if __name__ == '__main__':
     parser.add_argument('--slices-dir')
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    if args.phase == 'local-manifest':
+    if args.phase == 'check-paired-inputs':
+        check_paired_inputs()
+    elif args.phase == 'shard-plan':
+        print(shard_plan())
+    elif args.phase == 'local-manifest':
         path = root / 'Package.swift'
         path.write_text(local_manifest(path.read_text()))
     elif args.phase == 'package-slice':

@@ -95,6 +95,24 @@ class ReleaseGuards(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Native SDK sources changed'):
                 ffi.verify(self.root)
 
+    def test_preflight_rejects_split_petrel_catbird_pair_before_touching_inputs(self):
+        with patch.dict(os.environ, {'PETREL_CATBIRD_RUST_REF': 'f' * 40}):
+            with self.assertRaisesRegex(ValueError, 'Native PetrelCatbird revision f{40} .* differs from Swift PetrelCatbird'):
+                ffi.preflight(self.root)
+            with self.assertRaisesRegex(ValueError, 'petrel_catbird_rust_ref'):
+                ffi.check_paired_inputs()
+        ffi.run.assert_not_called()
+        self.assertFalse((self.root / 'release-support').exists())
+
+    def test_paired_inputs_accept_omitted_or_equal_native_refs(self):
+        ffi.check_paired_inputs()
+        with patch.dict(os.environ, {'PETREL_RUST_REF': '0' * 40,
+                                     'PETREL_CATBIRD_RUST_REF': self.revisions['PetrelCatbird']}):
+            ffi.check_paired_inputs()  # Petrel's Swift and Rust revisions may differ.
+        with patch.dict(os.environ, {'PETREL_CATBIRD_REF': 'main'}):
+            with self.assertRaisesRegex(ValueError, 'PETREL_CATBIRD_REF must be a full commit SHA'):
+                ffi.check_paired_inputs()
+
     def test_rejects_moving_ref(self):
         with patch.dict(os.environ, {'CATBIRD_MLS_REF': 'main'}):
             with self.assertRaisesRegex(ValueError, 'full commit SHA'):
@@ -400,7 +418,9 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
     def test_release_workflow_passes_staged_features_to_cargo(self):
         workflow = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()
         self.assertIn("(inputs.release_tag == 'v1.5.49' || inputs.release_tag == 'v1.5.50') && 'labyrinth,state-v4-compat' || 'labyrinth'", workflow)
-        self.assertIn('cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"', workflow)
+        self.assertIn('Scripts/build-ffi-slices.sh', workflow)
+        builder = (Path(__file__).parents[1] / 'build-ffi-slices.sh').read_text()
+        self.assertIn('cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"', builder)
 
     def test_package_slice_rejects_binding_drift(self):
         ffi.preflight(self.root)
@@ -500,11 +520,32 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
         self.assertEqual(set(seen_targets), set(ffi.REQUIRED_TARGETS))
         self.assertEqual(len(binding_shards), 1, 'Expected exactly one shard generating bindings')
         self.assertIn('aarch64-apple-darwin', binding_shards[0][1])
+        # The single-runner path builds from ffi-release.py SHARDS; both paths must agree.
+        self.assertEqual(
+            sorted((shard, tuple(targets.split()), bindings == 'true') for shard, targets, bindings in shard_blocks),
+            sorted(ffi.SHARDS),
+        )
+        self.assertTrue(ffi.SHARDS[0][2], 'The binding shard must build first so drift fails fast')
         # Only one step across the entire workflow may upload the final catbird-mls-ffi artifact,
         # and it must belong to the assemble job.
         self.assertEqual(len(re.findall(r'(?m)^\s+name: catbird-mls-ffi\s*$', text)), 1)
         assemble_section = text.split('\n  assemble:\n', 1)[1]
         self.assertRegex(assemble_section, r'(?m)^\s+name: catbird-mls-ffi\s*$')
+
+    def test_build_ffi_workflow_defaults_to_one_runner_and_checks_pairs_first(self):
+        import re
+        text = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()
+        runner_mode = text.split('      runner_mode:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('default: single', runner_mode)
+        self.assertIn('- matrix', runner_mode)
+        build_slices = text.split('\n  build-slices:\n', 1)[1].split('\n  assemble:\n', 1)[0]
+        self.assertIn("if: inputs.runner_mode == 'matrix'", build_slices)
+        assemble_section = text.split('\n  assemble:\n', 1)[1]
+        self.assertIn('Scripts/build-ffi-slices.sh', assemble_section)
+        # The pair check runs right after the Core checkout, before any input checkout or build.
+        preflight_job = text.split('\n  preflight:\n', 1)[1].split('\n  build-slices:\n', 1)[0]
+        self.assertLess(preflight_job.index('ffi-release.py check-paired-inputs'),
+                        preflight_job.index('repository: joshlacal/catbird-mls'))
 
 
 if __name__ == '__main__':
