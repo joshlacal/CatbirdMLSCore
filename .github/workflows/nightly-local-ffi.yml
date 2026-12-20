@@ -161,6 +161,19 @@ jobs:
             ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-
             ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-macos-host-bindings-
 
+      - name: Enable fixture public reads in the pinned native source
+        working-directory: native-inputs/catbird-mls
+        run: |
+          set -euo pipefail
+          # Outside cfg(test) catbird-mls resolves DID documents over the real network, so the
+          # fake-DID Swift fixtures get HTTP 404 from plc.directory. The fixture-public-reads
+          # feature routes those reads through the mock transport. Pins that predate the feature
+          # (catbird-mls#94) get it from a patch; drop the patch once the pin includes it.
+          if ! grep -q '^fixture-public-reads' Cargo.toml; then
+            patch -p1 < "$GITHUB_WORKSPACE/CatbirdMLSCore/Scripts/nightly-fixture-public-reads.patch"
+          fi
+          echo "CATBIRD_MLS_FEATURES=$CATBIRD_MLS_FEATURES fixture-public-reads" >> "$GITHUB_ENV"
+
       - name: Build single aarch64-apple-darwin Rust slice
         working-directory: native-inputs/catbird-mls
         run: |
