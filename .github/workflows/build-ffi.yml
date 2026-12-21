@@ -399,7 +399,9 @@ jobs:
           fi
           df -h /
 
-      - name: Cache Cargo registry and shared build outputs
+      # The seven-slice target directory is not cached: archiving it after the
+      # build filled the runner disk and failed an otherwise complete run.
+      - name: Cache Cargo registry
         if: inputs.runner_mode != 'matrix'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -407,10 +409,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             ~/.cargo/git/db
-            native-inputs/catbird-mls/target
-          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-all-slices-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-registry-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-all-slices-
+            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-registry-
 
       - name: Build and package every slice on this runner
         if: inputs.runner_mode != 'matrix'

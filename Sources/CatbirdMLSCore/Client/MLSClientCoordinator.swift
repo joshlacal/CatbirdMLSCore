@@ -2858,6 +2858,7 @@ public final class MLSClientCoordinator {
       lastChangeEvent = event
       switch event {
       case .unrecognizedOwnDeviceDetected,
+           .ownDeviceAddedWithRecoveryCode,
            .unexpectedOwnLeafAdded,
            .peerDeviceAdded,
            .peerIdentityKeyChanged:
