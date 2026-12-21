@@ -11551,13 +11551,31 @@ public struct RegisteredDeviceInfo {
      * An active PDS/DS device not explicitly recognized on this client, or a directory mismatch.
      */
     public var unrecognized: Bool
+    /**
+     * An active sibling whose DS and PDS keys agree and which was already in the account's
+     * proved PDS device directory when this device enrolled. A UI hint: never recognition.
+     */
+    public var predatesThisDevice: Bool
+    /**
+     * An active sibling whose DS and PDS keys agree and whose verified leaf-recovery
+     * fulfillment admitted this device to a conversation. A UI hint: never recognition.
+     */
+    public var admittedThisDevice: Bool
 
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(deviceId: String, deviceName: String?, signaturePublicKey: Data, keyId: String, authGeneration: Int64, status: String, createdAt: String, lastActiveAt: String?, dormantAt: String?, labyrinthDeviceKeyHex: String?, isCurrentDevice: Bool,
                 /* 
                     * An active PDS/DS device not explicitly recognized on this client, or a directory mismatch.
-                    */ unrecognized: Bool)
+                    */ unrecognized: Bool,
+                /* 
+                    * An active sibling whose DS and PDS keys agree and which was already in the account's
+                    * proved PDS device directory when this device enrolled. A UI hint: never recognition.
+                    */ predatesThisDevice: Bool = false,
+                /* 
+                    * An active sibling whose DS and PDS keys agree and whose verified leaf-recovery
+                    * fulfillment admitted this device to a conversation. A UI hint: never recognition.
+                    */ admittedThisDevice: Bool = false)
     {
         self.deviceId = deviceId
         self.deviceName = deviceName
@@ -11571,6 +11589,8 @@ public struct RegisteredDeviceInfo {
         self.labyrinthDeviceKeyHex = labyrinthDeviceKeyHex
         self.isCurrentDevice = isCurrentDevice
         self.unrecognized = unrecognized
+        self.predatesThisDevice = predatesThisDevice
+        self.admittedThisDevice = admittedThisDevice
     }
 }
 
@@ -11612,6 +11632,12 @@ extension RegisteredDeviceInfo: Equatable, Hashable {
         if lhs.unrecognized != rhs.unrecognized {
             return false
         }
+        if lhs.predatesThisDevice != rhs.predatesThisDevice {
+            return false
+        }
+        if lhs.admittedThisDevice != rhs.admittedThisDevice {
+            return false
+        }
         return true
     }
 
@@ -11628,6 +11654,8 @@ extension RegisteredDeviceInfo: Equatable, Hashable {
         hasher.combine(labyrinthDeviceKeyHex)
         hasher.combine(isCurrentDevice)
         hasher.combine(unrecognized)
+        hasher.combine(predatesThisDevice)
+        hasher.combine(admittedThisDevice)
     }
 }
 
@@ -11649,7 +11677,9 @@ public struct FfiConverterTypeRegisteredDeviceInfo: FfiConverterRustBuffer {
                 dormantAt: FfiConverterOptionString.read(from: &buf),
                 labyrinthDeviceKeyHex: FfiConverterOptionString.read(from: &buf),
                 isCurrentDevice: FfiConverterBool.read(from: &buf),
-                unrecognized: FfiConverterBool.read(from: &buf)
+                unrecognized: FfiConverterBool.read(from: &buf),
+                predatesThisDevice: FfiConverterBool.read(from: &buf),
+                admittedThisDevice: FfiConverterBool.read(from: &buf)
             )
     }
 
@@ -11666,6 +11696,8 @@ public struct FfiConverterTypeRegisteredDeviceInfo: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.labyrinthDeviceKeyHex, into: &buf)
         FfiConverterBool.write(value.isCurrentDevice, into: &buf)
         FfiConverterBool.write(value.unrecognized, into: &buf)
+        FfiConverterBool.write(value.predatesThisDevice, into: &buf)
+        FfiConverterBool.write(value.admittedThisDevice, into: &buf)
     }
 }
 
@@ -15842,6 +15874,12 @@ public enum PlatformChangeEvent {
     case peerIdentityKeyChanged(peerDid: String)
     case backgrounded
     case resumed
+    /**
+     * This device admitted a new device of this account whose only credential was a verified
+     * recovery-code proof (`recoveryChainProof`). Raised once per new device, not per
+     * conversation, and not again after a restart.
+     */
+    case ownDeviceAddedWithRecoveryCode(deviceId: String)
 }
 
 #if swift(>=5.8)
@@ -15880,6 +15918,8 @@ public struct FfiConverterTypePlatformChangeEvent: FfiConverterRustBuffer {
         case 13: return .backgrounded
 
         case 14: return .resumed
+
+        case 15: return try .ownDeviceAddedWithRecoveryCode(deviceId: FfiConverterString.read(from: &buf))
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -15944,6 +15984,10 @@ public struct FfiConverterTypePlatformChangeEvent: FfiConverterRustBuffer {
 
         case .resumed:
             writeInt(&buf, Int32(14))
+
+        case let .ownDeviceAddedWithRecoveryCode(deviceId):
+            writeInt(&buf, Int32(15))
+            FfiConverterString.write(deviceId, into: &buf)
         }
     }
 }
