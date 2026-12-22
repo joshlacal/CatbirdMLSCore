@@ -1094,6 +1094,10 @@ public final class MLSClientCoordinator {
   @ObservationIgnored private var inFlightListDevicesTask: Task<[RegisteredDeviceInfo], Error>?
   @ObservationIgnored private let keyPackageReplenisher = MLSKeyPackageReplenishmentCoalescer()
   @ObservationIgnored private var realtimeStream: MLSRealtimeStreamController?
+  @ObservationIgnored private lazy var realtimeRepair = MLSRealtimeRepairScheduler { [weak self] in
+    guard let self, !self.isHandleClosed else { return }
+    _ = try await self.sync()
+  }
   @ObservationIgnored public var onChangeCallback: (@MainActor (PlatformChangeEvent) -> Void)?
   @ObservationIgnored public var onCloseCallback: (@MainActor () -> Void)?
   /// Shared per-account member and recent-sender cache automatically invalidated on
@@ -1654,7 +1658,8 @@ public final class MLSClientCoordinator {
         },
         onConnectionStateChanged: { [weak self] connected in
           self?.isRealtimeStreamConnected = connected
-        }
+        },
+        onFrameFailure: { [weak self] in self?.realtimeRepair.schedule(after: $0) }
       )
     }
     realtimeStream?.start()
@@ -1663,6 +1668,7 @@ public final class MLSClientCoordinator {
   /// Stops the live `subscribeEvents` WebSocket stream if running.
   public func stopRealtimeStream() {
     realtimeStream?.stop()
+    realtimeRepair.cancel()
     isRealtimeStreamConnected = false
   }
 

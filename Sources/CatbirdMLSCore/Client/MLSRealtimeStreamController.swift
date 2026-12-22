@@ -165,6 +165,7 @@ public final class MLSRealtimeStreamController {
   private let isHandleClosed: @MainActor () -> Bool
   private let onAppliedEvents: @MainActor (UInt32) -> Void
   private let onConnectionStateChanged: @MainActor (Bool) -> Void
+  private let onFrameFailure: @MainActor (Error) -> Void
   private let allowLoopbackPlaintext: Bool
   /// The app-configured home DS hostnames, exempt from the pre-connect address check
   /// (`MLSAddressPolicyExemption`). Every other ticket host is resolved and checked.
@@ -183,7 +184,8 @@ public final class MLSRealtimeStreamController {
     applyFrame: @escaping @Sendable (Data) async throws -> UInt32,
     isHandleClosed: @escaping @MainActor () -> Bool,
     onAppliedEvents: @escaping @MainActor (UInt32) -> Void,
-    onConnectionStateChanged: @escaping @MainActor (Bool) -> Void
+    onConnectionStateChanged: @escaping @MainActor (Bool) -> Void,
+    onFrameFailure: @escaping @MainActor (Error) -> Void = { _ in }
   ) {
     self.allowLoopbackPlaintext = allowLoopbackPlaintext
     self.addressPolicyExemptHosts = addressPolicyExemptHosts
@@ -192,6 +194,7 @@ public final class MLSRealtimeStreamController {
     self.isHandleClosed = isHandleClosed
     self.onAppliedEvents = onAppliedEvents
     self.onConnectionStateChanged = onConnectionStateChanged
+    self.onFrameFailure = onFrameFailure
   }
 
   /// Capped exponential reconnect delay. Rate-limited failures back off immediately to 30 seconds.
@@ -206,7 +209,7 @@ public final class MLSRealtimeStreamController {
     String(describing: error).localizedCaseInsensitiveContains("RateLimited")
   }
 
-  public static func isContextClosedError(_ error: Error) -> Bool {
+  public nonisolated static func isContextClosedError(_ error: Error) -> Bool {
     if case CatbirdMLS.MlsError.ContextClosed = error {
       return true
     }
@@ -382,11 +385,9 @@ public final class MLSRealtimeStreamController {
           guard !frameBytes.isEmpty else { continue }
 
           try MLSWebSocketSessionDelegate.requireAdmitted(wsTask, in: session)
-          let applied = try await applyFrame(frameBytes)
           // Only reset reconnect backoff after a frame decodes and applies without error.
-          backoff.recordHealthyFrame()
-          if applied > 0 {
-            onAppliedEvents(applied)
+          if try await processFrame(frameBytes) {
+            backoff.recordHealthyFrame()
           }
         }
 
@@ -423,6 +424,51 @@ public final class MLSRealtimeStreamController {
         )
         try? await Task.sleep(for: delay)
       }
+    }
+  }
+}
+
+// MARK: - Frame application
+
+extension MLSRealtimeStreamController {
+  /// Whether failing to apply one frame must also drop the socket. A conversation that cannot sync
+  /// or a rate limit leaves the stream usable, and reconnecting would replay the same frame.
+  nonisolated static func frameFailureEndsConnection(_ error: Error) -> Bool {
+    if error is CancellationError || isContextClosedError(error) {
+      return true
+    }
+    // Rust reports a server error frame as `InvalidState` with this prefix.
+    if case CatbirdMLS.MlsError.InvalidState(let message) = error {
+      return message.contains("SubscriptionStreamError:")
+    }
+    return false
+  }
+
+  private static func errorCaseName(_ error: Error) -> String {
+    let mirror = Mirror(reflecting: error)
+    if mirror.displayStyle == .enum, let name = mirror.children.first?.label {
+      return name
+    }
+    return String(describing: type(of: error))
+  }
+
+  /// Applies one frame. Returns `false` when it failed but the connection can stay open, and
+  /// rethrows when the connection has to end.
+  func processFrame(_ bytes: Data) async throws -> Bool {
+    do {
+      let applied = try await applyFrame(bytes)
+      if applied > 0 {
+        onAppliedEvents(applied)
+      }
+      return true
+    } catch {
+      if Task.isCancelled || isHandleClosed() || Self.frameFailureEndsConnection(error) {
+        throw error
+      }
+      let name = Self.errorCaseName(error)
+      logger.error("Realtime frame not applied, keeping the socket open: \(name, privacy: .public)")
+      onFrameFailure(error)
+      return false
     }
   }
 }
