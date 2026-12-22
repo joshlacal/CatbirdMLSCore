@@ -47,11 +47,22 @@ struct MLSRealtimeFrameFailureTests {
     var syncErrors: [CatbirdMLS.MlsError] = []
     /// Keeps sleepers suspended until cleared or cancelled.
     var holdsSleeps = false
+    /// Sync passes, numbered from 1, that stay running until removed.
+    var heldSyncs: Set<Int> = []
+    var runningSyncs = 0
+    var mostRunningSyncs = 0
 
     func makeScheduler() -> MLSRealtimeRepairScheduler {
       MLSRealtimeRepairScheduler(
         sync: {
           self.syncCount += 1
+          let pass = self.syncCount
+          self.runningSyncs += 1
+          self.mostRunningSyncs = max(self.mostRunningSyncs, self.runningSyncs)
+          defer { self.runningSyncs -= 1 }
+          while self.heldSyncs.contains(pass) {
+            await Task.yield()
+          }
           if !self.syncErrors.isEmpty {
             throw self.syncErrors.removeFirst()
           }
@@ -228,5 +239,135 @@ struct MLSRealtimeFrameFailureTests {
     harness.holdsSleeps = false
     await drain()
     #expect(harness.syncCount == 1)
+  }
+}
+
+/// Failures that arrive while a repair sync is already running.
+extension MLSRealtimeFrameFailureTests {
+  @Test("Failures during a running repair sync cause one follow-up pass after it")
+  func failureDuringSyncRunsOneFollowUp() async {
+    let harness = SchedulerHarness()
+    harness.heldSyncs = [1]
+    let scheduler = harness.makeScheduler()
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    for _ in 0 ..< 5 {
+      scheduler.schedule(after: syncIncomplete)
+    }
+    await drain()
+    #expect(harness.syncCount == 1)
+
+    harness.heldSyncs = []
+    await drain()
+    #expect(harness.syncCount == 2)
+    #expect(harness.delays == [.seconds(5), .seconds(5)])
+    #expect(harness.mostRunningSyncs == 1)
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    #expect(harness.syncCount == 3)
+  }
+
+  @Test("A rate-limited failure during a running repair sync delays the follow-up longer")
+  func rateLimitedFailureDuringSyncDelaysFollowUp() async {
+    let harness = SchedulerHarness()
+    harness.heldSyncs = [1]
+    let scheduler = harness.makeScheduler()
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    scheduler.schedule(after: rateLimited)
+    scheduler.schedule(after: syncIncomplete)
+    harness.heldSyncs = []
+    await drain()
+
+    #expect(harness.syncCount == 2)
+    #expect(harness.delays == [.seconds(5), .seconds(60)])
+  }
+
+  @Test("The retry of a failed pass covers a failure that arrived during it")
+  func retryCoversFailureDuringFailedPass() async {
+    let harness = SchedulerHarness()
+    harness.heldSyncs = [1]
+    harness.syncErrors = [syncIncomplete]
+    let scheduler = harness.makeScheduler()
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    scheduler.schedule(after: syncIncomplete)
+    harness.heldSyncs = []
+    await drain()
+
+    #expect(harness.syncCount == 2)
+    #expect(harness.delays == [.seconds(5), .seconds(60)])
+  }
+
+  @Test("A failure during the last failing pass gets one new repair, then the ladder stops")
+  func failureDuringLastPassGetsNewRepair() async {
+    let harness = SchedulerHarness()
+    harness.heldSyncs = [2]
+    harness.syncErrors = Array(repeating: syncIncomplete, count: 8)
+    let scheduler = harness.makeScheduler()
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    scheduler.schedule(after: syncIncomplete)
+    harness.heldSyncs = []
+    await drain()
+
+    #expect(harness.syncCount == 4)
+    #expect(harness.delays == [.seconds(5), .seconds(60), .seconds(5), .seconds(60)])
+  }
+
+  @Test("A repair that follows a rate-limited last pass skips the shortest delay")
+  func followUpAfterRateLimitedLastPass() async {
+    let harness = SchedulerHarness()
+    harness.heldSyncs = [3]
+    harness.syncErrors = [rateLimited, rateLimited, rateLimited]
+    let scheduler = harness.makeScheduler()
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    scheduler.schedule(after: syncIncomplete)
+    harness.heldSyncs = []
+    await drain()
+
+    #expect(harness.syncCount == 4)
+    #expect(harness.delays == [.seconds(5), .seconds(60), .seconds(960), .seconds(60)])
+  }
+
+  @Test("Cancel during a running repair sync drops the follow-up")
+  func cancelDuringSyncDropsFollowUp() async {
+    let harness = SchedulerHarness()
+    harness.heldSyncs = [1]
+    let scheduler = harness.makeScheduler()
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    scheduler.schedule(after: syncIncomplete)
+    scheduler.cancel()
+    harness.heldSyncs = []
+    await drain()
+
+    #expect(harness.syncCount == 1)
+    #expect(harness.delays == [.seconds(5)])
+  }
+
+  @Test("A closed context drops the follow-up")
+  func closedContextDropsFollowUp() async {
+    let harness = SchedulerHarness()
+    harness.heldSyncs = [1]
+    harness.syncErrors = [.ContextClosed(message: "closed")]
+    let scheduler = harness.makeScheduler()
+
+    scheduler.schedule(after: syncIncomplete)
+    await drain()
+    scheduler.schedule(after: syncIncomplete)
+    harness.heldSyncs = []
+    await drain()
+
+    #expect(harness.syncCount == 1)
+    #expect(harness.delays == [.seconds(5)])
   }
 }
