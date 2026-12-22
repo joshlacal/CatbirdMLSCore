@@ -172,6 +172,12 @@ jobs:
           if ! grep -q '^fixture-public-reads' Cargo.toml; then
             patch -p1 < "$GITHUB_WORKSPACE/CatbirdMLSCore/Scripts/nightly-fixture-public-reads.patch"
           fi
+          # Batched public reads (get_public_many, catbird-mls 6517abc) checked only cfg(test), so
+          # device-record proofs still went to the real network and the fake-PDS fixtures failed.
+          # Pins that predate the catbird-mls fix get it from a patch; drop it once the pin has it.
+          if grep -q 'fixture.is_some() || cfg!(test)' src/client/public_read.rs; then
+            patch -p1 < "$GITHUB_WORKSPACE/CatbirdMLSCore/Scripts/nightly-fixture-public-reads-batch.patch"
+          fi
           echo "CATBIRD_MLS_FEATURES=$CATBIRD_MLS_FEATURES fixture-public-reads" >> "$GITHUB_ENV"
 
       - name: Build single aarch64-apple-darwin Rust slice
