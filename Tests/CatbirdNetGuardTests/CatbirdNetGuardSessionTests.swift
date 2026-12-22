@@ -174,6 +174,45 @@ struct CatbirdNetGuardSessionTests {
     }
   }
 
+  @Test func performThrowsCancelledAfterSessionInvalidation() async throws {
+    NetGuardStubProtocol.install(host: "invalidated.example", route: .body(mime: "application/json", chunks: [Data("{}".utf8)]))
+    let session = makeSession(peer: "93.184.216.34")
+    let request = try URLRequest(url: #require(URL(string: "https://invalidated.example/x")))
+    session.invalidateAndCancel()
+    // Invalidation lands on the session's own queue. Wait for it, so the request cannot win the race.
+    _ = await session.underlyingSession.allTasks
+
+    do {
+      _ = try await session.perform(request, policy: NetGuardHTTPRequestPolicy(maximumBytes: 1024))
+      Issue.record("Expected cancelled error")
+    } catch let NetGuardHTTPFetchError.underlying(error) {
+      #expect((error as? URLError)?.code == .cancelled)
+    }
+  }
+
+  @Test func performSyncThrowsCancelledAfterSessionInvalidation() async throws {
+    NetGuardStubProtocol.install(host: "invalidated-sync.example", route: .body(mime: "application/json", chunks: [Data("{}".utf8)]))
+    let session = makeSession(peer: "93.184.216.34")
+    let request = try URLRequest(url: #require(URL(string: "https://invalidated-sync.example/x")))
+    session.invalidateAndCancel()
+    // Same wait as above: without it an unguarded task could be created before invalidation lands.
+    _ = await session.underlyingSession.allTasks
+
+    let outcome: Result<NetGuardHTTPResponse, any Error> = await withCheckedContinuation { continuation in
+      DispatchQueue.global().async {
+        continuation.resume(returning: Result {
+          try session.performSync(request, policy: NetGuardHTTPRequestPolicy(maximumBytes: 1024), timeoutSeconds: 5)
+        })
+      }
+    }
+    do {
+      _ = try outcome.get()
+      Issue.record("Expected cancelled error")
+    } catch let NetGuardHTTPFetchError.underlying(error) {
+      #expect((error as? URLError)?.code == .cancelled)
+    }
+  }
+
   private func makeSession(peer: String) -> NetGuardBoundedSession {
     let guards = NetGuardSessionGuards(
       resolver: .sync { _ in [.v4(NetGuardIPv4Address(bytes: [93, 184, 216, 34]))] },

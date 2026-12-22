@@ -182,6 +182,8 @@ public struct NetGuardSessionGuards: Sendable {
 public final class NetGuardBoundedSession: @unchecked Sendable {
   private let sessionDelegate: NetGuardSessionDelegate
   private let delegateQueue: OperationQueue
+  private let invalidationLock = NSLock()
+  private var isInvalidated = false
   public let underlyingSession: URLSession
   public let guards: NetGuardSessionGuards?
 
@@ -218,7 +220,12 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     underlyingSession = URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
   }
 
+  /// Cancels outstanding requests and shuts the session down. Later `perform` and `performSync`
+  /// calls throw `NetGuardHTTPFetchError.underlying(URLError(.cancelled))`.
   public func invalidateAndCancel() {
+    invalidationLock.lock()
+    defer { invalidationLock.unlock() }
+    isInvalidated = true
     underlyingSession.invalidateAndCancel()
   }
 
@@ -242,7 +249,7 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     effectivePolicy.totalTimeout = transferTimeout
 
     try Task.checkCancellation()
-    let task = underlyingSession.dataTask(with: validatedRequest)
+    let task = try makeDataTask(with: validatedRequest)
     do {
       let response = try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
@@ -295,7 +302,7 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     }
 
     let waiter = NetGuardSyncWaiter()
-    let task = underlyingSession.dataTask(with: request)
+    let task = try makeDataTask(with: request)
     sessionDelegate.register(
       task: task,
       policy: policy,
@@ -310,6 +317,17 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
       throw NetGuardHTTPFetchError.timedOut(seconds: timeoutSeconds)
     }
     return try outcome.get()
+  }
+
+  /// `URLSession` raises an Objective-C exception, which Swift cannot catch, for a task created after
+  /// invalidation. Creating the task under the lock closes the race with `invalidateAndCancel()`.
+  private func makeDataTask(with request: URLRequest) throws -> URLSessionDataTask {
+    invalidationLock.lock()
+    defer { invalidationLock.unlock() }
+    guard !isInvalidated else {
+      throw NetGuardHTTPFetchError.underlying(URLError(.cancelled))
+    }
+    return underlyingSession.dataTask(with: request)
   }
 
   private func activeGuards(for request: URLRequest, exemptHosts: Set<String>) -> NetGuardSessionGuards? {
