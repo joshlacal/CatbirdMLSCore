@@ -4,8 +4,8 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "07a3797740a31967cc707f7c46a685d2f08bb520",
-      "source_jj_commit": "07a3797740a31967cc707f7c46a685d2f08bb520"
+      "source_git_head": "f417749a4d8b13de95de1515b2c6ca85380a9e39",
+      "source_jj_commit": "f417749a4d8b13de95de1515b2c6ca85380a9e39"
     },
     "Petrel": {
       "path": "Petrel",
@@ -39,6 +39,6 @@
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.53 Apple framework proves member device directories while the Welcome is in flight, reuses verified directories across a join, and adds the device trust API for restored devices (catbird-mls 70b97af4) on all seven architectures. Its Rust and Swift PetrelCatbird inputs are the same commit, 807f3211. It is built with the default version 5 backup writer.",
+  "scope": "The v1.5.54 Apple framework is rebuilt from the same Rust and SDK commits as v1.5.53 (catbird-mls 70b97af4, PetrelCatbird 807f3211) on all seven architectures. The rebuild binds the release to CatbirdMLSCore f417749a, which carries the Swift changes from pull requests 112, 113 and 114, including the chat service token audience. The generated Swift bindings are unchanged. It is built with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
