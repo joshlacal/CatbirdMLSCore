@@ -15,6 +15,7 @@ final class ForegroundReadServiceAuthWarmTests: XCTestCase {
   private final class State: @unchecked Sendable {
     let lock = NSLock()
     var mintsByLxm: [String: Int] = [:]
+    var mintedAudiences: [String] = []
     var observedTokens: [String] = []
     var seen = Set<String>()
     var replays = 0
@@ -40,6 +41,7 @@ final class ForegroundReadServiceAuthWarmTests: XCTestCase {
         try await Task.sleep(nanoseconds: delay)
         let n = state.lock.withLock { () -> Int in
           state.mintsByLxm[lxm, default: 0] += 1
+          state.mintedAudiences.append(aud)
           return state.mintsByLxm.values.reduce(0, +)
         }
         return (accountDid: aliceDid, token: "tok-\(n)-\(lxm)-\(aud)")
@@ -132,5 +134,42 @@ final class ForegroundReadServiceAuthWarmTests: XCTestCase {
     transport.invalidatePrewarmedServiceAuth()
     XCTAssertFalse(transport.hasFreshPrewarmedServiceAuth(nsid: getEntriesNSID))
     XCTAssertFalse(transport.hasFreshPrewarmedServiceAuth(nsid: getConversationsNSID))
+  }
+
+  /// The narrow sign-in permission is `rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls`, and
+  /// account servers compare the audience as a whole string. A plain DID is refused.
+  func testEveryMintNamesTheDeliveryServiceEntryInTheAudience() async throws {
+    let session = MLSBoundedURLSession(protocolClasses: [NativeArchiveMockURLProtocol.self])
+    defer { session.invalidateAndCancel() }
+    let state = State()
+    let transport = makeTransport(state, session: session)
+
+    transport.warmForegroundReadServiceAuthIfNeeded()
+    await waitUntil {
+      transport.hasFreshPrewarmedServiceAuth(nsid: getEntriesNSID)
+        && transport.hasFreshPrewarmedServiceAuth(nsid: getConversationsNSID)
+    }
+    _ = try await Self.fetch(transport, getEntriesNSID)
+    _ = try await Self.fetch(transport, "blue.catbird.chat.sendMessage")
+    _ = try await Self.fetch(transport, "blue.catbird.chat.getOwnDevices")
+    // The stub answers without a capability, so this throws after the mint under test.
+    _ = try? await transport.mintLabyrinthErasureCapability(forAccountDid: aliceDid)
+
+    let audiences = state.lock.withLock { state.mintedAudiences }
+    let minted = state.lock.withLock { Set(state.mintsByLxm.keys) }
+    XCTAssertTrue(minted.contains(PetrelPlatformTransport.labyrinthDeleteAccountDataNSID))
+    XCTAssertGreaterThanOrEqual(audiences.count, 5)
+    XCTAssertEqual(Set(audiences), ["did:web:chat.catbird.blue#atproto_mls"])
+    // The warm getEntries token was spent, so the slot and the request agree on the audience.
+    XCTAssertEqual(state.lock.withLock { state.mintsByLxm[getEntriesNSID] }, 1)
+  }
+
+  func testServiceAuthAudienceIsTheSameForBothSpellingsOfTheServiceDID() {
+    XCTAssertEqual(MLSEnvironment.production.serviceAuthAudience, "did:web:chat.catbird.blue#atproto_mls")
+    for did in ["did:web:ds.example.com", "did:web:ds.example.com#atproto_mls"] {
+      let environment = MLSEnvironment.custom(serviceDID: did)
+      XCTAssertEqual(environment.serviceAuthAudience, "did:web:ds.example.com#atproto_mls")
+      XCTAssertEqual(environment.bareServiceDID, "did:web:ds.example.com")
+    }
   }
 }
