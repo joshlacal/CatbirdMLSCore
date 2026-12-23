@@ -1038,14 +1038,9 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     return nil
   }
 
-  fileprivate static func stripDidFragment(_ did: String) -> String {
+  static func stripDidFragment(_ did: String) -> String {
     let trimmed = did.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.split(separator: "#", maxSplits: 1).first.map(String.init) ?? trimmed
-  }
-
-  /// See `MLSEnvironment.serviceAuthAudience`.
-  fileprivate static func serviceAuthAudience(forServiceDID did: String) -> String {
-    "\(stripDidFragment(did))#atproto_mls"
   }
 
   private static func sameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
@@ -1543,19 +1538,9 @@ public enum MLSEnvironment: Sendable, Equatable {
     }
   }
 
-  /// Bare `did:web:...` identifier without `#fragment`, as required by `mls-ds` `BareDid::parse`.
-  /// Not a `getServiceAuth` audience: use `serviceAuthAudience` for that.
+  /// Bare `did:web:...` without `#fragment` for `mls-ds` `BareDid::parse`; tokens use `serviceAuthAudience`.
   public var bareServiceDID: String {
     PetrelPlatformTransport.stripDidFragment(serviceDID)
-  }
-
-  /// The `aud` to request from `com.atproto.server.getServiceAuth`: `<did>#atproto_mls`.
-  ///
-  /// An OAuth `rpc:` permission can only name a service entry (`did#service`), and account servers
-  /// compare it with the requested `aud` as a whole string. Sign-ins that hold
-  /// `rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls` are refused a token for the bare DID.
-  public var serviceAuthAudience: String {
-    PetrelPlatformTransport.serviceAuthAudience(forServiceDID: serviceDID)
   }
 
   public var endpointURL: URL {
