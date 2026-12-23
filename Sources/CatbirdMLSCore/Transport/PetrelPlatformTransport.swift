@@ -302,7 +302,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       return inFlight
     }
     let capturedGeneration = prewarmGeneration
-    let configuredAud = homeDsDid
+    let configuredAud = Self.serviceAuthAudience(forServiceDID: homeDsDid)
     let task = Task.detached(priority: .userInitiated) { [weak self] () -> Bool in
       guard let self, !Task.isCancelled else { return false }
       do {
@@ -513,7 +513,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       let rawRequest = request
       let dsNsid = Self.deliveryServiceMethod(for: url, extractedNsid: extractedNsid, home: self.homeDsEndpoint)
       let generation = lock.withLock { prewarmGeneration }
-      let configuredHomeDsDid = self.homeDsDid
+      let configuredAud = Self.serviceAuthAudience(forServiceDID: self.homeDsDid)
       let boundAccountDid = self.boundAccountDid
       let useHttpOverride = self.httpOverride != nil
       let plan = try Self.runAsyncAuthBridge(timeoutSeconds: 25.0) { () -> AuthenticatedExecutionPlan in
@@ -546,11 +546,11 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
             if let popped = self.popPrewarmedServiceAuthToken(
               nsid: nsid,
               expectedAccountDid: activeDid,
-              expectedAud: configuredHomeDsDid
+              expectedAud: configuredAud
             ) {
               token = popped
             } else {
-              token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
+              token = try await self.mintServiceAuthToken(aud: configuredAud, nsid: nsid).token
             }
           } else if Self.foregroundWarmReadNSIDs.contains(nsid) {
             // A foreground warm-up already on its way is awaited rather than raced with a
@@ -562,19 +562,19 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
             if let popped = self.popPrewarmedServiceAuthToken(
               nsid: nsid,
               expectedAccountDid: boundAccountDid,
-              expectedAud: configuredHomeDsDid
+              expectedAud: configuredAud
             ) {
               token = popped
             } else {
-              token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
+              token = try await self.mintServiceAuthToken(aud: configuredAud, nsid: nsid).token
             }
           } else {
-            token = try await self.mintServiceAuthToken(aud: configuredHomeDsDid, nsid: nsid).token
+            token = try await self.mintServiceAuthToken(aud: configuredAud, nsid: nsid).token
           }
 
           let replayContext: ServiceAuthReplayContext? =
             rawRequest.method.uppercased() == "GET"
-            ? ServiceAuthReplayContext(aud: configuredHomeDsDid, nsid: nsid)
+            ? ServiceAuthReplayContext(aud: configuredAud, nsid: nsid)
             : nil
           if useHttpOverride {
             var updatedHeaders = rawRequest.headers
@@ -1043,6 +1043,11 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     return trimmed.split(separator: "#", maxSplits: 1).first.map(String.init) ?? trimmed
   }
 
+  /// See `MLSEnvironment.serviceAuthAudience`.
+  fileprivate static func serviceAuthAudience(forServiceDID did: String) -> String {
+    "\(stripDidFragment(did))#atproto_mls"
+  }
+
   private static func sameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
     MLSOutboundHTTPValidator.isSameOrigin(lhs, rhs)
   }
@@ -1279,7 +1284,7 @@ extension PetrelPlatformTransport {
   private func resolveErasureServiceAuthToken(forAccountDid accountDid: String) async throws -> String {
     if atProtoClient != nil || serviceAuthMinter != nil {
       let minted = try await mintServiceAuthToken(
-        aud: homeDsDid,
+        aud: Self.serviceAuthAudience(forServiceDID: homeDsDid),
         nsid: Self.labyrinthDeleteAccountDataNSID
       )
       try Self.requireBoundAccount(active: minted.accountDid, bound: accountDid)
@@ -1538,9 +1543,19 @@ public enum MLSEnvironment: Sendable, Equatable {
     }
   }
 
-  /// Bare `did:web:...` identifier without `#fragment` as required by `mls-ds` `BareDid::parse` and `getServiceAuth(aud:)`.
+  /// Bare `did:web:...` identifier without `#fragment`, as required by `mls-ds` `BareDid::parse`.
+  /// Not a `getServiceAuth` audience: use `serviceAuthAudience` for that.
   public var bareServiceDID: String {
     PetrelPlatformTransport.stripDidFragment(serviceDID)
+  }
+
+  /// The `aud` to request from `com.atproto.server.getServiceAuth`: `<did>#atproto_mls`.
+  ///
+  /// An OAuth `rpc:` permission can only name a service entry (`did#service`), and account servers
+  /// compare it with the requested `aud` as a whole string. Sign-ins that hold
+  /// `rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls` are refused a token for the bare DID.
+  public var serviceAuthAudience: String {
+    PetrelPlatformTransport.serviceAuthAudience(forServiceDID: serviceDID)
   }
 
   public var endpointURL: URL {
@@ -1563,7 +1578,7 @@ public enum MLSEnvironment: Sendable, Equatable {
 }
 
 /// Direct XRPC client for home `mls-ds` (`D1`, `D2`).
-/// Mints `com.atproto.server.getServiceAuth` against `environment.bareServiceDID` and sends requests
+/// Mints `com.atproto.server.getServiceAuth` for `environment.serviceAuthAudience` and sends requests
 /// directly to `environment.endpointURL` (never proxying `blue.catbird.chat.*` through `nest`).
 public final class MLSAPIClient: @unchecked Sendable {
   public let client: ATProtoClient
@@ -1587,7 +1602,7 @@ public final class MLSAPIClient: @unchecked Sendable {
   private func mintServiceAuthToken(lxm: String) async throws -> String {
     let (code, output) = try await client.com.atproto.server.getServiceAuth(
       input: .init(
-        aud: environment.bareServiceDID,
+        aud: environment.serviceAuthAudience,
         exp: nil,
         lxm: try NSID(nsidString: lxm)
       )
