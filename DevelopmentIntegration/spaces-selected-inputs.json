@@ -4,20 +4,20 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "f417749a4d8b13de95de1515b2c6ca85380a9e39",
-      "source_jj_commit": "f417749a4d8b13de95de1515b2c6ca85380a9e39"
+      "source_git_head": "555d73fea94adb71688bd51419f0be88b5a8b16b",
+      "source_jj_commit": "555d73fea94adb71688bd51419f0be88b5a8b16b"
     },
     "Petrel": {
       "path": "Petrel",
       "repository": "Petrel",
-      "source_git_head": "bda23aaafbfed16454bc1f70c389302b42d8d1ae",
-      "source_jj_commit": "bda23aaafbfed16454bc1f70c389302b42d8d1ae"
+      "source_git_head": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d",
+      "source_jj_commit": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d"
     },
     "PetrelCatbird": {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "807f32110a9af79b6c34db54089fa933739a3740",
-      "source_jj_commit": "807f32110a9af79b6c34db54089fa933739a3740"
+      "source_git_head": "39ff38d4103fc4d770351e68843f8fad3e81cee6",
+      "source_jj_commit": "39ff38d4103fc4d770351e68843f8fad3e81cee6"
     },
     "catbird-atproto": {
       "path": "catbird-atproto",
@@ -28,17 +28,17 @@
     "catbird-mls": {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "70b97af47340fdf0188b5db501659d1970b8dc54",
-      "source_jj_commit": "70b97af47340fdf0188b5db501659d1970b8dc54"
+      "source_git_head": "6ccb758d648916bc0061d03765d700678b4c5f60",
+      "source_jj_commit": "6ccb758d648916bc0061d03765d700678b4c5f60"
     },
     "labyrinth": {
       "path": "labyrinth",
       "repository": "labyrinth",
-      "source_git_head": "2ef95a9fe4b2a6578d7c155811ffd070f19436f2",
-      "source_jj_commit": "2ef95a9fe4b2a6578d7c155811ffd070f19436f2"
+      "source_git_head": "7ad95a9377639fdf16d98b5523077114d1b0b8d3",
+      "source_jj_commit": "7ad95a9377639fdf16d98b5523077114d1b0b8d3"
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.54 Apple framework is rebuilt from the same Rust and SDK commits as v1.5.53 (catbird-mls 70b97af4, PetrelCatbird 807f3211) on all seven architectures. The rebuild binds the release to CatbirdMLSCore f417749a, which carries the Swift changes from pull requests 112, 113 and 114, including the chat service token audience. The generated Swift bindings are unchanged. It is built with the default version 5 backup writer.",
+  "scope": "The v1.5.56 Apple framework is built from the same chat code as v1.5.55 (catbird-mls 6ccb758d and labyrinth 7ad95a93) on all seven architectures, with Petrel 3.4.1 (ed090a16) and PetrelCatbird 39ff38d4. The generated Swift bindings are unchanged. It is built with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }

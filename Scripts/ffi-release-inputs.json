@@ -1,18 +1,18 @@
 {
-  "source_run_id": 51284692881,
+  "source_run_id": 51623898191,
   "source_run_attempt": 1,
-  "release_tag": "v1.5.54",
+  "release_tag": "v1.5.56",
   "artifact_name": "catbird-mls-ffi",
   "sources": {
-    "CatbirdMLSCore": "f417749a4d8b13de95de1515b2c6ca85380a9e39",
-    "Petrel": "bda23aaafbfed16454bc1f70c389302b42d8d1ae",
-    "Petrel-rust": "bda23aaafbfed16454bc1f70c389302b42d8d1ae",
-    "PetrelCatbird": "807f32110a9af79b6c34db54089fa933739a3740",
-    "PetrelCatbird-rust": "807f32110a9af79b6c34db54089fa933739a3740",
+    "CatbirdMLSCore": "555d73fea94adb71688bd51419f0be88b5a8b16b",
+    "Petrel": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d",
+    "Petrel-rust": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d",
+    "PetrelCatbird": "39ff38d4103fc4d770351e68843f8fad3e81cee6",
+    "PetrelCatbird-rust": "39ff38d4103fc4d770351e68843f8fad3e81cee6",
     "catbird-atproto": "a6ab4f711d22f492602930ec107bb8936f7fd9ab",
-    "catbird-mls": "70b97af47340fdf0188b5db501659d1970b8dc54",
-    "labyrinth": "2ef95a9fe4b2a6578d7c155811ffd070f19436f2"
+    "catbird-mls": "6ccb758d648916bc0061d03765d700678b4c5f60",
+    "labyrinth": "7ad95a9377639fdf16d98b5523077114d1b0b8d3"
   },
   "generated_swift_sha256": "d0aace4ff368d064f31e38de31788444d0f32b9aa67a998633c47cfeb5df4ed6",
-  "archive_sha256": "b588f4ffa14dc7a281034c36b7d0eeef57c70b7907dc026a7e96885d81229b36"
+  "archive_sha256": "3f6794a5e2c8e8f3b4f0f5fc627a93b0a8d279d2f9dc68235e61e963f09611ce"
 }
