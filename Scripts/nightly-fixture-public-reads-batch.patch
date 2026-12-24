@@ -1,0 +1,12 @@
+diff --git a/src/client/public_read.rs b/src/client/public_read.rs
+--- a/src/client/public_read.rs
++++ b/src/client/public_read.rs
+@@ -239,7 +239,7 @@
+         limit: usize,
+     ) -> Vec<Result<PlatformHttpResponse, MLSError>> {
+         let fixture = (self as &dyn std::any::Any).downcast_ref::<InMemoryPublicReads>();
+-        if fixture.is_some() || cfg!(test) {
++        if fixture.is_some() || cfg!(any(test, feature = "fixture-public-reads")) {
+             let transport: &dyn PlatformTransport = match fixture {
+                 Some(fixture) => fixture.0.as_ref(),
+                 None => self,
