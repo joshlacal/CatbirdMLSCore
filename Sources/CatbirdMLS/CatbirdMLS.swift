@@ -596,6 +596,12 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func applyRealtimeEventFrame(frameBytes: Data) throws -> UInt32
 
+    /**
+     * Approve an account and learn what has to follow. For an account removed
+     * earlier, `include_missed_posts` also gives it the posts made meanwhile.
+     */
+    func approveCircleMember(circleId: String, did: String, includeMissedPosts: Bool) throws -> CircleApproval
+
     func approveDevice(targetDeviceId: String) throws
 
     func approveDeviceWithKey(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws
@@ -607,11 +613,27 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func buildSignedPushGatewayRegistration(gatewayUrl: String, appId: String, pushKey: String, enabled: Bool) throws -> SignedPushGatewayRegistration
 
+    /**
+     * The list this device verified last, for display while offline.
+     */
+    func cachedCircleRoster(circleId: String) throws -> CircleRoster?
+
     func cancelOtcPairing() throws
 
     func cancelPendingGroupCreation(conversationId: String) throws -> Bool
 
+    /**
+     * Whether `did` has verified keys a Circle key could be wrapped to.
+     * Wraps nothing.
+     */
+    func checkCircleKeyRecipient(did: String) throws -> CircleRecipientCheck
+
     func checkSpacesEligibility(grantedOauthScopes: [String]) throws -> SpacesEligibilityStatus
+
+    /**
+     * Ids of all Circles this account keeps a member list for.
+     */
+    func circleIdsWithRoster() throws -> [String]
 
     func circleKeyGenerate() -> Data
 
@@ -625,11 +647,21 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func circlePostSeal(req: CirclePostSealRequest) throws -> String
 
-    func clearCircleAclTombstone(circleId: String, memberDid: String) throws -> CircleOwnerStateDto?
+    /**
+     * Read and verify a Circle's member list. Pass the server's current member
+     * list and newest key version to learn what differs.
+     */
+    func circleRoster(circleId: String, serverMemberDids: [String], serverHighestKeyVersion: UInt64) throws -> CircleRoster
 
     func closeConversation(conversationId: String) throws
 
     func completeOtcPairing(sixDigitCode: String) throws -> OtcPairingCompletion
+
+    /**
+     * Store the owner's answer. Always owes a new key version. Also the first
+     * step when creating a Circle.
+     */
+    func confirmCircleRoster(request: CircleRosterConfirmRequest) throws -> CircleRoster
 
     func createGroup(conversationId: String, sequencerDid: String, memberDids: [String], title: String?, description: String?) throws -> ConversationRow
 
@@ -656,8 +688,6 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func flushLabyrinthQueueReport() throws -> LabyrinthFlushReport
 
     func fulfillPendingGroupLeaves() throws -> UInt32
-
-    func getCircleOwnerState(circleId: String) throws -> CircleOwnerStateDto?
 
     func getGroupMetadata(conversationId: String) throws -> GroupMetadataRow?
 
@@ -687,8 +717,6 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func listArchivedThreads() throws -> ArchivedThreadList
 
-    func listCircleOwnerStates() throws -> [CircleOwnerStateDto]
-
     func listConversations(beforeUpdatedMs: Int64?, limit: UInt32) throws -> [ConversationRow]
 
     func listDevices() throws -> [RegisteredDeviceInfo]
@@ -717,8 +745,6 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func markConversationRead(conversationId: String, readThroughSeq: Int64) throws -> Int64
 
-    func mergeCircleOwnerState(update: CircleOwnerStateDto) throws -> CircleOwnerStateDto
-
     func pendingGroupCreationStatus(conversationId: String) throws -> PendingGroupCreationStatus?
 
     func pendingGroupCreations() throws -> [PendingGroupCreationStatus]
@@ -739,7 +765,11 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func proposePeerRepin(peerDid: String) throws -> PeerRepinProposalInfo
 
-    func putCircleOwnerState(state: CircleOwnerStateDto, swapRecordCid: String?) throws -> String
+    /**
+     * Record a key version this device created, once its record was read back
+     * from the server. Retry at the next launch if this fails.
+     */
+    func recordCircleKeyVersion(circleId: String, recordJson: String) throws -> CircleRoster
 
     func redeemInviteLink(rawUrlOrFragment: String) throws -> RedeemInviteLinkResult
 
@@ -747,15 +777,36 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func registerPasskeyPrfWithRpId(credentialId: Data, prfOutput32: Data, rpId: String?) throws -> LabyrinthBackupStatus
 
+    /**
+     * Remove an account for good. Call before any network call about it.
+     */
+    func removeCircleMember(circleId: String, did: String) throws -> CircleRoster
+
     func removeGroupMember(actorRole: MemberRole, conversationId: String, targetDid: String) throws
 
     func removeRecoveryMethod(vdeviceId: Data) throws -> LabyrinthRevocationOutcome
 
     func repinPeer(peerDid: String, confirmedHead: Data) throws
 
+    /**
+     * Owe a new key version, for example to replace one nobody recorded.
+     * Create it with `circle_key_wrap` afterwards, passing the
+     * same `server_highest_key_version`.
+     */
+    func replaceCircleKey(circleId: String, serverHighestKeyVersion: UInt64) throws -> CircleRoster
+
     func replenishKeyPackages(count: UInt32) throws -> UInt32
 
     func rescueConversationOnKick(conversationId: String) throws -> UInt32
+
+    /**
+     * Resets a conversation this account administers to a successor generation, in a new MLS
+     * group that this device alone starts in; the others ask to rejoin on their next sync. A
+     * member who is not an active admin is refused with `InsufficientPermissions` and nothing is
+     * requested. While this device cannot read the conversation's entries to their end, the
+     * reset fails and requests nothing.
+     */
+    func resetConversation(conversationId: String) throws -> ConversationRow
 
     func resolveJoinRequest(conversationId: String, joinRequestId: String, approve: Bool) throws -> ResolveJoinRequestResult
 
@@ -781,9 +832,19 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func sendMessage(conversationId: String, messageId: String, text: String) throws -> MessageRow
 
+    /**
+     * Set whether accounts added from now on see earlier posts.
+     */
+    func setCircleHistoryPolicy(circleId: String, newMembersSeeHistory: Bool) throws -> CircleRoster
+
     func setHistoryBackupEnabled(conversationId: String, enabled: Bool) throws -> MessageRow
 
     func setWitnessEndpoint(endpoint: String?) throws
+
+    /**
+     * The server's list now matches decision `seq` about `did`.
+     */
+    func settleCircleMember(circleId: String, did: String, seq: UInt64) throws -> CircleRoster
 
     func setupRecoveryCode() throws -> String
 
@@ -824,7 +885,7 @@ open class CatbirdMlsClient:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -839,11 +900,11 @@ open class CatbirdMlsClient:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -879,11 +940,10 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func acceptDirectRequest(requestId: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_accept_direct_request(self.uniffiClonePointer(),
-                                                                                FfiConverterString.lower(requestId), $0)
-        }
+    open func acceptDirectRequest(requestId: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_accept_direct_request(self.uniffiClonePointer(),
+                                                                            FfiConverterString.lower(requestId), $0)
+    }
     }
 
     open func accountDid() -> String {
@@ -898,12 +958,11 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func acknowledgeEntriesUpTo(conversationId: String, upToSeq: Int64) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_acknowledge_entries_up_to(self.uniffiClonePointer(),
-                                                                                    FfiConverterString.lower(conversationId),
-                                                                                    FfiConverterInt64.lower(upToSeq), $0)
-        }
+    open func acknowledgeEntriesUpTo(conversationId: String, upToSeq: Int64) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_acknowledge_entries_up_to(self.uniffiClonePointer(),
+                                                                                FfiConverterString.lower(conversationId),
+                                                                                FfiConverterInt64.lower(upToSeq), $0)
+    }
     }
 
     open func acknowledgeRecoveryAttention() throws -> LabyrinthBackupStatus {
@@ -942,20 +1001,31 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func approveDevice(targetDeviceId: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_approve_device(self.uniffiClonePointer(),
-                                                                         FfiConverterString.lower(targetDeviceId), $0)
-        }
+    /**
+     * Approve an account and learn what has to follow. For an account removed
+     * earlier, `include_missed_posts` also gives it the posts made meanwhile.
+     */
+    open func approveCircleMember(circleId: String, did: String, includeMissedPosts: Bool) throws -> CircleApproval {
+        return try FfiConverterTypeCircleApproval.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_approve_circle_member(self.uniffiClonePointer(),
+                                                                                FfiConverterString.lower(circleId),
+                                                                                FfiConverterString.lower(did),
+                                                                                FfiConverterBool.lower(includeMissedPosts), $0)
+        })
     }
 
-    open func approveDeviceWithKey(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_approve_device_with_key(self.uniffiClonePointer(),
-                                                                                  FfiConverterString.lower(targetDeviceId),
-                                                                                  FfiConverterData.lower(targetSignaturePublicKey),
-                                                                                  FfiConverterInt64.lower(targetAuthGeneration), $0)
-        }
+    open func approveDevice(targetDeviceId: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_approve_device(self.uniffiClonePointer(),
+                                                                     FfiConverterString.lower(targetDeviceId), $0)
+    }
+    }
+
+    open func approveDeviceWithKey(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_approve_device_with_key(self.uniffiClonePointer(),
+                                                                              FfiConverterString.lower(targetDeviceId),
+                                                                              FfiConverterData.lower(targetSignaturePublicKey),
+                                                                              FfiConverterInt64.lower(targetAuthGeneration), $0)
+    }
     }
 
     /**
@@ -977,10 +1047,19 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func cancelOtcPairing() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_cancel_otc_pairing(self.uniffiClonePointer(), $0)
-        }
+    /**
+     * The list this device verified last, for display while offline.
+     */
+    open func cachedCircleRoster(circleId: String) throws -> CircleRoster? {
+        return try FfiConverterOptionTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_cached_circle_roster(self.uniffiClonePointer(),
+                                                                               FfiConverterString.lower(circleId), $0)
+        })
+    }
+
+    open func cancelOtcPairing() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_cancel_otc_pairing(self.uniffiClonePointer(), $0)
+    }
     }
 
     open func cancelPendingGroupCreation(conversationId: String) throws -> Bool {
@@ -990,10 +1069,30 @@ open class CatbirdMlsClient:
         })
     }
 
+    /**
+     * Whether `did` has verified keys a Circle key could be wrapped to.
+     * Wraps nothing.
+     */
+    open func checkCircleKeyRecipient(did: String) throws -> CircleRecipientCheck {
+        return try FfiConverterTypeCircleRecipientCheck.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_check_circle_key_recipient(self.uniffiClonePointer(),
+                                                                                     FfiConverterString.lower(did), $0)
+        })
+    }
+
     open func checkSpacesEligibility(grantedOauthScopes: [String]) throws -> SpacesEligibilityStatus {
         return try FfiConverterTypeSpacesEligibilityStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_check_spaces_eligibility(self.uniffiClonePointer(),
                                                                                    FfiConverterSequenceString.lower(grantedOauthScopes), $0)
+        })
+    }
+
+    /**
+     * Ids of all Circles this account keeps a member list for.
+     */
+    open func circleIdsWithRoster() throws -> [String] {
+        return try FfiConverterSequenceString.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_circle_ids_with_roster(self.uniffiClonePointer(), $0)
         })
     }
 
@@ -1043,25 +1142,40 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func clearCircleAclTombstone(circleId: String, memberDid: String) throws -> CircleOwnerStateDto? {
-        return try FfiConverterOptionTypeCircleOwnerStateDto.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_clear_circle_acl_tombstone(self.uniffiClonePointer(),
-                                                                                     FfiConverterString.lower(circleId),
-                                                                                     FfiConverterString.lower(memberDid), $0)
+    /**
+     * Read and verify a Circle's member list. Pass the server's current member
+     * list and newest key version to learn what differs.
+     */
+    open func circleRoster(circleId: String, serverMemberDids: [String], serverHighestKeyVersion: UInt64) throws -> CircleRoster {
+        return try FfiConverterTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_circle_roster(self.uniffiClonePointer(),
+                                                                        FfiConverterString.lower(circleId),
+                                                                        FfiConverterSequenceString.lower(serverMemberDids),
+                                                                        FfiConverterUInt64.lower(serverHighestKeyVersion), $0)
         })
     }
 
-    open func closeConversation(conversationId: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_close_conversation(self.uniffiClonePointer(),
-                                                                             FfiConverterString.lower(conversationId), $0)
-        }
+    open func closeConversation(conversationId: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_close_conversation(self.uniffiClonePointer(),
+                                                                         FfiConverterString.lower(conversationId), $0)
+    }
     }
 
     open func completeOtcPairing(sixDigitCode: String) throws -> OtcPairingCompletion {
         return try FfiConverterTypeOtcPairingCompletion.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_complete_otc_pairing(self.uniffiClonePointer(),
                                                                                FfiConverterString.lower(sixDigitCode), $0)
+        })
+    }
+
+    /**
+     * Store the owner's answer. Always owes a new key version. Also the first
+     * step when creating a Circle.
+     */
+    open func confirmCircleRoster(request: CircleRosterConfirmRequest) throws -> CircleRoster {
+        return try FfiConverterTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_confirm_circle_roster(self.uniffiClonePointer(),
+                                                                                FfiConverterTypeCircleRosterConfirmRequest.lower(request), $0)
         })
     }
 
@@ -1083,35 +1197,31 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func declineDirectRequest(requestId: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_decline_direct_request(self.uniffiClonePointer(),
-                                                                                 FfiConverterString.lower(requestId), $0)
-        }
+    open func declineDirectRequest(requestId: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_decline_direct_request(self.uniffiClonePointer(),
+                                                                             FfiConverterString.lower(requestId), $0)
+    }
     }
 
-    open func deleteAccountData() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_delete_account_data(self.uniffiClonePointer(), $0)
-        }
+    open func deleteAccountData() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_delete_account_data(self.uniffiClonePointer(), $0)
+    }
     }
 
-    open func deleteAccountDataForHostedAccount() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_delete_account_data_for_hosted_account(self.uniffiClonePointer(), $0)
-        }
+    open func deleteAccountDataForHostedAccount() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_delete_account_data_for_hosted_account(self.uniffiClonePointer(), $0)
+    }
     }
 
     /**
      * Delete for me: erase the message's local content on this device and queue an owner
      * tombstone so this account's other devices erase it too. Other members keep theirs.
      */
-    open func deleteMessageForMe(conversationId: String, messageId: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_delete_message_for_me(self.uniffiClonePointer(),
-                                                                                FfiConverterString.lower(conversationId),
-                                                                                FfiConverterString.lower(messageId), $0)
-        }
+    open func deleteMessageForMe(conversationId: String, messageId: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_delete_message_for_me(self.uniffiClonePointer(),
+                                                                            FfiConverterString.lower(conversationId),
+                                                                            FfiConverterString.lower(messageId), $0)
+    }
     }
 
     open func enrollDevice(grantedOauthScopes: [String]) throws -> EnrollmentReceipt {
@@ -1146,13 +1256,6 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func getCircleOwnerState(circleId: String) throws -> CircleOwnerStateDto? {
-        return try FfiConverterOptionTypeCircleOwnerStateDto.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_get_circle_owner_state(self.uniffiClonePointer(),
-                                                                                 FfiConverterString.lower(circleId), $0)
-        })
-    }
-
     open func getGroupMetadata(conversationId: String) throws -> GroupMetadataRow? {
         return try FfiConverterOptionTypeGroupMetadataRow.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_get_group_metadata(self.uniffiClonePointer(),
@@ -1167,10 +1270,9 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func handleDarwinPushWakeup() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_handle_darwin_push_wakeup(self.uniffiClonePointer(), $0)
-        }
+    open func handleDarwinPushWakeup() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_handle_darwin_push_wakeup(self.uniffiClonePointer(), $0)
+    }
     }
 
     open func historyBackupEnabled(conversationId: String) throws -> Bool {
@@ -1241,12 +1343,6 @@ open class CatbirdMlsClient:
     open func listArchivedThreads() throws -> ArchivedThreadList {
         return try FfiConverterTypeArchivedThreadList.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_list_archived_threads(self.uniffiClonePointer(), $0)
-        })
-    }
-
-    open func listCircleOwnerStates() throws -> [CircleOwnerStateDto] {
-        return try FfiConverterSequenceTypeCircleOwnerStateDto.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_circle_owner_states(self.uniffiClonePointer(), $0)
         })
     }
 
@@ -1350,13 +1446,6 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func mergeCircleOwnerState(update: CircleOwnerStateDto) throws -> CircleOwnerStateDto {
-        return try FfiConverterTypeCircleOwnerStateDto.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_merge_circle_owner_state(self.uniffiClonePointer(),
-                                                                                   FfiConverterTypeCircleOwnerStateDto.lower(update), $0)
-        })
-    }
-
     open func pendingGroupCreationStatus(conversationId: String) throws -> PendingGroupCreationStatus? {
         return try FfiConverterOptionTypePendingGroupCreationStatus.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_pending_group_creation_status(self.uniffiClonePointer(),
@@ -1422,11 +1511,15 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func putCircleOwnerState(state: CircleOwnerStateDto, swapRecordCid: String?) throws -> String {
-        return try FfiConverterString.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_put_circle_owner_state(self.uniffiClonePointer(),
-                                                                                 FfiConverterTypeCircleOwnerStateDto.lower(state),
-                                                                                 FfiConverterOptionString.lower(swapRecordCid), $0)
+    /**
+     * Record a key version this device created, once its record was read back
+     * from the server. Retry at the next launch if this fails.
+     */
+    open func recordCircleKeyVersion(circleId: String, recordJson: String) throws -> CircleRoster {
+        return try FfiConverterTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_record_circle_key_version(self.uniffiClonePointer(),
+                                                                                    FfiConverterString.lower(circleId),
+                                                                                    FfiConverterString.lower(recordJson), $0)
         })
     }
 
@@ -1454,13 +1547,23 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func removeGroupMember(actorRole: MemberRole, conversationId: String, targetDid: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_remove_group_member(self.uniffiClonePointer(),
-                                                                              FfiConverterTypeMemberRole.lower(actorRole),
-                                                                              FfiConverterString.lower(conversationId),
-                                                                              FfiConverterString.lower(targetDid), $0)
-        }
+    /**
+     * Remove an account for good. Call before any network call about it.
+     */
+    open func removeCircleMember(circleId: String, did: String) throws -> CircleRoster {
+        return try FfiConverterTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_remove_circle_member(self.uniffiClonePointer(),
+                                                                               FfiConverterString.lower(circleId),
+                                                                               FfiConverterString.lower(did), $0)
+        })
+    }
+
+    open func removeGroupMember(actorRole: MemberRole, conversationId: String, targetDid: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_remove_group_member(self.uniffiClonePointer(),
+                                                                          FfiConverterTypeMemberRole.lower(actorRole),
+                                                                          FfiConverterString.lower(conversationId),
+                                                                          FfiConverterString.lower(targetDid), $0)
+    }
     }
 
     open func removeRecoveryMethod(vdeviceId: Data) throws -> LabyrinthRevocationOutcome {
@@ -1470,12 +1573,24 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func repinPeer(peerDid: String, confirmedHead: Data) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_repin_peer(self.uniffiClonePointer(),
-                                                                     FfiConverterString.lower(peerDid),
-                                                                     FfiConverterData.lower(confirmedHead), $0)
-        }
+    open func repinPeer(peerDid: String, confirmedHead: Data) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_repin_peer(self.uniffiClonePointer(),
+                                                                 FfiConverterString.lower(peerDid),
+                                                                 FfiConverterData.lower(confirmedHead), $0)
+    }
+    }
+
+    /**
+     * Owe a new key version, for example to replace one nobody recorded.
+     * Create it with `circle_key_wrap` afterwards, passing the
+     * same `server_highest_key_version`.
+     */
+    open func replaceCircleKey(circleId: String, serverHighestKeyVersion: UInt64) throws -> CircleRoster {
+        return try FfiConverterTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_replace_circle_key(self.uniffiClonePointer(),
+                                                                             FfiConverterString.lower(circleId),
+                                                                             FfiConverterUInt64.lower(serverHighestKeyVersion), $0)
+        })
     }
 
     open func replenishKeyPackages(count: UInt32) throws -> UInt32 {
@@ -1492,6 +1607,20 @@ open class CatbirdMlsClient:
         })
     }
 
+    /**
+     * Resets a conversation this account administers to a successor generation, in a new MLS
+     * group that this device alone starts in; the others ask to rejoin on their next sync. A
+     * member who is not an active admin is refused with `InsufficientPermissions` and nothing is
+     * requested. While this device cannot read the conversation's entries to their end, the
+     * reset fails and requests nothing.
+     */
+    open func resetConversation(conversationId: String) throws -> ConversationRow {
+        return try FfiConverterTypeConversationRow.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_reset_conversation(self.uniffiClonePointer(),
+                                                                             FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
     open func resolveJoinRequest(conversationId: String, joinRequestId: String, approve: Bool) throws -> ResolveJoinRequestResult {
         return try FfiConverterTypeResolveJoinRequestResult.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_resolve_join_request(self.uniffiClonePointer(),
@@ -1501,12 +1630,11 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func respondOtcPairing(sessionIdHex: String, sixDigitCode: String?) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_respond_otc_pairing(self.uniffiClonePointer(),
-                                                                              FfiConverterString.lower(sessionIdHex),
-                                                                              FfiConverterOptionString.lower(sixDigitCode), $0)
-        }
+    open func respondOtcPairing(sessionIdHex: String, sixDigitCode: String?) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_respond_otc_pairing(self.uniffiClonePointer(),
+                                                                          FfiConverterString.lower(sessionIdHex),
+                                                                          FfiConverterOptionString.lower(sixDigitCode), $0)
+    }
     }
 
     open func restoreConversationFromOwnerMailbox(conversationId: String) throws -> UInt32 {
@@ -1531,16 +1659,14 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func resumeFromBackground() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_resume_from_background(self.uniffiClonePointer(), $0)
-        }
+    open func resumeFromBackground() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_resume_from_background(self.uniffiClonePointer(), $0)
+    }
     }
 
-    open func retireCurrentDevice() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_retire_current_device(self.uniffiClonePointer(), $0)
-        }
+    open func retireCurrentDevice() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_retire_current_device(self.uniffiClonePointer(), $0)
+    }
     }
 
     open func retryPendingGroupCreation(conversationId: String) throws -> ConversationRow? {
@@ -1557,12 +1683,11 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func revokeInviteLink(conversationId: String, inviteLinkId: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_revoke_invite_link(self.uniffiClonePointer(),
-                                                                             FfiConverterString.lower(conversationId),
-                                                                             FfiConverterString.lower(inviteLinkId), $0)
-        }
+    open func revokeInviteLink(conversationId: String, inviteLinkId: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_revoke_invite_link(self.uniffiClonePointer(),
+                                                                         FfiConverterString.lower(conversationId),
+                                                                         FfiConverterString.lower(inviteLinkId), $0)
+    }
     }
 
     open func revokeLabyrinthDevice(targetDeviceId: String) throws -> LabyrinthRevocationOutcome {
@@ -1581,6 +1706,17 @@ open class CatbirdMlsClient:
         })
     }
 
+    /**
+     * Set whether accounts added from now on see earlier posts.
+     */
+    open func setCircleHistoryPolicy(circleId: String, newMembersSeeHistory: Bool) throws -> CircleRoster {
+        return try FfiConverterTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_set_circle_history_policy(self.uniffiClonePointer(),
+                                                                                    FfiConverterString.lower(circleId),
+                                                                                    FfiConverterBool.lower(newMembersSeeHistory), $0)
+        })
+    }
+
     open func setHistoryBackupEnabled(conversationId: String, enabled: Bool) throws -> MessageRow {
         return try FfiConverterTypeMessageRow.lift(rustCallWithError(FfiConverterTypeMLSError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_set_history_backup_enabled(self.uniffiClonePointer(),
@@ -1589,11 +1725,22 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func setWitnessEndpoint(endpoint: String?) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_set_witness_endpoint(self.uniffiClonePointer(),
-                                                                               FfiConverterOptionString.lower(endpoint), $0)
-        }
+    open func setWitnessEndpoint(endpoint: String?) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_set_witness_endpoint(self.uniffiClonePointer(),
+                                                                           FfiConverterOptionString.lower(endpoint), $0)
+    }
+    }
+
+    /**
+     * The server's list now matches decision `seq` about `did`.
+     */
+    open func settleCircleMember(circleId: String, did: String, seq: UInt64) throws -> CircleRoster {
+        return try FfiConverterTypeCircleRoster.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_settle_circle_member(self.uniffiClonePointer(),
+                                                                               FfiConverterString.lower(circleId),
+                                                                               FfiConverterString.lower(did),
+                                                                               FfiConverterUInt64.lower(seq), $0)
+        })
     }
 
     open func setupRecoveryCode() throws -> String {
@@ -1608,10 +1755,9 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func signOutAndWipe() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_sign_out_and_wipe(self.uniffiClonePointer(), $0)
-        }
+    open func signOutAndWipe() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_sign_out_and_wipe(self.uniffiClonePointer(), $0)
+    }
     }
 
     open func signSiblingLeafApproval(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws -> String {
@@ -1642,11 +1788,10 @@ open class CatbirdMlsClient:
         })
     }
 
-    open func storeOwnAdmissionProof(proofJson: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_catbirdmlsclient_store_own_admission_proof(self.uniffiClonePointer(),
-                                                                                    FfiConverterString.lower(proofJson), $0)
-        }
+    open func storeOwnAdmissionProof(proofJson: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_catbirdmlsclient_store_own_admission_proof(self.uniffiClonePointer(),
+                                                                                FfiConverterString.lower(proofJson), $0)
+    }
     }
 
     open func sync() throws -> UInt32 {
@@ -1768,7 +1913,7 @@ open class PlatformChangeObserverImpl:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -1783,11 +1928,11 @@ open class PlatformChangeObserverImpl:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -1812,11 +1957,10 @@ open class PlatformChangeObserverImpl:
         try! rustCall { uniffi_catbird_mls_fn_free_platformchangeobserver(pointer, $0) }
     }
 
-    open func onChange(event: PlatformChangeEvent) {
-        try! rustCall {
-            uniffi_catbird_mls_fn_method_platformchangeobserver_on_change(self.uniffiClonePointer(),
-                                                                          FfiConverterTypePlatformChangeEvent.lower(event), $0)
-        }
+    open func onChange(event: PlatformChangeEvent) { try! rustCall {
+        uniffi_catbird_mls_fn_method_platformchangeobserver_on_change(self.uniffiClonePointer(),
+                                                                      FfiConverterTypePlatformChangeEvent.lower(event), $0)
+    }
     }
 }
 
@@ -1964,7 +2108,7 @@ open class PlatformKeyStoreImpl:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -1979,11 +2123,11 @@ open class PlatformKeyStoreImpl:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -2031,22 +2175,20 @@ open class PlatformKeyStoreImpl:
     /**
      * Persist a serialized OpenMLS signature keypair by canonical key ID.
      */
-    open func storeSignatureKeypair(keyId: String, keypairBytes: Data) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_platformkeystore_store_signature_keypair(self.uniffiClonePointer(),
-                                                                                  FfiConverterString.lower(keyId),
-                                                                                  FfiConverterData.lower(keypairBytes), $0)
-        }
+    open func storeSignatureKeypair(keyId: String, keypairBytes: Data) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_platformkeystore_store_signature_keypair(self.uniffiClonePointer(),
+                                                                              FfiConverterString.lower(keyId),
+                                                                              FfiConverterData.lower(keypairBytes), $0)
+    }
     }
 
     /**
      * Delete all Keychain/Keystore secrets for `account_did_hash` on sign-out.
      */
-    open func deleteAccountKeys(accountDidHash: String) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_platformkeystore_delete_account_keys(self.uniffiClonePointer(),
-                                                                              FfiConverterString.lower(accountDidHash), $0)
-        }
+    open func deleteAccountKeys(accountDidHash: String) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_platformkeystore_delete_account_keys(self.uniffiClonePointer(),
+                                                                          FfiConverterString.lower(accountDidHash), $0)
+    }
     }
 
     /**
@@ -2062,13 +2204,12 @@ open class PlatformKeyStoreImpl:
     /**
      * Cache a fresh `chat-dpop` / service-auth token for NSE / background push catch-up (`I10`).
      */
-    open func storeCachedChatDpopToken(accountDidHash: String, token: String, expiresAtMs: Int64) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_platformkeystore_store_cached_chat_dpop_token(self.uniffiClonePointer(),
-                                                                                       FfiConverterString.lower(accountDidHash),
-                                                                                       FfiConverterString.lower(token),
-                                                                                       FfiConverterInt64.lower(expiresAtMs), $0)
-        }
+    open func storeCachedChatDpopToken(accountDidHash: String, token: String, expiresAtMs: Int64) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_platformkeystore_store_cached_chat_dpop_token(self.uniffiClonePointer(),
+                                                                                   FfiConverterString.lower(accountDidHash),
+                                                                                   FfiConverterString.lower(token),
+                                                                                   FfiConverterInt64.lower(expiresAtMs), $0)
+    }
     }
 }
 
@@ -2321,7 +2462,7 @@ open class PlatformTransportImpl:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -2336,11 +2477,11 @@ open class PlatformTransportImpl:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -2379,21 +2520,19 @@ open class PlatformTransportImpl:
     /**
      * Start or reconnect the single home-`mls-ds` realtime WebSocket stream (`D1`).
      */
-    open func connectRealtimeStream(homeDsEndpoint: String, cursorSeq: Int64?) throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_platformtransport_connect_realtime_stream(self.uniffiClonePointer(),
-                                                                                   FfiConverterString.lower(homeDsEndpoint),
-                                                                                   FfiConverterOptionInt64.lower(cursorSeq), $0)
-        }
+    open func connectRealtimeStream(homeDsEndpoint: String, cursorSeq: Int64?) throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_platformtransport_connect_realtime_stream(self.uniffiClonePointer(),
+                                                                               FfiConverterString.lower(homeDsEndpoint),
+                                                                               FfiConverterOptionInt64.lower(cursorSeq), $0)
+    }
     }
 
     /**
      * Close the realtime WebSocket stream cleanly (e.g. on backgrounding or sign-out).
      */
-    open func disconnectRealtimeStream() throws {
-        try rustCallWithError(FfiConverterTypeMLSError.lift) {
-            uniffi_catbird_mls_fn_method_platformtransport_disconnect_realtime_stream(self.uniffiClonePointer(), $0)
-        }
+    open func disconnectRealtimeStream() throws { try rustCallWithError(FfiConverterTypeMLSError.lift) {
+        uniffi_catbird_mls_fn_method_platformtransport_disconnect_realtime_stream(self.uniffiClonePointer(), $0)
+    }
     }
 }
 
@@ -2562,7 +2701,7 @@ open class PushFetchTransportImpl:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -2577,11 +2716,11 @@ open class PushFetchTransportImpl:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -2782,7 +2921,7 @@ open class PushKeystoreImpl:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -2797,11 +2936,11 @@ open class PushKeystoreImpl:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -3020,7 +3159,7 @@ open class QrRendezvousInitiatorHandle:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -3035,11 +3174,11 @@ open class QrRendezvousInitiatorHandle:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -3172,7 +3311,7 @@ open class QrRendezvousResponderHandle:
 {
     fileprivate let pointer: UnsafeMutableRawPointer!
 
-    // Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -3187,11 +3326,11 @@ open class QrRendezvousResponderHandle:
         self.pointer = pointer
     }
 
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
     #if swift(>=5.8)
         @_documentation(visibility: private)
     #endif
@@ -3788,23 +3927,23 @@ public struct CatbirdMlsClientConfig {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * Root storage directory (`<AppGroup>` on iOS/macOS, internal files dir on Android,
          * app data dir on desktop/CLI). Databases live at `<storage_root>/catbird-mls/<did_hash>.db`.
          */ storageRoot: String,
-        /* 
+        /*
             * Account DID (`did:plc:...` or `did:web:...`).
             */ accountDid: String,
-        /* 
+        /*
             * Logical device identifier (`dev-...`).
             */ deviceId: String,
-        /* 
+        /*
             * User's declared `#atproto_mls` home `mls-ds` DID (`D1`).
             */ homeDsDid: String,
-        /* 
+        /*
             * User's declared `#atproto_mls` home `mls-ds` HTTPS base URL.
             */ homeDsEndpoint: String,
-        /* 
+        /*
             * User's ATProto PDS HTTPS base URL.
             */ pdsEndpoint: String
     ) {
@@ -3912,10 +4051,10 @@ public struct ChatV2Capability {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * The stable identifier lanes coordinate on.
          */ name: String,
-        /* 
+        /*
             * One line: what it is, and for an outstanding entry, why it is not done.
             */ description: String
     ) {
@@ -4029,38 +4168,38 @@ public struct ChatV2EndpointError {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * The NSID of the endpoint that failed.
          */ endpoint: String,
-        /* 
+        /*
             * The exact wire error code, preserved even when unrecognized.
             */ code: String,
-        /* 
+        /*
             * Whether this build recognizes the code.
             */ isKnownCode: Bool,
-        /* 
+        /*
             * The server's human-readable detail, if any. Never a policy input.
             *
             * Named `detail` rather than `message` on purpose: the Android build
             * post-processes generated Kotlin to rename error `message` members that
             * collide with `Throwable.message`, against a hardcoded type list.
             */ detail: String?,
-        /* 
+        /*
             * The policy classification.
             */ class: ChatV2ErrorClass,
-        /* 
+        /*
             * Whether the same request may be retried after a backoff delay.
             */ isRetryableAfterBackoff: Bool,
-        /* 
+        /*
             * Whether local state must be refetched and the request rebuilt.
             */ requiresStateResync: Bool,
-        /* 
+        /*
             * Whether the PDS account session requires login.
             */ requiresReauthentication: Bool,
-        /* 
+        /*
             * Whether automatic MLS device enrollment or binding repair is required.
             */ requiresDeviceRecovery: Bool,
-        /* 
+        /*
             * Whether no automatic action can advance this attempt.
             */ isTerminalForRequest: Bool
     ) {
@@ -4231,25 +4370,25 @@ public struct ChatV2RecoveryProjection {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * The highest rung already attempted in this episode, if any.
          */ reachedRung: ChatV2RecoveryRung?,
-        /* 
+        /*
             * The rung this device must attempt next, if any.
             *
             * `None` means exhausted. It never means "choose one".
             */ nextRung: ChatV2RecoveryRung?,
-        /* 
+        /*
             * Precomputed: whether any rung remains.
             */ mayEscalate: Bool,
-        /* 
+        /*
             * Precomputed: whether every rung has been tried.
             *
             * Exhaustion is **not** a licence to act outside the ladder. There is no
             * step above a reset request, and a platform reaching this state escalates
             * to a human, never to an external commit or a local reset.
             */ isExhausted: Bool,
-        /* 
+        /*
             * Precomputed: whether the next step mutates conversation state.
             *
             * False for catch-up **and when the ladder is exhausted**, since there is
@@ -4262,7 +4401,7 @@ public struct ChatV2RecoveryProjection {
             * A platform may retry a non-mutating *step* freely and must not retry a
             * mutating one without going through Rust.
             */ nextStepMutates: Bool,
-        /* 
+        /*
             * A display label for the next step. **Never a policy input.**
             */ nextStepLabel: String?
     ) {
@@ -4377,10 +4516,10 @@ public struct ChatV2Status {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * The protocol version this build implements.
          */ protocolVersion: String,
-        /* 
+        /*
             * Whether the protocol can actually be used end to end.
             *
             * The types are bindable well before the protocol is usable, and
@@ -4388,10 +4527,10 @@ public struct ChatV2Status {
             * claims **protocol completeness**, not the completeness of whichever lane
             * happens to be working — see [`chat_v2_status`].
             */ isOperational: Bool,
-        /* 
+        /*
             * Capabilities this build implements, for lane coordination.
             */ implementedCapabilities: [ChatV2Capability],
-        /* 
+        /*
             * Capabilities still outstanding before `is_operational` can be true.
             */ outstandingCapabilities: [ChatV2Capability]
     ) {
@@ -4461,6 +4600,115 @@ public func FfiConverterTypeChatV2Status_lift(_ buf: RustBuffer) throws -> ChatV
 #endif
 public func FfiConverterTypeChatV2Status_lower(_ value: ChatV2Status) -> RustBuffer {
     return FfiConverterTypeChatV2Status.lower(value)
+}
+
+/**
+ * What has to happen after an account was approved.
+ */
+public struct CircleApproval {
+    /**
+     * Earliest key version the account may receive.
+     */
+    public var historyFrom: UInt64
+    /**
+     * True: create `key_version`, then grant. False: grant, then wrap the
+     * versions from `history_from` to `key_version` again.
+     */
+    public var needsNewKeyVersion: Bool
+    public var keyVersion: UInt64
+    /**
+     * Pass to `settle_circle_member` once the server has granted access.
+     */
+    public var seq: UInt64
+    public var previouslyRemoved: Bool
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(
+        /*
+         * Earliest key version the account may receive.
+         */ historyFrom: UInt64,
+        /*
+            * True: create `key_version`, then grant. False: grant, then wrap the
+            * versions from `history_from` to `key_version` again.
+            */ needsNewKeyVersion: Bool, keyVersion: UInt64,
+        /*
+            * Pass to `settle_circle_member` once the server has granted access.
+            */ seq: UInt64, previouslyRemoved: Bool
+    ) {
+        self.historyFrom = historyFrom
+        self.needsNewKeyVersion = needsNewKeyVersion
+        self.keyVersion = keyVersion
+        self.seq = seq
+        self.previouslyRemoved = previouslyRemoved
+    }
+}
+
+extension CircleApproval: Equatable, Hashable {
+    public static func == (lhs: CircleApproval, rhs: CircleApproval) -> Bool {
+        if lhs.historyFrom != rhs.historyFrom {
+            return false
+        }
+        if lhs.needsNewKeyVersion != rhs.needsNewKeyVersion {
+            return false
+        }
+        if lhs.keyVersion != rhs.keyVersion {
+            return false
+        }
+        if lhs.seq != rhs.seq {
+            return false
+        }
+        if lhs.previouslyRemoved != rhs.previouslyRemoved {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(historyFrom)
+        hasher.combine(needsNewKeyVersion)
+        hasher.combine(keyVersion)
+        hasher.combine(seq)
+        hasher.combine(previouslyRemoved)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleApproval: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleApproval {
+        return
+            try CircleApproval(
+                historyFrom: FfiConverterUInt64.read(from: &buf),
+                needsNewKeyVersion: FfiConverterBool.read(from: &buf),
+                keyVersion: FfiConverterUInt64.read(from: &buf),
+                seq: FfiConverterUInt64.read(from: &buf),
+                previouslyRemoved: FfiConverterBool.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleApproval, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.historyFrom, into: &buf)
+        FfiConverterBool.write(value.needsNewKeyVersion, into: &buf)
+        FfiConverterUInt64.write(value.keyVersion, into: &buf)
+        FfiConverterUInt64.write(value.seq, into: &buf)
+        FfiConverterBool.write(value.previouslyRemoved, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleApproval_lift(_ buf: RustBuffer) throws -> CircleApproval {
+    return try FfiConverterTypeCircleApproval.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleApproval_lower(_ value: CircleApproval) -> RustBuffer {
+    return FfiConverterTypeCircleApproval.lower(value)
 }
 
 /**
@@ -4538,31 +4786,52 @@ public func FfiConverterTypeCircleKeyOpenResult_lower(_ value: CircleKeyOpenResu
 }
 
 /**
- * Inputs for wrapping a Circle key version to its members.
+ * Inputs for wrapping a Circle key version. Who receives it is decided from
+ * the owner-approved member list, not by the caller.
  */
 public struct CircleKeyWrapRequest {
     public var circleId: String
-    public var keyVersion: UInt64
+    /**
+     * A recorded version to wrap again, or `None` to create the next one. The
+     * result says which version that is.
+     */
+    public var keyVersion: UInt64?
     public var spaceUri: String
     public var reason: String
     /**
-     * Members other than the owner; the owner's self-wrap is always added.
+     * The server's member list, unverified. It can leave accounts out but
+     * never bring one in.
      */
-    public var memberDids: [String]
+    public var serverMemberDids: [String]
+    /**
+     * Newest key version the server lists, 0 if none. Nothing is wrapped if
+     * it is one the member list does not mention.
+     */
+    public var serverHighestKeyVersion: UInt64
     public var createdAt: String
 
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
-    public init(circleId: String, keyVersion: UInt64, spaceUri: String, reason: String,
-                /* 
-                    * Members other than the owner; the owner's self-wrap is always added.
-                    */ memberDids: [String], createdAt: String)
+    public init(circleId: String,
+                /*
+                    * A recorded version to wrap again, or `None` to create the next one. The
+                    * result says which version that is.
+                    */ keyVersion: UInt64?, spaceUri: String, reason: String,
+                /*
+                    * The server's member list, unverified. It can leave accounts out but
+                    * never bring one in.
+                    */ serverMemberDids: [String],
+                /*
+                    * Newest key version the server lists, 0 if none. Nothing is wrapped if
+                    * it is one the member list does not mention.
+                    */ serverHighestKeyVersion: UInt64, createdAt: String)
     {
         self.circleId = circleId
         self.keyVersion = keyVersion
         self.spaceUri = spaceUri
         self.reason = reason
-        self.memberDids = memberDids
+        self.serverMemberDids = serverMemberDids
+        self.serverHighestKeyVersion = serverHighestKeyVersion
         self.createdAt = createdAt
     }
 }
@@ -4581,7 +4850,10 @@ extension CircleKeyWrapRequest: Equatable, Hashable {
         if lhs.reason != rhs.reason {
             return false
         }
-        if lhs.memberDids != rhs.memberDids {
+        if lhs.serverMemberDids != rhs.serverMemberDids {
+            return false
+        }
+        if lhs.serverHighestKeyVersion != rhs.serverHighestKeyVersion {
             return false
         }
         if lhs.createdAt != rhs.createdAt {
@@ -4595,7 +4867,8 @@ extension CircleKeyWrapRequest: Equatable, Hashable {
         hasher.combine(keyVersion)
         hasher.combine(spaceUri)
         hasher.combine(reason)
-        hasher.combine(memberDids)
+        hasher.combine(serverMemberDids)
+        hasher.combine(serverHighestKeyVersion)
         hasher.combine(createdAt)
     }
 }
@@ -4608,20 +4881,22 @@ public struct FfiConverterTypeCircleKeyWrapRequest: FfiConverterRustBuffer {
         return
             try CircleKeyWrapRequest(
                 circleId: FfiConverterString.read(from: &buf),
-                keyVersion: FfiConverterUInt64.read(from: &buf),
+                keyVersion: FfiConverterOptionUInt64.read(from: &buf),
                 spaceUri: FfiConverterString.read(from: &buf),
                 reason: FfiConverterString.read(from: &buf),
-                memberDids: FfiConverterSequenceString.read(from: &buf),
+                serverMemberDids: FfiConverterSequenceString.read(from: &buf),
+                serverHighestKeyVersion: FfiConverterUInt64.read(from: &buf),
                 createdAt: FfiConverterString.read(from: &buf)
             )
     }
 
     public static func write(_ value: CircleKeyWrapRequest, into buf: inout [UInt8]) {
         FfiConverterString.write(value.circleId, into: &buf)
-        FfiConverterUInt64.write(value.keyVersion, into: &buf)
+        FfiConverterOptionUInt64.write(value.keyVersion, into: &buf)
         FfiConverterString.write(value.spaceUri, into: &buf)
         FfiConverterString.write(value.reason, into: &buf)
-        FfiConverterSequenceString.write(value.memberDids, into: &buf)
+        FfiConverterSequenceString.write(value.serverMemberDids, into: &buf)
+        FfiConverterUInt64.write(value.serverHighestKeyVersion, into: &buf)
         FfiConverterString.write(value.createdAt, into: &buf)
     }
 }
@@ -4646,25 +4921,61 @@ public func FfiConverterTypeCircleKeyWrapRequest_lower(_ value: CircleKeyWrapReq
 public struct CircleKeyWrapResult {
     public var recordJson: String
     public var rkey: String
+    public var keyVersion: UInt64
     /**
-     * Members left out of the record because their epoch failed
-     * verification or they have none (D15); `excluded_reasons[i]` explains
-     * `excluded_dids[i]`.
+     * A new version: write the record, read it back and pass that to
+     * `record_circle_key_version`.
+     */
+    public var createsVersion: Bool
+    /**
+     * Members the record is wrapped to, without the owner.
+     */
+    public var recipientDids: [String]
+    /**
+     * Listed by the server without the owner's approval. Never a recipient.
+     */
+    public var unapproved: [CircleUnapprovedAccount]
+    /**
+     * Approved, but no longer on the server's list. Not a recipient.
+     */
+    public var missing: [String]
+    /**
+     * Approved members left out of this record: their epoch failed
+     * verification, they have none (D15), or this version is not for them.
+     * `excluded_reasons[i]` explains `excluded_dids[i]`.
      */
     public var excludedDids: [String]
     public var excludedReasons: [String]
 
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
-    public init(recordJson: String, rkey: String,
-                /* 
-                    * Members left out of the record because their epoch failed
-                    * verification or they have none (D15); `excluded_reasons[i]` explains
-                    * `excluded_dids[i]`.
+    public init(recordJson: String, rkey: String, keyVersion: UInt64,
+                /*
+                    * A new version: write the record, read it back and pass that to
+                    * `record_circle_key_version`.
+                    */ createsVersion: Bool,
+                /*
+                    * Members the record is wrapped to, without the owner.
+                    */ recipientDids: [String],
+                /*
+                    * Listed by the server without the owner's approval. Never a recipient.
+                    */ unapproved: [CircleUnapprovedAccount],
+                /*
+                    * Approved, but no longer on the server's list. Not a recipient.
+                    */ missing: [String],
+                /*
+                    * Approved members left out of this record: their epoch failed
+                    * verification, they have none (D15), or this version is not for them.
+                    * `excluded_reasons[i]` explains `excluded_dids[i]`.
                     */ excludedDids: [String], excludedReasons: [String])
     {
         self.recordJson = recordJson
         self.rkey = rkey
+        self.keyVersion = keyVersion
+        self.createsVersion = createsVersion
+        self.recipientDids = recipientDids
+        self.unapproved = unapproved
+        self.missing = missing
         self.excludedDids = excludedDids
         self.excludedReasons = excludedReasons
     }
@@ -4676,6 +4987,21 @@ extension CircleKeyWrapResult: Equatable, Hashable {
             return false
         }
         if lhs.rkey != rhs.rkey {
+            return false
+        }
+        if lhs.keyVersion != rhs.keyVersion {
+            return false
+        }
+        if lhs.createsVersion != rhs.createsVersion {
+            return false
+        }
+        if lhs.recipientDids != rhs.recipientDids {
+            return false
+        }
+        if lhs.unapproved != rhs.unapproved {
+            return false
+        }
+        if lhs.missing != rhs.missing {
             return false
         }
         if lhs.excludedDids != rhs.excludedDids {
@@ -4690,6 +5016,11 @@ extension CircleKeyWrapResult: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(recordJson)
         hasher.combine(rkey)
+        hasher.combine(keyVersion)
+        hasher.combine(createsVersion)
+        hasher.combine(recipientDids)
+        hasher.combine(unapproved)
+        hasher.combine(missing)
         hasher.combine(excludedDids)
         hasher.combine(excludedReasons)
     }
@@ -4704,6 +5035,11 @@ public struct FfiConverterTypeCircleKeyWrapResult: FfiConverterRustBuffer {
             try CircleKeyWrapResult(
                 recordJson: FfiConverterString.read(from: &buf),
                 rkey: FfiConverterString.read(from: &buf),
+                keyVersion: FfiConverterUInt64.read(from: &buf),
+                createsVersion: FfiConverterBool.read(from: &buf),
+                recipientDids: FfiConverterSequenceString.read(from: &buf),
+                unapproved: FfiConverterSequenceTypeCircleUnapprovedAccount.read(from: &buf),
+                missing: FfiConverterSequenceString.read(from: &buf),
                 excludedDids: FfiConverterSequenceString.read(from: &buf),
                 excludedReasons: FfiConverterSequenceString.read(from: &buf)
             )
@@ -4712,6 +5048,11 @@ public struct FfiConverterTypeCircleKeyWrapResult: FfiConverterRustBuffer {
     public static func write(_ value: CircleKeyWrapResult, into buf: inout [UInt8]) {
         FfiConverterString.write(value.recordJson, into: &buf)
         FfiConverterString.write(value.rkey, into: &buf)
+        FfiConverterUInt64.write(value.keyVersion, into: &buf)
+        FfiConverterBool.write(value.createsVersion, into: &buf)
+        FfiConverterSequenceString.write(value.recipientDids, into: &buf)
+        FfiConverterSequenceTypeCircleUnapprovedAccount.write(value.unapproved, into: &buf)
+        FfiConverterSequenceString.write(value.missing, into: &buf)
         FfiConverterSequenceString.write(value.excludedDids, into: &buf)
         FfiConverterSequenceString.write(value.excludedReasons, into: &buf)
     }
@@ -4729,110 +5070,6 @@ public func FfiConverterTypeCircleKeyWrapResult_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeCircleKeyWrapResult_lower(_ value: CircleKeyWrapResult) -> RustBuffer {
     return FfiConverterTypeCircleKeyWrapResult.lower(value)
-}
-
-/**
- * Decrypted `OwnerMailbox` `circleOwnerState` record (`swapRecord` CAS).
- */
-public struct CircleOwnerStateDto {
-    public var circleId: String
-    public var spaceUri: String
-    public var currentKeyVersion: UInt64
-    public var joinedAtVersionJson: String
-    public var pendingOpsJson: String
-    public var updatedAt: String
-    public var recordCid: String?
-
-    /// Default memberwise initializers are never public by default, so we
-    /// declare one manually.
-    public init(circleId: String, spaceUri: String, currentKeyVersion: UInt64, joinedAtVersionJson: String, pendingOpsJson: String, updatedAt: String, recordCid: String?) {
-        self.circleId = circleId
-        self.spaceUri = spaceUri
-        self.currentKeyVersion = currentKeyVersion
-        self.joinedAtVersionJson = joinedAtVersionJson
-        self.pendingOpsJson = pendingOpsJson
-        self.updatedAt = updatedAt
-        self.recordCid = recordCid
-    }
-}
-
-extension CircleOwnerStateDto: Equatable, Hashable {
-    public static func == (lhs: CircleOwnerStateDto, rhs: CircleOwnerStateDto) -> Bool {
-        if lhs.circleId != rhs.circleId {
-            return false
-        }
-        if lhs.spaceUri != rhs.spaceUri {
-            return false
-        }
-        if lhs.currentKeyVersion != rhs.currentKeyVersion {
-            return false
-        }
-        if lhs.joinedAtVersionJson != rhs.joinedAtVersionJson {
-            return false
-        }
-        if lhs.pendingOpsJson != rhs.pendingOpsJson {
-            return false
-        }
-        if lhs.updatedAt != rhs.updatedAt {
-            return false
-        }
-        if lhs.recordCid != rhs.recordCid {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(circleId)
-        hasher.combine(spaceUri)
-        hasher.combine(currentKeyVersion)
-        hasher.combine(joinedAtVersionJson)
-        hasher.combine(pendingOpsJson)
-        hasher.combine(updatedAt)
-        hasher.combine(recordCid)
-    }
-}
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeCircleOwnerStateDto: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleOwnerStateDto {
-        return
-            try CircleOwnerStateDto(
-                circleId: FfiConverterString.read(from: &buf),
-                spaceUri: FfiConverterString.read(from: &buf),
-                currentKeyVersion: FfiConverterUInt64.read(from: &buf),
-                joinedAtVersionJson: FfiConverterString.read(from: &buf),
-                pendingOpsJson: FfiConverterString.read(from: &buf),
-                updatedAt: FfiConverterString.read(from: &buf),
-                recordCid: FfiConverterOptionString.read(from: &buf)
-            )
-    }
-
-    public static func write(_ value: CircleOwnerStateDto, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.circleId, into: &buf)
-        FfiConverterString.write(value.spaceUri, into: &buf)
-        FfiConverterUInt64.write(value.currentKeyVersion, into: &buf)
-        FfiConverterString.write(value.joinedAtVersionJson, into: &buf)
-        FfiConverterString.write(value.pendingOpsJson, into: &buf)
-        FfiConverterString.write(value.updatedAt, into: &buf)
-        FfiConverterOptionString.write(value.recordCid, into: &buf)
-    }
-}
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-public func FfiConverterTypeCircleOwnerStateDto_lift(_ buf: RustBuffer) throws -> CircleOwnerStateDto {
-    return try FfiConverterTypeCircleOwnerStateDto.lift(buf)
-}
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-public func FfiConverterTypeCircleOwnerStateDto_lower(_ value: CircleOwnerStateDto) -> RustBuffer {
-    return FfiConverterTypeCircleOwnerStateDto.lower(value)
 }
 
 /**
@@ -4863,13 +5100,13 @@ public struct CirclePostOpenRequest {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(recordJson: String,
-                /* 
+                /*
                     * The URI the record was read from (bound into the AAD).
                     */ postUri: String,
-                /* 
+                /*
                     * The repo the record was read from (bound into the AAD).
                     */ authorDid: String, circleKey: Data,
-                /* 
+                /*
                     * The author's `mailboxKeys` record (or bare `epochPublic`) whose head
                     * is the record's `authorEpochHead`, fetched by the caller.
                     */ authorEpochJson: String)
@@ -4975,13 +5212,13 @@ public struct CirclePostSealRequest {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(circleId: String, keyVersion: UInt64, circleKey: Data, postUri: String, authorDid: String, createdAt: String,
-                /* 
+                /*
                     * The inner `CirclePostPayload` JSON (`post`, `media`, `created_at`).
                     */ payloadJson: String,
-                /* 
+                /*
                     * Plaintext `replyRef`; must equal the payload post's `reply`.
                     */ replyJson: String?,
-                /* 
+                /*
                     * Plaintext `$type: blob` refs (at most [`MAX_ATTACHMENTS`]).
                     */ attachmentsJson: [String])
     {
@@ -5086,6 +5323,601 @@ public func FfiConverterTypeCirclePostSealRequest_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeCirclePostSealRequest_lower(_ value: CirclePostSealRequest) -> RustBuffer {
     return FfiConverterTypeCirclePostSealRequest.lower(value)
+}
+
+/**
+ * Whether an account has verified keys a Circle key could be wrapped to.
+ */
+public struct CircleRecipientCheck {
+    public var canReceiveKey: Bool
+    /**
+     * Diagnostic text when it cannot.
+     */
+    public var reason: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(canReceiveKey: Bool,
+                /*
+                    * Diagnostic text when it cannot.
+                    */ reason: String?)
+    {
+        self.canReceiveKey = canReceiveKey
+        self.reason = reason
+    }
+}
+
+extension CircleRecipientCheck: Equatable, Hashable {
+    public static func == (lhs: CircleRecipientCheck, rhs: CircleRecipientCheck) -> Bool {
+        if lhs.canReceiveKey != rhs.canReceiveKey {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(canReceiveKey)
+        hasher.combine(reason)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleRecipientCheck: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleRecipientCheck {
+        return
+            try CircleRecipientCheck(
+                canReceiveKey: FfiConverterBool.read(from: &buf),
+                reason: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleRecipientCheck, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.canReceiveKey, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRecipientCheck_lift(_ buf: RustBuffer) throws -> CircleRecipientCheck {
+    return try FfiConverterTypeCircleRecipientCheck.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRecipientCheck_lower(_ value: CircleRecipientCheck) -> RustBuffer {
+    return FfiConverterTypeCircleRecipientCheck.lower(value)
+}
+
+/**
+ * The member list of one Circle and what needs the owner's attention.
+ */
+public struct CircleRoster {
+    public var circleId: String
+    /**
+     * Set: show the confirmation sheet. `members` is then only a proposal.
+     */
+    public var needsConfirmation: CircleConfirmationReason?
+    public var members: [CircleRosterMember]
+    /**
+     * Whether accounts added from now on see earlier posts.
+     */
+    public var newMembersSeeHistory: Bool
+    public var currentKeyVersion: UInt64
+    /**
+     * A new key version is owed: create one with `circle_key_wrap`.
+     */
+    public var needsNewKeyVersion: Bool
+    /**
+     * This device created this version but has not recorded it. Read the key
+     * record back and pass it to `record_circle_key_version`.
+     */
+    public var uncommittedKeyVersion: UInt64?
+    /**
+     * The server holds this key version and no verified list mentions it.
+     */
+    public var unrecordedKeyVersion: UInt64?
+    /**
+     * The wait for another device to record it is over: offer
+     * `replace_circle_key`.
+     */
+    public var askOwnerToReplaceKey: Bool
+    public var confirmedAt: String?
+    /**
+     * On the server's list without the owner's approval.
+     */
+    public var unapproved: [CircleUnapprovedAccount]
+    /**
+     * Approved, but no longer on the server's list.
+     */
+    public var missing: [String]
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(circleId: String,
+                /*
+                    * Set: show the confirmation sheet. `members` is then only a proposal.
+                    */ needsConfirmation: CircleConfirmationReason?, members: [CircleRosterMember],
+                /*
+                    * Whether accounts added from now on see earlier posts.
+                    */ newMembersSeeHistory: Bool, currentKeyVersion: UInt64,
+                /*
+                    * A new key version is owed: create one with `circle_key_wrap`.
+                    */ needsNewKeyVersion: Bool,
+                /*
+                    * This device created this version but has not recorded it. Read the key
+                    * record back and pass it to `record_circle_key_version`.
+                    */ uncommittedKeyVersion: UInt64?,
+                /*
+                    * The server holds this key version and no verified list mentions it.
+                    */ unrecordedKeyVersion: UInt64?,
+                /*
+                    * The wait for another device to record it is over: offer
+                    * `replace_circle_key`.
+                    */ askOwnerToReplaceKey: Bool, confirmedAt: String?,
+                /*
+                    * On the server's list without the owner's approval.
+                    */ unapproved: [CircleUnapprovedAccount],
+                /*
+                    * Approved, but no longer on the server's list.
+                    */ missing: [String])
+    {
+        self.circleId = circleId
+        self.needsConfirmation = needsConfirmation
+        self.members = members
+        self.newMembersSeeHistory = newMembersSeeHistory
+        self.currentKeyVersion = currentKeyVersion
+        self.needsNewKeyVersion = needsNewKeyVersion
+        self.uncommittedKeyVersion = uncommittedKeyVersion
+        self.unrecordedKeyVersion = unrecordedKeyVersion
+        self.askOwnerToReplaceKey = askOwnerToReplaceKey
+        self.confirmedAt = confirmedAt
+        self.unapproved = unapproved
+        self.missing = missing
+    }
+}
+
+extension CircleRoster: Equatable, Hashable {
+    public static func == (lhs: CircleRoster, rhs: CircleRoster) -> Bool {
+        if lhs.circleId != rhs.circleId {
+            return false
+        }
+        if lhs.needsConfirmation != rhs.needsConfirmation {
+            return false
+        }
+        if lhs.members != rhs.members {
+            return false
+        }
+        if lhs.newMembersSeeHistory != rhs.newMembersSeeHistory {
+            return false
+        }
+        if lhs.currentKeyVersion != rhs.currentKeyVersion {
+            return false
+        }
+        if lhs.needsNewKeyVersion != rhs.needsNewKeyVersion {
+            return false
+        }
+        if lhs.uncommittedKeyVersion != rhs.uncommittedKeyVersion {
+            return false
+        }
+        if lhs.unrecordedKeyVersion != rhs.unrecordedKeyVersion {
+            return false
+        }
+        if lhs.askOwnerToReplaceKey != rhs.askOwnerToReplaceKey {
+            return false
+        }
+        if lhs.confirmedAt != rhs.confirmedAt {
+            return false
+        }
+        if lhs.unapproved != rhs.unapproved {
+            return false
+        }
+        if lhs.missing != rhs.missing {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(circleId)
+        hasher.combine(needsConfirmation)
+        hasher.combine(members)
+        hasher.combine(newMembersSeeHistory)
+        hasher.combine(currentKeyVersion)
+        hasher.combine(needsNewKeyVersion)
+        hasher.combine(uncommittedKeyVersion)
+        hasher.combine(unrecordedKeyVersion)
+        hasher.combine(askOwnerToReplaceKey)
+        hasher.combine(confirmedAt)
+        hasher.combine(unapproved)
+        hasher.combine(missing)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleRoster: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleRoster {
+        return
+            try CircleRoster(
+                circleId: FfiConverterString.read(from: &buf),
+                needsConfirmation: FfiConverterOptionTypeCircleConfirmationReason.read(from: &buf),
+                members: FfiConverterSequenceTypeCircleRosterMember.read(from: &buf),
+                newMembersSeeHistory: FfiConverterBool.read(from: &buf),
+                currentKeyVersion: FfiConverterUInt64.read(from: &buf),
+                needsNewKeyVersion: FfiConverterBool.read(from: &buf),
+                uncommittedKeyVersion: FfiConverterOptionUInt64.read(from: &buf),
+                unrecordedKeyVersion: FfiConverterOptionUInt64.read(from: &buf),
+                askOwnerToReplaceKey: FfiConverterBool.read(from: &buf),
+                confirmedAt: FfiConverterOptionString.read(from: &buf),
+                unapproved: FfiConverterSequenceTypeCircleUnapprovedAccount.read(from: &buf),
+                missing: FfiConverterSequenceString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleRoster, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.circleId, into: &buf)
+        FfiConverterOptionTypeCircleConfirmationReason.write(value.needsConfirmation, into: &buf)
+        FfiConverterSequenceTypeCircleRosterMember.write(value.members, into: &buf)
+        FfiConverterBool.write(value.newMembersSeeHistory, into: &buf)
+        FfiConverterUInt64.write(value.currentKeyVersion, into: &buf)
+        FfiConverterBool.write(value.needsNewKeyVersion, into: &buf)
+        FfiConverterOptionUInt64.write(value.uncommittedKeyVersion, into: &buf)
+        FfiConverterOptionUInt64.write(value.unrecordedKeyVersion, into: &buf)
+        FfiConverterBool.write(value.askOwnerToReplaceKey, into: &buf)
+        FfiConverterOptionString.write(value.confirmedAt, into: &buf)
+        FfiConverterSequenceTypeCircleUnapprovedAccount.write(value.unapproved, into: &buf)
+        FfiConverterSequenceString.write(value.missing, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRoster_lift(_ buf: RustBuffer) throws -> CircleRoster {
+    return try FfiConverterTypeCircleRoster.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRoster_lower(_ value: CircleRoster) -> RustBuffer {
+    return FfiConverterTypeCircleRoster.lower(value)
+}
+
+/**
+ * The owner's answer to "who is in this Circle?".
+ */
+public struct CircleRosterConfirmRequest {
+    public var circleId: String
+    public var spaceUri: String
+    public var approvedDids: [String]
+    public var rejectedDids: [String]
+    /**
+     * The server's current list, to tell which changes are still to be made
+     * there. Empty for a new Circle.
+     */
+    public var serverMemberDids: [String]
+    public var newMembersSeeHistory: Bool
+    /**
+     * Newest key version the server lists, 0 if none.
+     */
+    public var serverHighestKeyVersion: UInt64
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(circleId: String, spaceUri: String, approvedDids: [String], rejectedDids: [String],
+                /*
+                    * The server's current list, to tell which changes are still to be made
+                    * there. Empty for a new Circle.
+                    */ serverMemberDids: [String], newMembersSeeHistory: Bool,
+                /*
+                    * Newest key version the server lists, 0 if none.
+                    */ serverHighestKeyVersion: UInt64)
+    {
+        self.circleId = circleId
+        self.spaceUri = spaceUri
+        self.approvedDids = approvedDids
+        self.rejectedDids = rejectedDids
+        self.serverMemberDids = serverMemberDids
+        self.newMembersSeeHistory = newMembersSeeHistory
+        self.serverHighestKeyVersion = serverHighestKeyVersion
+    }
+}
+
+extension CircleRosterConfirmRequest: Equatable, Hashable {
+    public static func == (lhs: CircleRosterConfirmRequest, rhs: CircleRosterConfirmRequest) -> Bool {
+        if lhs.circleId != rhs.circleId {
+            return false
+        }
+        if lhs.spaceUri != rhs.spaceUri {
+            return false
+        }
+        if lhs.approvedDids != rhs.approvedDids {
+            return false
+        }
+        if lhs.rejectedDids != rhs.rejectedDids {
+            return false
+        }
+        if lhs.serverMemberDids != rhs.serverMemberDids {
+            return false
+        }
+        if lhs.newMembersSeeHistory != rhs.newMembersSeeHistory {
+            return false
+        }
+        if lhs.serverHighestKeyVersion != rhs.serverHighestKeyVersion {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(circleId)
+        hasher.combine(spaceUri)
+        hasher.combine(approvedDids)
+        hasher.combine(rejectedDids)
+        hasher.combine(serverMemberDids)
+        hasher.combine(newMembersSeeHistory)
+        hasher.combine(serverHighestKeyVersion)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleRosterConfirmRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleRosterConfirmRequest {
+        return
+            try CircleRosterConfirmRequest(
+                circleId: FfiConverterString.read(from: &buf),
+                spaceUri: FfiConverterString.read(from: &buf),
+                approvedDids: FfiConverterSequenceString.read(from: &buf),
+                rejectedDids: FfiConverterSequenceString.read(from: &buf),
+                serverMemberDids: FfiConverterSequenceString.read(from: &buf),
+                newMembersSeeHistory: FfiConverterBool.read(from: &buf),
+                serverHighestKeyVersion: FfiConverterUInt64.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleRosterConfirmRequest, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.circleId, into: &buf)
+        FfiConverterString.write(value.spaceUri, into: &buf)
+        FfiConverterSequenceString.write(value.approvedDids, into: &buf)
+        FfiConverterSequenceString.write(value.rejectedDids, into: &buf)
+        FfiConverterSequenceString.write(value.serverMemberDids, into: &buf)
+        FfiConverterBool.write(value.newMembersSeeHistory, into: &buf)
+        FfiConverterUInt64.write(value.serverHighestKeyVersion, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRosterConfirmRequest_lift(_ buf: RustBuffer) throws -> CircleRosterConfirmRequest {
+    return try FfiConverterTypeCircleRosterConfirmRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRosterConfirmRequest_lower(_ value: CircleRosterConfirmRequest) -> RustBuffer {
+    return FfiConverterTypeCircleRosterConfirmRequest.lower(value)
+}
+
+/**
+ * One account the owner approved or removed. A removed account keeps its entry.
+ */
+public struct CircleRosterMember {
+    public var did: String
+    /**
+     * False once the owner removed the account.
+     */
+    public var approved: Bool
+    /**
+     * Earliest key version the account may receive.
+     */
+    public var historyFrom: UInt64
+    /**
+     * Identifies the decision; pass it to `settle_circle_member`.
+     */
+    public var seq: UInt64
+    /**
+     * Whether the matching change of the server's list is done. If not, it is
+     * still to be made (grant if `approved`, removal if not).
+     */
+    public var settled: Bool
+    public var decidedAt: String
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(did: String,
+                /*
+                    * False once the owner removed the account.
+                    */ approved: Bool,
+                /*
+                    * Earliest key version the account may receive.
+                    */ historyFrom: UInt64,
+                /*
+                    * Identifies the decision; pass it to `settle_circle_member`.
+                    */ seq: UInt64,
+                /*
+                    * Whether the matching change of the server's list is done. If not, it is
+                    * still to be made (grant if `approved`, removal if not).
+                    */ settled: Bool, decidedAt: String)
+    {
+        self.did = did
+        self.approved = approved
+        self.historyFrom = historyFrom
+        self.seq = seq
+        self.settled = settled
+        self.decidedAt = decidedAt
+    }
+}
+
+extension CircleRosterMember: Equatable, Hashable {
+    public static func == (lhs: CircleRosterMember, rhs: CircleRosterMember) -> Bool {
+        if lhs.did != rhs.did {
+            return false
+        }
+        if lhs.approved != rhs.approved {
+            return false
+        }
+        if lhs.historyFrom != rhs.historyFrom {
+            return false
+        }
+        if lhs.seq != rhs.seq {
+            return false
+        }
+        if lhs.settled != rhs.settled {
+            return false
+        }
+        if lhs.decidedAt != rhs.decidedAt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(did)
+        hasher.combine(approved)
+        hasher.combine(historyFrom)
+        hasher.combine(seq)
+        hasher.combine(settled)
+        hasher.combine(decidedAt)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleRosterMember: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleRosterMember {
+        return
+            try CircleRosterMember(
+                did: FfiConverterString.read(from: &buf),
+                approved: FfiConverterBool.read(from: &buf),
+                historyFrom: FfiConverterUInt64.read(from: &buf),
+                seq: FfiConverterUInt64.read(from: &buf),
+                settled: FfiConverterBool.read(from: &buf),
+                decidedAt: FfiConverterString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleRosterMember, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.did, into: &buf)
+        FfiConverterBool.write(value.approved, into: &buf)
+        FfiConverterUInt64.write(value.historyFrom, into: &buf)
+        FfiConverterUInt64.write(value.seq, into: &buf)
+        FfiConverterBool.write(value.settled, into: &buf)
+        FfiConverterString.write(value.decidedAt, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRosterMember_lift(_ buf: RustBuffer) throws -> CircleRosterMember {
+    return try FfiConverterTypeCircleRosterMember.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleRosterMember_lower(_ value: CircleRosterMember) -> RustBuffer {
+    return FfiConverterTypeCircleRosterMember.lower(value)
+}
+
+/**
+ * An account on the server's list that the owner did not approve.
+ */
+public struct CircleUnapprovedAccount {
+    public var did: String
+    /**
+     * The owner removed this account earlier.
+     */
+    public var previouslyRemoved: Bool
+    /**
+     * When, if so.
+     */
+    public var removedAt: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(did: String,
+                /*
+                    * The owner removed this account earlier.
+                    */ previouslyRemoved: Bool,
+                /*
+                    * When, if so.
+                    */ removedAt: String?)
+    {
+        self.did = did
+        self.previouslyRemoved = previouslyRemoved
+        self.removedAt = removedAt
+    }
+}
+
+extension CircleUnapprovedAccount: Equatable, Hashable {
+    public static func == (lhs: CircleUnapprovedAccount, rhs: CircleUnapprovedAccount) -> Bool {
+        if lhs.did != rhs.did {
+            return false
+        }
+        if lhs.previouslyRemoved != rhs.previouslyRemoved {
+            return false
+        }
+        if lhs.removedAt != rhs.removedAt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(did)
+        hasher.combine(previouslyRemoved)
+        hasher.combine(removedAt)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleUnapprovedAccount: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleUnapprovedAccount {
+        return
+            try CircleUnapprovedAccount(
+                did: FfiConverterString.read(from: &buf),
+                previouslyRemoved: FfiConverterBool.read(from: &buf),
+                removedAt: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleUnapprovedAccount, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.did, into: &buf)
+        FfiConverterBool.write(value.previouslyRemoved, into: &buf)
+        FfiConverterOptionString.write(value.removedAt, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleUnapprovedAccount_lift(_ buf: RustBuffer) throws -> CircleUnapprovedAccount {
+    return try FfiConverterTypeCircleUnapprovedAccount.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleUnapprovedAccount_lower(_ value: CircleUnapprovedAccount) -> RustBuffer {
+    return FfiConverterTypeCircleUnapprovedAccount.lower(value)
 }
 
 /**
@@ -5330,14 +6162,14 @@ public struct CommitMetadataInfo {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * 32-byte ChaCha20-Poly1305 key derived from the new epoch's MLS exporter.
          * Use with `metadata::decrypt_metadata_blob` / `encrypt_metadata_blob`.
          */ metadataKey: Data,
-        /* 
+        /*
             * The epoch this key is bound to (the post-commit epoch).
             */ epoch: UInt64,
-        /* 
+        /*
             * JSON-serialized `MetadataReference` from the group's AppDataDictionary,
             * if present for this epoch.
             */ metadataReferenceJson: Data?
@@ -5787,13 +6619,13 @@ public struct CurrentMetadataInfo {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * 32-byte ChaCha20-Poly1305 key for the group's current epoch.
          */ metadataKey: Data,
-        /* 
+        /*
             * The epoch this key is bound to.
             */ epoch: UInt64,
-        /* 
+        /*
             * JSON-serialized `MetadataReference` from the group's AppDataDictionary,
             * if present for the current epoch.
             */ metadataReferenceJson: Data?
@@ -5880,12 +6712,12 @@ public struct DecryptResult {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(plaintext: Data, epoch: UInt64, sequenceNumber: UInt64, senderCredential: CredentialData,
-                /* 
+                /*
                     * Authenticated MLS content class. Plaintext length is not a safe
                     * discriminator: valid application messages may be empty, while Proposal
                     * and Commit frames both carry no application plaintext.
                     */ contentType: DecryptContentType,
-                /* 
+                /*
                     * Exact TLS-serialized OpenMLS ProposalRef for a staged standalone
                     * proposal. The orchestrator accepts or discards this handle only after
                     * envelope-to-credential authorization succeeds.
@@ -5993,7 +6825,7 @@ public struct DeviceRevocationReport {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(targetDeviceId: String, dsRevoked: Bool,
-                /* 
+                /*
                     * Identifies the recovery receipt minted on this device. Zero identifies older state.
                     */ recoveryGeneration: UInt64 = UInt64(0), groupsUpdated: UInt32, labyrinthRotated: Bool, newEpochSeq: UInt64?, pdsRecordDeleted: Bool, rekeyedRecoveryCode: String?, rekeyedPasskeyIds: [Data])
     {
@@ -6194,7 +7026,7 @@ public struct DirectRequestView {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * Authenticated publication metadata, available independently of consent.
          */ introduction: RequestIntroductionMetadata?, conversationId: String, firstMessageId: String?, consent: RequestConsent, crypto: RequestCrypto, preview: RequestPreview?, capabilities: RequestCapabilities, stateVersion: UInt64, generation: UInt64
     ) {
@@ -6539,7 +7371,7 @@ public struct ExternalCommitResult {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(commitData: Data, groupId: Data,
-                /* 
+                /*
                     * Exported GroupInfo after the external commit — send back to the server
                     * so other clients can use it for future joins.
                     */ groupInfo: Data?)
@@ -6707,10 +7539,10 @@ public struct FetchedPushEntry {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(entryId: String, seq: Int64, epoch: Int64, entryKind: String, senderDid: String, mlsBytes: Data,
-                /* 
+                /*
                     * JSON-encoded actor-signed request returned by `getEntries`.
                     */ signedRequest: Data?,
-                /* 
+                /*
                     * JSON-encoded sequencer receipt returned by `getEntries`.
                     */ sequencerReceipt: Data?)
     {
@@ -6896,15 +7728,15 @@ public struct GroupConfig {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(maxPastEpochs: UInt32, outOfOrderTolerance: UInt32, maximumForwardDistance: UInt32,
-                /* 
+                /*
                     * Maximum allowed lifetime for leaf nodes in seconds.
                     * Set to 0 to disable lifetime validation.
                     * Recommended: 86400 * 90 (90 days)
                     */ maxLeafLifetimeSeconds: UInt64,
-                /* 
+                /*
                     * Optional group name (encrypted in MLS group context extension)
                     */ groupName: String?,
-                /* 
+                /*
                     * Optional group description (encrypted in MLS group context extension)
                     */ groupDescription: String?)
     {
@@ -7011,15 +7843,15 @@ public struct GroupCreationResult {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(groupId: Data,
-                /* 
+                /*
                     * Encrypted metadata blob (nonce || ciphertext || tag), if metadata was provided.
                     * The caller should upload this to the server via `putGroupMetadataBlob`.
                     */ encryptedMetadataBlob: Data?,
-                /* 
+                /*
                     * JSON-serialized `MetadataReference` for the encrypted blob.
                     * The caller should include this in the group state / send to the server.
                     */ metadataReferenceJson: Data?,
-                /* 
+                /*
                     * The blob locator (UUIDv4) for the encrypted metadata blob.
                     * Passed separately for convenience so the caller can use it as the upload key.
                     */ metadataBlobLocator: String?)
@@ -8217,35 +9049,35 @@ public struct LabyrinthBackupStatus {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(backupEnabled: Bool,
-                /* 
+                /*
                     * True once this device has opened or created the account's archive on the server: a
                     * session verified the mailbox Space with its device and epoch records. Never reset.
                     * Until then `epoch_seq` and `active_device_ids` are first-open placeholders.
                     */ archiveEstablished: Bool = false, mailboxSpaceUri: String, hasRecoveryCode: Bool, hasPasskeyPrf: Bool,
-                /* 
+                /*
                     * A rotation minted a replacement code that still needs to be saved or
                     * replaced by the account owner. Durable across app restarts.
                     */ recoveryNeedsAttention: Bool,
-                /* 
+                /*
                     * Identifies the recovery receipt minted on this device. Zero identifies older state.
                     */ recoveryGeneration: UInt64 = UInt64(0), epochSeq: UInt64, activeDeviceIds: [String],
-                /* 
+                /*
                     * Advisory only: this restored keychain/passkey method passed its
                     * client-clock freshness window but remains valid until rotation.
                     */ recoveryMethodStale: Bool,
-                /* 
+                /*
                     * Recovery/device members unexpectedly excluded by the latest rotation.
                     */ rotationExclusions: [LabyrinthRotationExclusion],
-                /* 
+                /*
                     * Epoch head durably queued for PDS + directory publication.
                     */ pendingDirectoryEpoch: UInt64?,
-                /* 
+                /*
                     * True after a publication retry failed; archive items remain queued.
                     */ directoryPublicationStalled: Bool,
-                /* 
+                /*
                     * Number of app-start/sync publication attempts observed by this device.
                     */ directoryPublicationRetryCount: UInt64,
-                /* 
+                /*
                     * Last retry failure, cleared once both directory publications succeed.
                     */ directoryPublicationError: String?)
     {
@@ -9023,7 +9855,7 @@ public struct MergePendingCommitResult {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(newEpoch: UInt64,
-                /* 
+                /*
                     * Metadata key for the new epoch. Present when key derivation succeeds.
                     * Sender uses this to re-encrypt metadata and upload the blob.
                     */ commitMetadata: CommitMetadataInfo?)
@@ -9860,13 +10692,13 @@ public struct PartridgeAppHandoff {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * Base64url-encoded 32-byte Partridge epoch root secret.
          */ partridgeEpochRoot: String,
-        /* 
+        /*
             * Base64url-encoded 64-byte Ed25519 signature for `approveDevice` / sibling approval.
             */ siblingApproveSig: String,
-        /* 
+        /*
             * JSON-serialized `blue.catbird.chat.defs#siblingLeafApproval` certificate enabling
             * immediate dual-proof `add` leaf recovery into existing MLS conversations.
             */ siblingLeafCertJson: String
@@ -10149,7 +10981,7 @@ public struct PendingGroupCreationStatus {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(conversationId: String, state: PendingGroupCreationState, retryAtMs: Int64?, lastErrorCode: String?,
-                /* 
+                /*
                     * What the delivery service last answered a replayed attempt (HTTP status and error code,
                     * or `transport` when no answer arrived), so a stuck creation can say what refused it.
                     */ lastServerRefusal: String? = nil)
@@ -10342,25 +11174,25 @@ public struct PendingProposalDetail {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * Unique reference for this proposal
          */ proposalRef: Data,
-        /* 
+        /*
             * Type: "add", "remove", "update", "psk", "reinit", "external_init", "group_context_extensions"
             */ proposalType: String,
-        /* 
+        /*
             * For Add: the identity being added
             */ addIdentity: Data?,
-        /* 
+        /*
             * For Remove: the leaf index being removed
             */ removeLeafIndex: UInt32?,
-        /* 
+        /*
             * For Update: the identity updating their key
             */ updateIdentity: Data?,
-        /* 
+        /*
             * Sender of the proposal
             */ senderIdentity: Data?,
-        /* 
+        /*
             * Sender leaf index
             */ senderLeafIndex: UInt32?
     ) {
@@ -10739,7 +11571,7 @@ public struct ProcessCommitResult {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(newEpoch: UInt64, updateProposals: [UpdateProposalInfo], addProposals: [AddProposalInfo], removeProposals: [RemoveProposalInfo],
-                /* 
+                /*
                     * Metadata key for the new epoch. Present when key derivation succeeds.
                     * Receiver uses this to fetch + decrypt the metadata blob from the server.
                     */ commitMetadata: CommitMetadataInfo?)
@@ -10889,10 +11721,10 @@ public struct ProposeResult {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * MlsMessageOut to send to server (serialized proposal)
          */ proposalMessage: Data,
-        /* 
+        /*
             * ProposalRef for local tracking (serialized reference)
             */ proposalRef: Data
     ) {
@@ -10964,7 +11796,7 @@ public struct PushFetchBundle {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(entries: [FetchedPushEntry], metadataSnapshot: FetchedMetadataSnapshot?,
-                /* 
+                /*
                     * Legacy transport hints. Device authorization uses repository-proven directory rows.
                     */ authorizedDeviceKeys: [AuthorizedPeerDeviceKey])
     {
@@ -11167,11 +11999,11 @@ public struct QrRendezvousQrPayload {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(v: UInt8,
-                /* 
+                /*
                     * Relay channel URL (`https://.../rendezvous/<id>`) or `OwnerMailbox` rendezvous URI
                     * (`at:space/<did>/blue.catbird.partridge.mailbox/self#<session_id>`).
                     */ r: String,
-                /* 
+                /*
                     * Base64url-encoded 32-byte `offer_digest = SHA-256("ATPROTO-RENDEZVOUS-OFFER-V1" || offer_bytes)`.
                     */ k: String)
     {
@@ -11266,7 +12098,7 @@ public struct QueuedLabyrinthArchivePayload {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(version: UInt8, messageId: String, conversationId: String, groupIdHex: String, epoch: Int64,
-                /* 
+                /*
                     * Authenticated MLS account roster at send time, never replaced by a flush-time roster.
                     */ expectedMemberDids: [String], seq: Int64, senderDid: String, senderDeviceId: String, sequencerDid: String, spaceUri: String?, plaintextJson: String, labyrinthFrameJson: String, mlsCiphertextB64: String, frameNonceB64: String?, sequencerReceiptJson: String?, originalSenderAttestationJson: String?, createdAtMs: Int64)
     {
@@ -11565,14 +12397,14 @@ public struct RegisteredDeviceInfo {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(deviceId: String, deviceName: String?, signaturePublicKey: Data, keyId: String, authGeneration: Int64, status: String, createdAt: String, lastActiveAt: String?, dormantAt: String?, labyrinthDeviceKeyHex: String?, isCurrentDevice: Bool,
-                /* 
+                /*
                     * An active PDS/DS device not explicitly recognized on this client, or a directory mismatch.
                     */ unrecognized: Bool,
-                /* 
+                /*
                     * An active sibling whose DS and PDS keys agree and which was already in the account's
                     * proved PDS device directory when this device enrolled. A UI hint: never recognition.
                     */ predatesThisDevice: Bool = false,
-                /* 
+                /*
                     * An active sibling whose DS and PDS keys agree and whose verified leaf-recovery
                     * fulfillment admitted this device to a conversation. A UI hint: never recognition.
                     */ admittedThisDevice: Bool = false)
@@ -12713,7 +13545,7 @@ public struct SpacesEligibilityStatus {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(eligible: Bool, reason: SpacesUnavailableReason,
-                /* 
+                /*
                     * Standard Bluesky DMs remain active even when MLS Spaces chat is unavailable (`Spec §2`).
                     */ blueskyDmsAvailable: Bool, userMessage: String)
     {
@@ -13135,19 +13967,19 @@ public struct UpdateGroupMetadataResultFfi {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(
-        /* 
+        /*
          * TLS-serialized commit message to send to the DS.
          */ commitBytes: Data,
-        /* 
+        /*
             * Encrypted `GroupMetadataV1` blob (`nonce || ciphertext || tag`).
             */ metadataBlobCiphertext: Data,
-        /* 
+        /*
             * JSON-serialized `MetadataReference` (with real ciphertext hash) for local cache.
             */ metadataReferenceJson: Data,
-        /* 
+        /*
             * Monotonic counter (per conversation) for this metadata revision.
             */ metadataVersion: UInt64,
-        /* 
+        /*
             * UUIDv4 locator the caller uses with `putGroupMetadataBlob`.
             */ metadataBlobLocator: String, nextConfirmationTag: Data?, nextGroupContextHash: Data?
     ) {
@@ -13693,13 +14525,13 @@ public struct WitnessCrossCheckReport {
     /// Default memberwise initializers are never public by default, so we
     /// declare one manually.
     public init(witnessAvailable: Bool, anomaliesDetected: Bool,
-                /* 
+                /*
                     * Active witness-observed device IDs omitted by the PDS (possible split-view hiding).
                     */ missingFromPdsDevices: [String],
-                /* 
+                /*
                     * Device IDs whose witness-observed public key contradicts the PDS record.
                     */ divergentDeviceKeys: [String],
-                /* 
+                /*
                     * Anomaly kind strings recorded by the firehose witness for this actor.
                     */ recordedAnomalies: [String])
     {
@@ -13780,7 +14612,7 @@ public func FfiConverterTypeWitnessCrossCheckReport_lower(_ value: WitnessCrossC
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * What a chat error means for synchronization and recovery policy.
  *
  * Mirrors [`ChatErrorClass`] across the FFI boundary.
@@ -13960,7 +14792,7 @@ extension ChatV2ErrorClass: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Which frozen grammar a value should be checked against.
  */
 
@@ -14075,7 +14907,7 @@ extension ChatV2IdentifierKind: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * One rung of the bounded recovery ladder, across the FFI boundary.
  *
  * Mirrors [`RecoveryRung`]. Exactly four, in one order, and no variant for
@@ -14165,10 +14997,10 @@ public enum ChatV2ValidationError {
      * predicate that rejected it.
      */
     case Invalid(
-        /* 
+        /*
          * The grammar that was applied.
          */ kind: String,
-        /* 
+        /*
             * The exact predicate that rejected the value.
             */ reason: String
     )
@@ -14210,6 +15042,87 @@ extension ChatV2ValidationError: Foundation.LocalizedError {
     }
 }
 
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/*
+ * Why the owner has to confirm the member list. Until then no key is wrapped
+ * and the list cannot be changed.
+ */
+
+public enum CircleConfirmationReason {
+    /**
+     * No list was ever confirmed. The only list there is comes from the server.
+     */
+    case noList
+    /**
+     * This device was restored from a recovery method and cannot tell whether
+     * the list it was offered is the newest one.
+     */
+    case restored
+    /**
+     * A device that has since been removed could have written this list.
+     */
+    case removedDevice
+    /**
+     * The list lacks changes this device has already seen.
+     */
+    case missingChanges
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleConfirmationReason: FfiConverterRustBuffer {
+    typealias SwiftType = CircleConfirmationReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleConfirmationReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .noList
+
+        case 2: return .restored
+
+        case 3: return .removedDevice
+
+        case 4: return .missingChanges
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CircleConfirmationReason, into buf: inout [UInt8]) {
+        switch value {
+        case .noList:
+            writeInt(&buf, Int32(1))
+
+        case .restored:
+            writeInt(&buf, Int32(2))
+
+        case .removedDevice:
+            writeInt(&buf, Int32(3))
+
+        case .missingChanges:
+            writeInt(&buf, Int32(4))
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleConfirmationReason_lift(_ buf: RustBuffer) throws -> CircleConfirmationReason {
+    return try FfiConverterTypeCircleConfirmationReason.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleConfirmationReason_lower(_ value: CircleConfirmationReason) -> RustBuffer {
+    return FfiConverterTypeCircleConfirmationReason.lower(value)
+}
+
+extension CircleConfirmationReason: Equatable, Hashable {}
+
 /**
  * Every Circle failure, typed for the caller's UI. `reason` is short
  * diagnostic text (an error code or fixed message, never payload bytes) safe
@@ -14234,6 +15147,15 @@ public enum CircleFfiError {
      * I/O, directory reachability, session or lock state; may succeed later.
      */
     case Unavailable(reason: String)
+    /**
+     * The owner has to confirm the member list first.
+     */
+    case NeedsConfirmation(confirmation: CircleConfirmationReason)
+    /**
+     * Key version `version` exists but no verified member list mentions it.
+     * Try again later; once `ask_owner`, offer `replace_circle_key`.
+     */
+    case UnrecordedKeyVersion(version: UInt64, askOwner: Bool)
 }
 
 #if swift(>=5.8)
@@ -14257,6 +15179,13 @@ public struct FfiConverterTypeCircleFfiError: FfiConverterRustBuffer {
         case 4: return try .Unavailable(
                 reason: FfiConverterString.read(from: &buf)
             )
+        case 5: return try .NeedsConfirmation(
+                confirmation: FfiConverterTypeCircleConfirmationReason.read(from: &buf)
+            )
+        case 6: return try .UnrecordedKeyVersion(
+                version: FfiConverterUInt64.read(from: &buf),
+                askOwner: FfiConverterBool.read(from: &buf)
+            )
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -14278,6 +15207,15 @@ public struct FfiConverterTypeCircleFfiError: FfiConverterRustBuffer {
         case let .Unavailable(reason):
             writeInt(&buf, Int32(4))
             FfiConverterString.write(reason, into: &buf)
+
+        case let .NeedsConfirmation(confirmation):
+            writeInt(&buf, Int32(5))
+            FfiConverterTypeCircleConfirmationReason.write(confirmation, into: &buf)
+
+        case let .UnrecordedKeyVersion(version, askOwner):
+            writeInt(&buf, Int32(6))
+            FfiConverterUInt64.write(version, into: &buf)
+            FfiConverterBool.write(askOwner, into: &buf)
         }
     }
 }
@@ -14789,7 +15727,7 @@ extension DirectRequestOutcome: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Invite-link admission mode (`open` vs `approvalRequired`).
  */
 
@@ -14844,7 +15782,7 @@ extension InviteLinkMode: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Invite-link admission mode (`open` vs `approvalRequired`).
  */
 
@@ -14899,7 +15837,7 @@ extension InviteLinkModeDto: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Honest outcome of a Labyrinth outbox flush attempt.
  */
 
@@ -15593,7 +16531,7 @@ extension MlsError: Foundation.LocalizedError {
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Conversation membership role (`Spec §3.1 D3`).
  */
 
@@ -15648,7 +16586,7 @@ extension MemberRole: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Operation type for credential validation context
  */
 
@@ -15721,7 +16659,7 @@ extension OperationType: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Non-destructive poll outcome while waiting for an existing device to approve OTC pairing.
  */
 
@@ -15783,7 +16721,7 @@ extension OtcPairingPollOutcome: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * App-visible disposition of a durable group-creation journal.
  */
 
@@ -15841,7 +16779,7 @@ extension PendingGroupCreationState: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Reactive state-change event emitted to UI layers (`SwiftUI`, `Compose`, `Svelte`, `TUI`).
  */
 
@@ -16015,7 +16953,7 @@ public enum ProcessedContent {
     case applicationMessage(plaintext: Data, sender: CredentialData)
     case proposal(proposal: ProposalInfo, proposalRef: ProposalRef)
     case stagedCommit(newEpoch: UInt64,
-                      /* 
+                      /*
                           * Metadata key for the new epoch. Present when key derivation succeeds.
                           * Receiver uses this to fetch + decrypt the metadata blob from the server.
                           */ commitMetadata: CommitMetadataInfo?)
@@ -16139,7 +17077,7 @@ extension ProposalInfo: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Normalized classification of a [`PushWakePayload::kind`] value (`P0 S4`).
  */
 
@@ -16219,7 +17157,7 @@ extension PushWakeKind: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Transport channel carrying the 3-stage handshake.
  */
 
@@ -16280,7 +17218,7 @@ extension QrRendezvousChannelKind: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Outcome of `redeem_invite_link` (`blue.catbird.chat.defs#redeemInviteLinkOutcome`).
  */
 
@@ -16524,7 +17462,7 @@ extension RequestPreview: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-/* 
+/*
  * Reason why MLS chat over ATProto Spaces is available or unavailable (`I15`).
  */
 
@@ -16717,11 +17655,11 @@ private func uniffiCallbackInitCredentialValidator() {
     uniffi_catbird_mls_fn_init_callback_vtable_credentialvalidator(&UniffiCallbackInterfaceCredentialValidator.vtable)
 }
 
-// FfiConverter protocol for callback interfaces
+/// FfiConverter protocol for callback interfaces
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-private enum FfiConverterCallbackInterfaceCredentialValidator {
+private struct FfiConverterCallbackInterfaceCredentialValidator {
     fileprivate static var handleMap = UniffiHandleMap<CredentialValidator>()
 }
 
@@ -16993,11 +17931,11 @@ private func uniffiCallbackInitEpochSecretStorage() {
     uniffi_catbird_mls_fn_init_callback_vtable_epochsecretstorage(&UniffiCallbackInterfaceEpochSecretStorage.vtable)
 }
 
-// FfiConverter protocol for callback interfaces
+/// FfiConverter protocol for callback interfaces
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-private enum FfiConverterCallbackInterfaceEpochSecretStorage {
+private struct FfiConverterCallbackInterfaceEpochSecretStorage {
     fileprivate static var handleMap = UniffiHandleMap<EpochSecretStorage>()
 }
 
@@ -17104,11 +18042,11 @@ private func uniffiCallbackInitExternalJoinAuthorizer() {
     uniffi_catbird_mls_fn_init_callback_vtable_externaljoinauthorizer(&UniffiCallbackInterfaceExternalJoinAuthorizer.vtable)
 }
 
-// FfiConverter protocol for callback interfaces
+/// FfiConverter protocol for callback interfaces
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-private enum FfiConverterCallbackInterfaceExternalJoinAuthorizer {
+private struct FfiConverterCallbackInterfaceExternalJoinAuthorizer {
     fileprivate static var handleMap = UniffiHandleMap<ExternalJoinAuthorizer>()
 }
 
@@ -17302,11 +18240,11 @@ private func uniffiCallbackInitKeychainAccess() {
     uniffi_catbird_mls_fn_init_callback_vtable_keychainaccess(&UniffiCallbackInterfaceKeychainAccess.vtable)
 }
 
-// FfiConverter protocol for callback interfaces
+/// FfiConverter protocol for callback interfaces
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-private enum FfiConverterCallbackInterfaceKeychainAccess {
+private struct FfiConverterCallbackInterfaceKeychainAccess {
     fileprivate static var handleMap = UniffiHandleMap<KeychainAccess>()
 }
 
@@ -17416,11 +18354,11 @@ private func uniffiCallbackInitMLSLogger() {
     uniffi_catbird_mls_fn_init_callback_vtable_mlslogger(&UniffiCallbackInterfaceMLSLogger.vtable)
 }
 
-// FfiConverter protocol for callback interfaces
+/// FfiConverter protocol for callback interfaces
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-private enum FfiConverterCallbackInterfaceMlsLogger {
+private struct FfiConverterCallbackInterfaceMlsLogger {
     fileprivate static var handleMap = UniffiHandleMap<MlsLogger>()
 }
 
@@ -17656,8 +18594,8 @@ private struct FfiConverterOptionTypeCircleKeyOpenResult: FfiConverterRustBuffer
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-private struct FfiConverterOptionTypeCircleOwnerStateDto: FfiConverterRustBuffer {
-    typealias SwiftType = CircleOwnerStateDto?
+private struct FfiConverterOptionTypeCircleRoster: FfiConverterRustBuffer {
+    typealias SwiftType = CircleRoster?
 
     static func write(_ value: SwiftType, into buf: inout [UInt8]) {
         guard let value = value else {
@@ -17665,13 +18603,13 @@ private struct FfiConverterOptionTypeCircleOwnerStateDto: FfiConverterRustBuffer
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeCircleOwnerStateDto.write(value, into: &buf)
+        FfiConverterTypeCircleRoster.write(value, into: &buf)
     }
 
     static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeCircleOwnerStateDto.read(from: &buf)
+        case 1: return try FfiConverterTypeCircleRoster.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -17992,6 +18930,30 @@ private struct FfiConverterOptionTypeChatV2RecoveryRung: FfiConverterRustBuffer 
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterOptionTypeCircleConfirmationReason: FfiConverterRustBuffer {
+    typealias SwiftType = CircleConfirmationReason?
+
+    static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCircleConfirmationReason.write(value, into: &buf)
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCircleConfirmationReason.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterOptionTypeInviteLinkModeDto: FfiConverterRustBuffer {
     typealias SwiftType = InviteLinkModeDto?
 
@@ -18239,23 +19201,48 @@ private struct FfiConverterSequenceTypeChatV2Capability: FfiConverterRustBuffer 
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-private struct FfiConverterSequenceTypeCircleOwnerStateDto: FfiConverterRustBuffer {
-    typealias SwiftType = [CircleOwnerStateDto]
+private struct FfiConverterSequenceTypeCircleRosterMember: FfiConverterRustBuffer {
+    typealias SwiftType = [CircleRosterMember]
 
-    static func write(_ value: [CircleOwnerStateDto], into buf: inout [UInt8]) {
+    static func write(_ value: [CircleRosterMember], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeCircleOwnerStateDto.write(item, into: &buf)
+            FfiConverterTypeCircleRosterMember.write(item, into: &buf)
         }
     }
 
-    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CircleOwnerStateDto] {
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CircleRosterMember] {
         let len: Int32 = try readInt(&buf)
-        var seq = [CircleOwnerStateDto]()
+        var seq = [CircleRosterMember]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            try seq.append(FfiConverterTypeCircleOwnerStateDto.read(from: &buf))
+            try seq.append(FfiConverterTypeCircleRosterMember.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypeCircleUnapprovedAccount: FfiConverterRustBuffer {
+    typealias SwiftType = [CircleUnapprovedAccount]
+
+    static func write(_ value: [CircleUnapprovedAccount], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCircleUnapprovedAccount.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CircleUnapprovedAccount] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CircleUnapprovedAccount]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeCircleUnapprovedAccount.read(from: &buf))
         }
         return seq
     }
@@ -18966,13 +19953,12 @@ public func chatV2Status() -> ChatV2Status {
  * Values are rejected, never normalized: a near-miss spelling is an error, not
  * something to repair.
  */
-public func chatV2ValidateIdentifier(kind: ChatV2IdentifierKind, value: String) throws {
-    try rustCallWithError(FfiConverterTypeChatV2ValidationError.lift) {
-        uniffi_catbird_mls_fn_func_chat_v2_validate_identifier(
-            FfiConverterTypeChatV2IdentifierKind.lower(kind),
-            FfiConverterString.lower(value), $0
-        )
-    }
+public func chatV2ValidateIdentifier(kind: ChatV2IdentifierKind, value: String) throws { try rustCallWithError(FfiConverterTypeChatV2ValidationError.lift) {
+    uniffi_catbird_mls_fn_func_chat_v2_validate_identifier(
+        FfiConverterTypeChatV2IdentifierKind.lower(kind),
+        FfiConverterString.lower(value), $0
+    )
+}
 }
 
 /**
@@ -19225,6 +20211,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_apply_realtime_event_frame() != 26532 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_approve_circle_member() != 15674 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_approve_device() != 6630 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -19237,13 +20226,22 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_build_signed_push_gateway_registration() != 29444 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_cached_circle_roster() != 14550 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_cancel_otc_pairing() != 25307 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_cancel_pending_group_creation() != 51162 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_check_circle_key_recipient() != 36108 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_check_spaces_eligibility() != 37495 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_ids_with_roster() != 33269 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_key_generate() != 57627 {
@@ -19264,13 +20262,16 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_post_seal() != 65419 {
         return InitializationResult.apiChecksumMismatch
     }
-    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_clear_circle_acl_tombstone() != 14316 {
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_roster() != 57149 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_close_conversation() != 13128 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_complete_otc_pairing() != 3518 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_confirm_circle_roster() != 64556 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_create_group() != 47677 {
@@ -19304,9 +20305,6 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_fulfill_pending_group_leaves() != 2303 {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_get_circle_owner_state() != 20514 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_get_group_metadata() != 6138 {
@@ -19351,9 +20349,6 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_archived_threads() != 27360 {
         return InitializationResult.apiChecksumMismatch
     }
-    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_circle_owner_states() != 56965 {
-        return InitializationResult.apiChecksumMismatch
-    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_conversations() != 13709 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -19396,9 +20391,6 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_mark_conversation_read() != 40550 {
         return InitializationResult.apiChecksumMismatch
     }
-    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_merge_circle_owner_state() != 24044 {
-        return InitializationResult.apiChecksumMismatch
-    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_pending_group_creation_status() != 59446 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -19429,7 +20421,7 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_propose_peer_repin() != 54408 {
         return InitializationResult.apiChecksumMismatch
     }
-    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_put_circle_owner_state() != 37630 {
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_record_circle_key_version() != 51594 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_redeem_invite_link() != 46457 {
@@ -19441,6 +20433,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_register_passkey_prf_with_rp_id() != 34098 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_remove_circle_member() != 63303 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_remove_group_member() != 53894 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -19450,10 +20445,16 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_repin_peer() != 60466 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_replace_circle_key() != 38776 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_replenish_key_packages() != 58152 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_rescue_conversation_on_kick() != 59676 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_reset_conversation() != 12995 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_resolve_join_request() != 63604 {
@@ -19492,10 +20493,16 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_send_message() != 55190 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_set_circle_history_policy() != 23246 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_set_history_backup_enabled() != 41785 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_set_witness_endpoint() != 26356 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_settle_circle_member() != 33357 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_setup_recovery_code() != 11225 {

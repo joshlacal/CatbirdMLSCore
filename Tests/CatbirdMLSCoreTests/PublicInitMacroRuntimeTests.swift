@@ -190,6 +190,9 @@ struct PublicInitMacroRuntimeTests {
     let wrapOutcome = CircleKeyWrapOutcome(
       recordJSON: "{}",
       rkey: "r1",
+      keyVersion: 1,
+      createsVersion: true,
+      recipients: ["did:plc:alice"],
       excluded: [(did: "did:plc:bob", reason: "no_devices")]
     )
     #expect(wrapOutcome.excluded.count == 1)

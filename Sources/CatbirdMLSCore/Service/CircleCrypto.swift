@@ -20,12 +20,22 @@ public enum CircleCryptoError: Error, Sendable, Equatable {
   case malformed(String)
   /// I/O, directory reachability, session, or lock state; may succeed later.
   case unavailable(String)
+  /// The owner has to confirm the member list first. Until then no key is
+  /// wrapped and the list cannot be changed.
+  case needsConfirmation(CircleConfirmationReason)
+  /// Key version `version` exists on the server, but no verified member list
+  /// mentions it. Try again later; once `askOwner`, offer `replaceCircleKey`.
+  case unrecordedKeyVersion(version: UInt64, askOwner: Bool)
 
   public var reason: String {
     switch self {
     case let .notOpenable(reason), let .untrusted(reason),
          let .malformed(reason), let .unavailable(reason):
       return reason
+    case let .needsConfirmation(cause):
+      return "member list needs confirmation: \(cause)"
+    case let .unrecordedKeyVersion(version, _):
+      return "key version \(version) is not recorded"
     }
   }
 
@@ -35,6 +45,9 @@ public enum CircleCryptoError: Error, Sendable, Equatable {
     case let .Untrusted(reason): self = .untrusted(reason)
     case let .Malformed(reason): self = .malformed(reason)
     case let .Unavailable(reason): self = .unavailable(reason)
+    case let .NeedsConfirmation(cause): self = .needsConfirmation(cause)
+    case let .UnrecordedKeyVersion(version, askOwner):
+      self = .unrecordedKeyVersion(version: version, askOwner: askOwner)
     }
   }
 
@@ -55,6 +68,9 @@ extension CircleCryptoError: LocalizedError {
     case let .untrusted(reason): return "Circle sender could not be verified (\(reason))"
     case let .malformed(reason): return "Circle record is malformed (\(reason))"
     case let .unavailable(reason): return "Circle operation is unavailable (\(reason))"
+    case .needsConfirmation: return "The Circle's member list has to be confirmed first"
+    case let .unrecordedKeyVersion(version, _):
+      return "Circle key version \(version) was not recorded by the device that created it"
     }
   }
 }
@@ -84,28 +100,6 @@ extension OpenedCircleKey: CustomStringConvertible, CustomDebugStringConvertible
   public var debugDescription: String { description }
 }
 
-/// The result of wrapping a Circle key to its members.
-///
-/// `excluded` lists members the key was NOT wrapped to, each with the reason the
-/// Rust layer gave. An exclusion can be transient (for example a directory or
-/// network fault while resolving the member's epoch chain), so callers should
-/// keep excluded members on the pending re-wrap list and retry later rather than
-/// treating them as permanently removed.
-@PublicInit
-public struct CircleKeyWrapOutcome: Sendable {
-  public let recordJSON: String
-  public let rkey: String
-  public let excluded: [(did: String, reason: String)]
-
-  init(_ result: CircleKeyWrapResult) {
-    self.init(
-      recordJSON: result.recordJson,
-      rkey: result.rkey,
-      excluded: zip(result.excludedDids, result.excludedReasons).map { (did: $0, reason: $1) }
-    )
-  }
-}
-
 /// End-to-end encrypted Circle operations. Every key argument and return value
 /// is raw key material: never log it or put it in a `description`.
 ///
@@ -119,17 +113,6 @@ public struct CircleKeyWrapOutcome: Sendable {
 public protocol CircleCrypto: Sendable {
   /// A fresh random 32-byte Circle key.
   func generateCircleKey() async throws -> Data
-  /// Wrap `circleKey` to every member (and to this account, which the Rust
-  /// layer adds itself). `createdAt` is part of the AAD.
-  func wrapCircleKey(
-    circleID: String,
-    keyVersion: UInt64,
-    spaceURI: String,
-    reason: String,
-    memberDIDs: [String],
-    circleKey: Data,
-    createdAt: Date
-  ) async throws -> CircleKeyWrapOutcome
   /// Open this account's wrap in a `blue.catbird.circle.key` record (raw
   /// fetched bytes). `nil` when the record carries no wrap for this account's
   /// current or previous epoch. `ownerDID` is the Circle owner
@@ -176,7 +159,7 @@ public protocol CircleCrypto: Sendable {
 public final class FFICircleCrypto: CircleCrypto, @unchecked Sendable {
   // @unchecked: the only stored state is the UniFFI client handle, whose Rust
   // object is `Send + Sync`; the Swift wrapper holds no mutable state.
-  private let client: CatbirdMlsClientProtocol
+  let client: CatbirdMlsClientProtocol
 
   private static let ffiQueue = DispatchQueue(
     label: "blue.catbird.mls.circles.ffi",
@@ -190,30 +173,6 @@ public final class FFICircleCrypto: CircleCrypto, @unchecked Sendable {
 
   public func generateCircleKey() async throws -> Data {
     client.circleKeyGenerate()
-  }
-
-  public func wrapCircleKey(
-    circleID: String,
-    keyVersion: UInt64,
-    spaceURI: String,
-    reason: String,
-    memberDIDs: [String],
-    circleKey: Data,
-    createdAt: Date
-  ) async throws -> CircleKeyWrapOutcome {
-    let request = CircleKeyWrapRequest(
-      circleId: circleID,
-      keyVersion: keyVersion,
-      spaceUri: spaceURI,
-      reason: reason,
-      memberDids: memberDIDs,
-      createdAt: CircleCryptoFormat.createdAt(createdAt)
-    )
-    let client = self.client
-    let result = try await Self.offMain {
-      try client.circleKeyWrap(req: request, circleKey: circleKey)
-    }
-    return CircleKeyWrapOutcome(result)
   }
 
   public func openCircleKey(
@@ -282,7 +241,7 @@ public final class FFICircleCrypto: CircleCrypto, @unchecked Sendable {
     }
   }
 
-  private static func mapped<T>(_ operation: () throws -> T) throws -> T {
+  static func mapped<T>(_ operation: () throws -> T) throws -> T {
     do {
       return try operation()
     } catch {
@@ -290,7 +249,7 @@ public final class FFICircleCrypto: CircleCrypto, @unchecked Sendable {
     }
   }
 
-  private static func offMain<T>(
+  static func offMain<T>(
     _ operation: @escaping @Sendable () throws -> T
   ) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in

@@ -39,7 +39,13 @@ extension SignedPushGatewayRegistration: @unchecked Sendable {}
 extension CircleKeyOpenResult: @unchecked Sendable {}
 extension CircleKeyWrapRequest: @unchecked Sendable {}
 extension CircleKeyWrapResult: @unchecked Sendable {}
-extension CircleOwnerStateDto: @unchecked Sendable {}
+extension CircleApproval: @unchecked Sendable {}
+extension CircleConfirmationReason: @unchecked Sendable {}
+extension CircleRecipientCheck: @unchecked Sendable {}
+extension CircleRoster: @unchecked Sendable {}
+extension CircleRosterConfirmRequest: @unchecked Sendable {}
+extension CircleRosterMember: @unchecked Sendable {}
+extension CircleUnapprovedAccount: @unchecked Sendable {}
 extension CirclePostOpenRequest: @unchecked Sendable {}
 extension CirclePostSealRequest: @unchecked Sendable {}
 extension DeviceRevocationReport: @unchecked Sendable {}
@@ -1109,7 +1115,7 @@ public final class MLSClientCoordinator {
   }
 
   /// Encrypted Circle operations over this account's Rust client.
-  public func circleCrypto() -> any CircleCrypto {
+  public func circleCrypto() -> any CircleOwnerCrypto {
     FFICircleCrypto(client: client)
   }
 
@@ -2514,50 +2520,6 @@ public final class MLSClientCoordinator {
     let c = client
     return try await runOffMain {
       try c.listReadStates()
-    }
-  }
-
-  public func getCircleOwnerState(circleId: String) async throws -> CircleOwnerStateDto? {
-    let c = client
-    return try await runOffMain {
-      try c.getCircleOwnerState(circleId: circleId)
-    }
-  }
-
-  @discardableResult
-  public func putCircleOwnerState(
-    state: CircleOwnerStateDto,
-    swapRecordCid: String? = nil
-  ) async throws -> String {
-    let c = client
-    return try await runOffMain {
-      try c.putCircleOwnerState(state: state, swapRecordCid: swapRecordCid)
-    }
-  }
-
-  @discardableResult
-  public func mergeCircleOwnerState(update: CircleOwnerStateDto) async throws -> CircleOwnerStateDto {
-    let c = client
-    return try await runOffMain {
-      try c.mergeCircleOwnerState(update: update)
-    }
-  }
-
-  @discardableResult
-  public func clearCircleAclTombstone(
-    circleId: String,
-    memberDid: String
-  ) async throws -> CircleOwnerStateDto? {
-    let c = client
-    return try await runOffMain {
-      try c.clearCircleAclTombstone(circleId: circleId, memberDid: memberDid)
-    }
-  }
-
-  public func listCircleOwnerStates() async throws -> [CircleOwnerStateDto] {
-    let c = client
-    return try await runOffMain {
-      try c.listCircleOwnerStates()
     }
   }
 
