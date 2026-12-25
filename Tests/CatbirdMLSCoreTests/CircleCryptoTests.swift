@@ -122,6 +122,10 @@ struct CircleCryptoTests {
     #expect(CircleCryptoError(CircleFfiError.Untrusted(reason: "b")) == .untrusted("b"))
     #expect(CircleCryptoError(CircleFfiError.Malformed(reason: "c")) == .malformed("c"))
     #expect(CircleCryptoError(CircleFfiError.Unavailable(reason: "d")) == .unavailable("d"))
+    #expect(
+      CircleCryptoError(CircleFfiError.UnrecordedKeyVersion(version: 4, askOwner: true))
+        == .unrecordedKeyVersion(version: 4, askOwner: true)
+    )
     #expect(CircleCryptoError.from(CircleFfiError.Untrusted(reason: "b")) == .untrusted("b"))
     #expect(CircleCryptoError.from(CircleCryptoError.malformed("x")) == .malformed("x"))
     #expect(CircleCryptoError.untrusted("why").reason == "why")
@@ -176,17 +180,58 @@ struct CircleCryptoTests {
     #expect(CircleCryptoFormat.createdAt(Date(timeIntervalSince1970: 0)) == "1970-01-01T00:00:00.000Z")
   }
 
-  @Test func exclusionsZipDIDsWithReasons() {
+  @Test func wrapOutcomeCarriesTheVersionItsRecipientsAndExclusions() {
     let result = CircleKeyWrapResult(
       recordJson: "{}",
-      rkey: "1",
+      rkey: "000003",
+      keyVersion: 3,
+      createsVersion: true,
+      recipientDids: ["did:plc:c"],
+      unapproved: [],
+      missing: [],
       excludedDids: ["did:plc:a", "did:plc:b"],
       excludedReasons: ["no epoch", "unverified"]
     )
     let outcome = CircleKeyWrapOutcome(result)
     #expect(outcome.recordJSON == "{}")
-    #expect(outcome.rkey == "1")
+    #expect(outcome.rkey == "000003")
+    #expect(outcome.keyVersion == 3)
+    #expect(outcome.createsVersion)
+    #expect(outcome.recipients == ["did:plc:c"])
     #expect(outcome.excluded.map(\.did) == ["did:plc:a", "did:plc:b"])
     #expect(outcome.excluded.map(\.reason) == ["no epoch", "unverified"])
+  }
+
+  /// A wrap names no recipients: the only account list it takes is the one the
+  /// server gave, which can leave accounts out but never bring one in.
+  @Test func wrapRequestTakesNoRecipientList() {
+    let request = CircleKeyWrapRequest(
+      circleId: "3m5circle2aa",
+      keyVersion: nil,
+      spaceUri: "at:space/did:plc:owner/blue.catbird.circle.encrypted/c1",
+      reason: "created",
+      serverMemberDids: ["did:plc:listed"],
+      serverHighestKeyVersion: 0,
+      createdAt: "2026-01-01T00:00:00.000Z"
+    )
+    let lists = Mirror(reflecting: request).children.filter { $0.value is [String] }.compactMap(\.label)
+    #expect(lists == ["serverMemberDids"])
+  }
+
+  @Test func rosterCallsWithoutAnEnrolledAccountThrowTypedErrors() async throws {
+    let (client, root) = try makeUnenrolledClient()
+    defer { trash(root) }
+    let crypto = FFICircleCrypto(client: client)
+    await #expect(throws: CircleCryptoError.self) {
+      _ = try await crypto.circleRoster(circleID: "c1", serverMemberDIDs: [], serverHighestKeyVersion: 0)
+    }
+    await #expect(throws: CircleCryptoError.self) {
+      _ = try await crypto.wrapCircleKey(
+        circleID: "c1", keyVersion: nil,
+        spaceURI: "at:space/did:plc:circlecryptotest0000000/blue.catbird.circle.encrypted/c1",
+        reason: "created", serverMemberDIDs: ["did:plc:listed"], serverHighestKeyVersion: 0,
+        circleKey: Data(repeating: 1, count: 32), createdAt: Date()
+      )
+    }
   }
 }
