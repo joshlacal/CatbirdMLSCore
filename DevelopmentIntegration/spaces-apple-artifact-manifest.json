@@ -38,8 +38,8 @@
         "size_bytes": 66
       },
       "ios-arm64/libCatbirdMLSFFI.a": {
-        "sha256": "0eaa2b450a39b38f6af1dccd37945da58381877bb8ab8ece4a331516325b2384",
-        "size_bytes": 849079984
+        "sha256": "d24d224279a3c5b68f4fee41425b2f13a1911f4bae90b0b2652863938a90d51b",
+        "size_bytes": 848928312
       },
       "ios-arm64_x86_64-maccatalyst/Headers/CatbirdMLSFFI.h": {
         "sha256": "cfa9fc07e408c65f1fa406fa8bf06044c28bcb716a682c8fc9ae7f61d1ebcd14",
@@ -50,8 +50,8 @@
         "size_bytes": 66
       },
       "ios-arm64_x86_64-maccatalyst/libCatbirdMLSFFI.a": {
-        "sha256": "8b24107a6ea66ebe27f7e8db222182d8842d276f97f559b5f811d2d923890dfe",
-        "size_bytes": 1702845784
+        "sha256": "eb80e703f99bac34b86a0a1a51580293308f074f0908cea830020ebb3c2f0250",
+        "size_bytes": 1702552360
       },
       "ios-arm64_x86_64-simulator/Headers/CatbirdMLSFFI.h": {
         "sha256": "cfa9fc07e408c65f1fa406fa8bf06044c28bcb716a682c8fc9ae7f61d1ebcd14",
@@ -62,11 +62,11 @@
         "size_bytes": 66
       },
       "ios-arm64_x86_64-simulator/libCatbirdMLSFFI.a": {
-        "sha256": "ad1c2cb604bf77c0db262ef0815338faa82504d043c54e86878115fa07f9d0e3",
-        "size_bytes": 1698994136
+        "sha256": "1bbc74a95ae44f7e086954201d0523bd77769f4dedc7bfaf2df3ec0ee24af835",
+        "size_bytes": 1698694024
       },
       "labyrinth-space-protocol.json": {
-        "sha256": "cf916abf91452d7c1bc3139bb68dd43e1a30395363385caa8becbb62eada740b",
+        "sha256": "38e777a2b09960366e38f31948560f6d3ffbd00f78c2e598d48ef7f40850a3ca",
         "size_bytes": 782
       },
       "macos-arm64_x86_64/Headers/CatbirdMLSFFI.h": {
@@ -78,8 +78,8 @@
         "size_bytes": 66
       },
       "macos-arm64_x86_64/libCatbirdMLSFFI.a": {
-        "sha256": "db22e78c470127546a7356004315e430b81a4e49602da9df9f890d60b89afef7",
-        "size_bytes": 1702236640
+        "sha256": "d7e95603c45ff7f4ed065e798a96dd7a24542a8d993b3cb8fc354bb5d903c240",
+        "size_bytes": 1701943072
       }
     },
     "libraries": [
@@ -128,11 +128,11 @@
       }
     ],
     "path": "../Sources/CatbirdMLSFFI.xcframework",
-    "sha256": "9a493eb081aa41ee3613466d6449479d26a0fa9a66ab6b2ddae3e4971208cef3"
+    "sha256": "2cfe7e3c1794f68dc023ecfbba1d592c9bf0817020680cca387d71121fbd77b0"
   },
   "identity": {
     "algorithm": "sha256",
-    "canonical_sha256": "03105e8016ee82efc2bc095efdef769363799ac7cc2c0abae2cb62a20e675b69"
+    "canonical_sha256": "6296e8362660b5400404d234d9176305cb1b0a982047eecfbccef1d861756584"
   },
   "interface": {
     "generated_swift": {
@@ -158,7 +158,7 @@
       "Petrel": "../../Petrel",
       "PetrelCatbird": "../../PetrelCatbird"
     },
-    "manifest_sha256": "abc2e0ea669983a39a47ecc823fa187770b1def91b57e4791da8d86aeeb40faf",
+    "manifest_sha256": "79f4e24ecaa9b4ee0f2b04f54826adfcc86fdab58794b695cb92263d1d30ac7e",
     "path": ".."
   },
   "qualification": "reviewed-source",
@@ -166,10 +166,10 @@
   "scope": "apple-native-uniffi",
   "selected_inputs": {
     "path": "spaces-selected-inputs.json",
-    "sha256": "7026c617ffd0590f2671d44d57ee8f94899e6c4a4be29a9ef2864696780e89d1"
+    "sha256": "cebcf63709c3b6528d3eabcd8554fa052b3fcc4944e0b60b84ca69fd34f39721"
   },
   "source": {
-    "bundle_sha256": "0c3c9f1c46419cd830a8a489be473d0e511daf4719800ba0f73f05ce3e05997a",
+    "bundle_sha256": "15b97020e775a7ad6de0ca023991f952a58987109821a954100d410a7209ac68",
     "cargo_lock_sha256": "0827fb5bee7944f517b276dec92de88cd01e1518a70bebb3e8594fa8dc87cab4",
     "local_path_dependencies": {
       "Petrel-rust": {
@@ -3967,8 +3967,8 @@
             "size_bytes": 5095
           },
           "petrel-spaces/src/mac_header.rs": {
-            "sha256": "7c9dabf50447d8431ba61b702a370f38dd9251ccd53e87c19c157edefb13046f",
-            "size_bytes": 19779
+            "sha256": "a066f95f35652372cc8d1f25d2e731376e1413501440fa6b6789e5ec2d7f1173",
+            "size_bytes": 20717
           },
           "petrel-spaces/src/resolver.rs": {
             "sha256": "740e7359f1905f944702f598f53a355f0f20ade1f008230a0d8d12e6b1ffe631",
@@ -3999,8 +3999,8 @@
             "size_bytes": 46975
           },
           "petrel-spaces/tests/crypto_and_tokens.rs": {
-            "sha256": "4024c1724f4e8b91fa2826511191aeb00f60673dd35a5b7a094267a33e69d343",
-            "size_bytes": 86411
+            "sha256": "e3924dcf915eb30a12945e983a796dd21b8b0c4734432e85a26ea418bdbdd168",
+            "size_bytes": 89674
           },
           "petrel-spaces/tests/host_and_sync.rs": {
             "sha256": "cd3ecff8a2441de403e148a372a330fb10fe01c2247238e62468ea65e1605225",
@@ -4079,7 +4079,7 @@
             "size_bytes": 239
           }
         },
-        "sha256": "1fd5b20b0300a3b97f4958a364d2c9d2894bfcf1df4377ad06249d800d3118b2"
+        "sha256": "8a6cc124e163fd925873f986852fd1df743512283414c8ed9f5f1ad1ee9da5ea"
       },
       "PetrelCatbird-rust": {
         "files": {
@@ -4560,8 +4560,8 @@
             "size_bytes": 23272
           },
           "src/generated/blue/catbird/partridge/list_recovery_shares.rs": {
-            "sha256": "f3e56dc111d7c6a34f8031cb2eae6a2f738d963a6788fede7a60e6d5108d1c7a",
-            "size_bytes": 25217
+            "sha256": "3748d9924eea1a1d92877e4170ce33372597517b2d0de23d76dceef247cc328c",
+            "size_bytes": 28380
           },
           "src/generated/blue/catbird/partridge/mailbox.rs": {
             "sha256": "60c1b57afe8db761480d8ca4e249f6a261e1e93bc468596d1fa5118aee2292b2",
@@ -4980,7 +4980,7 @@
             "size_bytes": 3218
           }
         },
-        "sha256": "80262b961a375162c8991e9bc9213a6c3c4275f33a02fb2d883667a932bfa8cd"
+        "sha256": "35ed9655a924d4d936fdc942f79d3e31f901ac35fba28c2f8e1dba3ad72ab9e4"
       },
       "catbird-atproto": {
         "files": {
@@ -10670,19 +10670,19 @@
     "native_source_sha256": "eb5286a9d0a565aa79e58b405efdf6f02514ea9ec40c699545c08fbaba27231e",
     "repositories": {
       "Petrel": {
-        "commit": "bda23aaafbfed16454bc1f70c389302b42d8d1ae",
+        "commit": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d",
         "path": "../../Petrel"
       },
       "Petrel-rust": {
-        "commit": "bda23aaafbfed16454bc1f70c389302b42d8d1ae",
+        "commit": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d",
         "path": "../../Petrel"
       },
       "PetrelCatbird": {
-        "commit": "807f32110a9af79b6c34db54089fa933739a3740",
+        "commit": "39ff38d4103fc4d770351e68843f8fad3e81cee6",
         "path": "../../PetrelCatbird"
       },
       "PetrelCatbird-rust": {
-        "commit": "807f32110a9af79b6c34db54089fa933739a3740",
+        "commit": "39ff38d4103fc4d770351e68843f8fad3e81cee6",
         "path": "../../PetrelCatbird"
       },
       "catbird-atproto": {
@@ -11145,8 +11145,8 @@
           "size_bytes": 3407
         },
         "blue/catbird/partridge/blue.catbird.partridge.listRecoveryShares.json": {
-          "sha256": "d331fa03e553baa4f0a8714da58365bf5bb05bd0a689e39e0fb3e3942fcc2f08",
-          "size_bytes": 3628
+          "sha256": "742aa4b00f04e23c99b1dba07d9fc2bb41e4a61cea7b6600d274aa81e49c1f42",
+          "size_bytes": 4370
         },
         "blue/catbird/partridge/blue.catbird.partridge.mailbox.json": {
           "sha256": "b475188dd3f63ef6a00777a08ac8aeb41bd8538bbb85f6a84363b6b670541698",
@@ -11470,7 +11470,7 @@
         }
       },
       "root": "../../PetrelCatbird/lexicons",
-      "sha256": "646a7306f103b2e67b7bf1610b3d77b5a8eacde7cdc089d1367c2f7d1ad242ad"
+      "sha256": "f698aba7f9babae1127a8ac5ac9ef97240d953a368513ccaebe68caedeeecfea"
     }
   }
 }

@@ -4,20 +4,20 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "6b05234b713c583b7e202c4fc64f68d2bb8de66d",
-      "source_jj_commit": "6b05234b713c583b7e202c4fc64f68d2bb8de66d"
+      "source_git_head": "819b885cbe2c83767421c05e9bbdddb0906ac074",
+      "source_jj_commit": "819b885cbe2c83767421c05e9bbdddb0906ac074"
     },
     "Petrel": {
       "path": "Petrel",
       "repository": "Petrel",
-      "source_git_head": "bda23aaafbfed16454bc1f70c389302b42d8d1ae",
-      "source_jj_commit": "bda23aaafbfed16454bc1f70c389302b42d8d1ae"
+      "source_git_head": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d",
+      "source_jj_commit": "ed090a160b1bb3e0f897dfcc541d9f8c261c428d"
     },
     "PetrelCatbird": {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "807f32110a9af79b6c34db54089fa933739a3740",
-      "source_jj_commit": "807f32110a9af79b6c34db54089fa933739a3740"
+      "source_git_head": "39ff38d4103fc4d770351e68843f8fad3e81cee6",
+      "source_jj_commit": "39ff38d4103fc4d770351e68843f8fad3e81cee6"
     },
     "catbird-atproto": {
       "path": "catbird-atproto",
@@ -39,6 +39,6 @@
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.57 Apple framework is built from catbird-mls 1bc11a7c and labyrinth b8c2ece0 on all seven architectures, with Petrel bda23aaa and PetrelCatbird 807f3211. The generated Swift bindings add the Circle member list and conversation reset calls. It is built with the default version 5 backup writer.",
+  "scope": "The v1.5.58 Apple framework is built from catbird-mls 1bc11a7c and labyrinth b8c2ece0 on all seven architectures, with Petrel ed090a16 (3.4.1) and PetrelCatbird 39ff38d4. The library code and the generated Swift bindings are those of v1.5.57. It is built with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
