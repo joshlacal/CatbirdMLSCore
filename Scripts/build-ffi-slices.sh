@@ -75,6 +75,29 @@ if [[ ${#requested[@]} -eq 0 ]] || printf '%s\n' "${requested[@]}" | grep -qx "$
   fi
 fi
 
+# Download everything before the first build. A dropped connection then fails in
+# minutes, not after the earlier shards have been built.
+retry() {
+  local attempt
+  for attempt in 1 2 3 4; do
+    "$@" && return 0
+    echo "build-ffi-slices.sh: attempt $attempt failed: $*" >&2
+    [[ "$attempt" -eq 4 ]] || sleep $((attempt * ${FFI_RETRY_SECONDS:-15}))
+  done
+  return 1
+}
+all_targets=()
+while IFS=$'\t' read -r shard _ targets_raw; do
+  if [[ ${#requested[@]} -gt 0 ]] && ! printf '%s\n' "${requested[@]}" | grep -qx "$shard"; then
+    continue
+  fi
+  read -r -a targets <<<"$targets_raw"
+  all_targets+=("${targets[@]}")
+done <<<"$plan"
+# Bash 3.2 (macOS /bin/bash) treats an empty array as unset under nounset.
+retry rustup target add ${rustup_args[@]+"${rustup_args[@]}"} "${all_targets[@]}"
+(cd "$native_dir" && retry cargo fetch --locked)
+
 built_targets=()
 while IFS=$'\t' read -r shard bindings targets_raw; do
   if [[ ${#requested[@]} -gt 0 ]] && ! printf '%s\n' "${requested[@]}" | grep -qx "$shard"; then
@@ -92,8 +115,6 @@ while IFS=$'\t' read -r shard bindings targets_raw; do
     built_targets=()
   fi
 
-  # Bash 3.2 (macOS /bin/bash) treats an empty array as unset under nounset.
-  rustup target add ${rustup_args[@]+"${rustup_args[@]}"} "${targets[@]}"
   for target in "${targets[@]}"; do
     echo "Building $target..."
     (cd "$native_dir" && cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES")
