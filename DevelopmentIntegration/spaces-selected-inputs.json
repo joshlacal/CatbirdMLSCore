@@ -4,8 +4,8 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "80b652c0a455d606b1dc65a3cfef7b5c9d214dd2",
-      "source_jj_commit": "80b652c0a455d606b1dc65a3cfef7b5c9d214dd2"
+      "source_git_head": "6b05234b713c583b7e202c4fc64f68d2bb8de66d",
+      "source_jj_commit": "6b05234b713c583b7e202c4fc64f68d2bb8de66d"
     },
     "Petrel": {
       "path": "Petrel",
@@ -28,17 +28,17 @@
     "catbird-mls": {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "6ccb758d648916bc0061d03765d700678b4c5f60",
-      "source_jj_commit": "6ccb758d648916bc0061d03765d700678b4c5f60"
+      "source_git_head": "1bc11a7c231eb4cfc139a7ee24b2cca59b9d806c",
+      "source_jj_commit": "1bc11a7c231eb4cfc139a7ee24b2cca59b9d806c"
     },
     "labyrinth": {
       "path": "labyrinth",
       "repository": "labyrinth",
-      "source_git_head": "7ad95a9377639fdf16d98b5523077114d1b0b8d3",
-      "source_jj_commit": "7ad95a9377639fdf16d98b5523077114d1b0b8d3"
+      "source_git_head": "b8c2ece066c7867e05cf5b5f832b824002b7843d",
+      "source_jj_commit": "b8c2ece066c7867e05cf5b5f832b824002b7843d"
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.55 Apple framework is built from catbird-mls 6ccb758d and labyrinth 7ad95a93 on all seven architectures, with the same Petrel and PetrelCatbird commits as v1.5.54. It adds the catbird-mls changes from pull requests 104 to 107. The generated Swift bindings are unchanged. It is built with the default version 5 backup writer.",
+  "scope": "The v1.5.57 Apple framework is built from catbird-mls 1bc11a7c and labyrinth b8c2ece0 on all seven architectures, with Petrel bda23aaa and PetrelCatbird 807f3211. The generated Swift bindings add the Circle member list and conversation reset calls. It is built with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
