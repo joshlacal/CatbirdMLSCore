@@ -190,11 +190,14 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     locked { records.keys.filter { $0.space == space && $0.repo == repo && $0.collection == collection }.count }
   }
 
-  /// Sealed message items across `collection` batch records (the server-visible `items` arrays).
-  func archivedItemCount(space: String, repo: String, collection: String) -> Int {
+  /// `messageId` of every sealed item across `collection` batch records (the server-visible
+  /// `items` arrays), sorted and with repeats kept. Control-entry markers have `ctrl-` IDs.
+  func archivedMessageIds(space: String, repo: String, collection: String) -> [String] {
     locked {
       records.filter { $0.key.space == space && $0.key.repo == repo && $0.key.collection == collection }
-        .reduce(0) { $0 + (($1.value.value as? JSON)?["items"] as? [Any] ?? []).count }
+        .flatMap { ($0.value.value as? JSON)?["items"] as? [JSON] ?? [] }
+        .map { $0["messageId"] as? String ?? "" }
+        .sorted()
     }
   }
 

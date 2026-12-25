@@ -673,9 +673,13 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       let pending = try await coordinator2.listPendingLabyrinthQueue(conversationId: conversationId)
       return pending.isEmpty
     }
+    // Batches also carry `I13` control-entry markers (the group creation here); the rest are
+    // the message rows.
+    let burstMessageIds = (0..<12).map { String(format: "8b3e4c5d-6f70-4b81-9c92-d3e4f5a6b8%02d", $0) }
     XCTAssertEqual(
-      network.archivedItemCount(space: convoSpaceURI, repo: aliceDid, collection: batch),
-      13,
+      network.archivedMessageIds(space: convoSpaceURI, repo: aliceDid, collection: batch)
+        .filter { !$0.hasPrefix("ctrl-") },
+      ([coldStartMessageId] + burstMessageIds).sorted(),
       "The cold-start row and all 12 burst rows must each be sealed into the conversation Space exactly once"
     )
 
@@ -880,6 +884,10 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     let bob = try await open(try device(did: bobDid, deviceId: "b0b00005-0000-4000-8000-000000000001", label: "Bob"))
     _ = try await bob.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
     _ = try await createGroup(ep1, title: "Epoch 1", owner: device1, peer: bob, peerDid: bobDid)
+    // Joining queues Bob's first mailbox publication, which reaches `mls-ds` before his PDS. A
+    // sender that reads the two in between fails that drain closed and leaves the row queued for
+    // the next trigger, so finish the publication before asserting on the automatic drain.
+    _ = try await bob.flushLabyrinthQueue()
     _ = try await bob.sendMessage(
       conversationId: ep1,
       messageId: "ad5e6f70-8192-4da3-9eb4-f5a6b7c8d911",
