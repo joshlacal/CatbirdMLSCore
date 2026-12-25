@@ -16,7 +16,7 @@ private final class OfflineCircleTransport: PlatformTransport, @unchecked Sendab
 /// A real, unenrolled `CatbirdMlsClient` in a throwaway storage root. Enough for
 /// the pure Circle operations (key generation, per-post key derivation) and for
 /// input validation; it has no Labyrinth session.
-private func makeUnenrolledClient() throws -> (CatbirdMlsClient, URL) {
+func makeUnenrolledClient() throws -> (CatbirdMlsClient, URL) {
   let root = FileManager.default.temporaryDirectory
     .appendingPathComponent("CatbirdCircleCrypto-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -41,7 +41,7 @@ private func makeUnenrolledClient() throws -> (CatbirdMlsClient, URL) {
   return (client, root)
 }
 
-private func trash(_ root: URL) {
+func trash(_ root: URL) {
   let fm = FileManager.default
   let trashRoot = fm.temporaryDirectory.appendingPathComponent("_trash-CatbirdCircleCrypto", isDirectory: true)
   try? fm.createDirectory(at: trashRoot, withIntermediateDirectories: true)
