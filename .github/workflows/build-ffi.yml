@@ -439,10 +439,12 @@ jobs:
           chmod +x "$dir/sccache"
           "$dir/sccache" --version
           echo "$dir" >> "$GITHUB_PATH"
-          echo "RUSTC_WRAPPER=$dir/sccache" >> "$GITHUB_ENV"
-          echo "SCCACHE_DIR=$HOME/.cache/sccache" >> "$GITHUB_ENV"
-          echo "SCCACHE_CACHE_SIZE=4G" >> "$GITHUB_ENV"
-          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+          {
+            echo "RUSTC_WRAPPER=$dir/sccache"
+            echo "SCCACHE_DIR=$HOME/.cache/sccache"
+            echo "SCCACHE_CACHE_SIZE=4G"
+            echo "CARGO_INCREMENTAL=0"
+          } >> "$GITHUB_ENV"
 
       - name: Restore bounded sccache directory
         id: sccache-cache
