@@ -44,18 +44,14 @@ SHARDS = (
     ('maccatalyst', ('aarch64-apple-ios-macabi', 'x86_64-apple-ios-macabi'), False),
     ('ios-device-macos-x64', ('aarch64-apple-ios', 'x86_64-apple-darwin'), False),
 )
-# The Swift PetrelCatbird package and its native Rust crate must come from one
-# commit. The artifact manifest reads both identities from one checkout, so a
-# split pair used to surface only after the multi-hour native build. Petrel's
-# Swift and Rust revisions may still differ.
+# Each Swift SDK package and its native Rust crate must come from one commit.
+# Downstream verification requires matching Swift and native SDK revisions, so
+# a split pair used to surface only after the multi-hour native build.
 PAIRED_SDK_REFS = {
+    'Petrel': ('PETREL_REF', 'PETREL_RUST_REF'),
     'PetrelCatbird': ('PETREL_CATBIRD_REF', 'PETREL_CATBIRD_RUST_REF'),
 }
 SPACE_PROTOCOL_VERSION = 20261023
-# Releases that must keep writing the binding-aware v4 vault format, so
-# installations still on the v1.5.48 reader can open shared vaults.
-STAGED_WRITER_TAGS = frozenset({'v1.5.49', 'v1.5.50'})
-STAGED_WRITER_FEATURES = ['labyrinth', 'state-v4-compat']
 
 
 def require(condition, message):
@@ -166,18 +162,10 @@ def source_bundle_fingerprint(native):
     return manifest_tools()['source_bundle_fingerprint'](native, (atproto, labyrinth))
 
 
-def check_writer_features(release, features):
-    # Older receipts predate feature selection. Only this rollout requires
-    # the binding-aware v4 writer until every shared-vault reader supports v5.
-    if release in STAGED_WRITER_TAGS:
-        require(features == STAGED_WRITER_FEATURES, f'{release} requires features labyrinth,state-v4-compat')
-
-
-def parse_features(release):
+def parse_features():
     raw = os.environ.get('CATBIRD_MLS_FEATURES', '')
     features = sorted(set(filter(None, re.split(r'[\s,]+', raw))))
     require('labyrinth' in features, 'CATBIRD_MLS_FEATURES must include labyrinth')
-    check_writer_features(release, features)
     return features
 
 
@@ -252,7 +240,6 @@ def preflight(root):
     check_paired_inputs()
     release = os.environ['RELEASE_TAG']
     require(re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', release), 'Use a new versioned release tag')
-    features = parse_features(release) if release in STAGED_WRITER_TAGS else None
     native = native_checkout(root)
     sdk_hashes = native_sdks(native)
     native_refs = {'Petrel-rust': 'PETREL_RUST_REF', 'PetrelCatbird-rust': 'PETREL_CATBIRD_RUST_REF'}
@@ -283,7 +270,6 @@ def preflight(root):
     bundle_fingerprint = source_bundle_fingerprint(native)
     save(support / 'inputs.json', {
         'sources': sources, 'release_tag': release,
-        **({'features': features} if features else {}),
         **({'native_sdk_sources_sha256': sdk_hashes} if sdk_hashes else {}),
         **({'source_fingerprint': bundle_fingerprint} if bundle_fingerprint else {}),
         'committed_swift_sha256': sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift'),
@@ -316,7 +302,7 @@ def package_slice(root, shard, targets, output_dir, with_bindings=False):
     inputs = json.loads((support / 'inputs.json').read_text())
     native = native_checkout(root)
     verify_native_inputs_unchanged(root, inputs, native, require_fingerprint=True)
-    features = parse_features(inputs['release_tag'])
+    features = parse_features()
     build_env = required_build_env()
     target_dir = Path(os.environ.get('CARGO_TARGET_DIR', str(native / 'target'))).resolve()
     out = Path(output_dir)
@@ -374,7 +360,7 @@ def assemble(root, slices_dir):
     inputs = json.loads((support / 'inputs.json').read_text())
     native = native_checkout(root)
     verify_native_inputs_unchanged(root, inputs, native, require_fingerprint=True)
-    expected_features = parse_features(inputs['release_tag'])
+    expected_features = parse_features()
     expected_build_env = required_build_env()
     expected_toolchain = native_toolchain()
     expected_run = workflow_run_identity()
@@ -500,7 +486,6 @@ def verify(root):
     require(sha(binding) == inputs['committed_swift_sha256'], 'Generated Swift differs from committed paired bindings')
     require(sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift') == inputs['committed_swift_sha256'], 'Committed Swift was replaced')
     framework = root / 'Sources/CatbirdMLSFFI.xcframework'
-    check_writer_features(inputs['release_tag'], inputs.get('features'))
     if 'features' in inputs:
         marker = json.loads((framework / 'labyrinth-space-protocol.json').read_text())
         require(marker.get('features') == inputs['features'], 'Assembled framework features differ from preflight')
