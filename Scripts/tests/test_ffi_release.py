@@ -591,6 +591,34 @@ echo "cargo $1" >> "{log}"
         self.assertLess(preflight_job.index('ffi-release.py check-paired-inputs'),
                         preflight_job.index('repository: joshlacal/catbird-mls'))
 
+    def test_build_ffi_assemble_has_bounded_sccache_and_swiftpm_caches_without_fixture_flags(self):
+        text = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()
+        # Production and published XCFrameworks must never enable fixture-only paths.
+        self.assertNotIn('fixture-public-reads', text)
+        self.assertNotIn('catbird_mls_xctest_fixture', text)
+        assemble_section = text.split('\n  assemble:\n', 1)[1]
+        self.assertIn('path: PetrelCatbird/.build', assemble_section)
+        self.assertIn('path: CatbirdMLSCore/.build', assemble_section)
+        self.assertIn('SCCACHE_SHA256:', assemble_section)
+        self.assertIn('SCCACHE_CACHE_SIZE=', assemble_section)
+        self.assertIn('RUSTC_WRAPPER=', assemble_section)
+        self.assertIn('path: ~/.cache/sccache', assemble_section)
+        self.assertIn('actions/cache/restore@', assemble_section)
+        self.assertIn('actions/cache/save@', assemble_section)
+
+    def test_nightly_workflow_splits_cache_restore_save_and_guards_fixture_patches(self):
+        text = (Path(__file__).parents[2] / '.github/workflows/nightly-local-ffi.yml').read_text()
+        self.assertNotIn('uses: actions/cache@', text)
+        self.assertEqual(text.count('uses: actions/cache/restore@'), 2)
+        self.assertEqual(text.count('uses: actions/cache/save@'), 2)
+        self.assertIn("if: always() && !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' && steps.build-rust.outcome == 'success'", text)
+        self.assertIn("if: always() && !cancelled() && steps.swiftpm-cache.outputs.cache-hit != 'true' && steps.swift-tests.outcome != 'skipped'", text)
+        # Both fixture patches must remain guarded by source checks so they auto-skip when upstream pins include them.
+        self.assertIn("if ! grep -q '^fixture-public-reads' Cargo.toml; then", text)
+        self.assertIn('nightly-fixture-public-reads.patch', text)
+        self.assertIn("if grep -q 'fixture.is_some() || cfg!(test)' src/client/public_read.rs; then", text)
+        self.assertIn('nightly-fixture-public-reads-batch.patch', text)
+
 
 if __name__ == '__main__':
     unittest.main()

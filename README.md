@@ -70,6 +70,8 @@ See [Build and verify local artifacts](DevelopmentIntegration/README.md) for man
 ~/.cargo/bin/ctl run --slot xcode -- DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration
 ```
 
+Pull-request CI runs `Scripts/ci-swift-test.sh` against the published release XCFramework (skipping `CatbirdMLSGolden50Tests`, Circle story round trips, and the 19 synthetic `did:plc` fixture tests). Daily automated CI coverage of all 19 fixture tests and Circle story round trips is owned by `.github/workflows/nightly-local-ffi.yml`; `DevelopmentIntegration/run-native-archive-tests.sh` is the local Apple Silicon developer workflow for running the archive fixture suite against a non-distributable debug fixture archive (see [Native archive fixture suite on macOS](DevelopmentIntegration/README.md#native-archive-fixture-suite-on-macos)).
+
 ## License
 
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE).
