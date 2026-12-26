@@ -114,6 +114,7 @@ public struct MLSChatIncompleteDeviceListing: Error, Sendable, Equatable {
 public actor MLSChatCapabilityResolver {
   public static let defaultTTL: TimeInterval = 120
   public static let defaultUnknownTTL: TimeInterval = 20
+  public static let defaultMaxConcurrentLookups: Int = 6
 
   public static let shared = MLSChatCapabilityResolver(source: MLSPublicChatCapabilitySource())
 
@@ -153,16 +154,8 @@ public actor MLSChatCapabilityResolver {
   ) async -> MLSChatCapabilityInfo {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines)
     if !forceRefresh {
-      if let entry = cache[key] {
-        let entryTTL: TimeInterval
-        if case .unknown = entry.info.capability {
-          entryTTL = unknownTTL
-        } else {
-          entryTTL = ttl
-        }
-        if now().timeIntervalSince(entry.storedAt) < entryTTL {
-          return entry.info
-        }
+      if let cached = freshCachedInfo(forNormalizedKey: key) {
+        return cached
       }
       if let active = inFlight[key] {
         return await active.task.value
@@ -195,28 +188,16 @@ public actor MLSChatCapabilityResolver {
     return result
   }
 
-  /// Capabilities and parsed `allowIncoming` policies for several accounts, read a few at a time.
-  public func capabilityInfos(
-    for dids: [String], forceRefresh: Bool = false
-  ) async -> [String: MLSChatCapabilityInfo] {
-    var results: [String: MLSChatCapabilityInfo] = [:]
-    let unique = Array(Set(dids))
-    var index = 0
-    while index < unique.count {
-      let batch = unique[index..<min(index + 6, unique.count)]
-      index += batch.count
-      await withTaskGroup(of: (String, MLSChatCapabilityInfo).self) { group in
-        for did in batch {
-          group.addTask {
-            (did, await self.capabilityInfo(for: did, forceRefresh: forceRefresh))
-          }
-        }
-        for await (did, info) in group {
-          results[did] = info
-        }
-      }
+  func freshCachedInfo(forNormalizedKey key: String) -> MLSChatCapabilityInfo? {
+    guard let entry = cache[key] else { return nil }
+    let entryTTL: TimeInterval
+    if case .unknown = entry.info.capability {
+      entryTTL = unknownTTL
+    } else {
+      entryTTL = ttl
     }
-    return results
+    guard now().timeIntervalSince(entry.storedAt) < entryTTL else { return nil }
+    return entry.info
   }
 
   /// The capability of `did`. `forceRefresh` reads again even if a fresh answer is cached.
