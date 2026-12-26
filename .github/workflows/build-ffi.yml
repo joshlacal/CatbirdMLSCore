@@ -136,6 +136,20 @@ jobs:
           path: native-inputs/PetrelCatbird
           persist-credentials: false
 
+      - name: Audit native Rust lockfile with cargo-audit
+        env:
+          CARGO_AUDIT_VERSION: "0.23.0"
+          CARGO_AUDIT_SHA256: "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/cargo-audit-$CARGO_AUDIT_VERSION"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/cargo-audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz"
+          echo "$CARGO_AUDIT_SHA256  $dir/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$dir/cargo-audit.tgz" -C "$dir" --strip-components=1
+          "$dir/cargo-audit" audit -f native-inputs/catbird-mls/Cargo.lock
+
       - name: Install pinned Rust toolchain for Cargo metadata
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 

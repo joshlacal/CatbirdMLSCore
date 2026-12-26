@@ -1,8 +1,8 @@
 name: Dependency Security
 
-# Scans every committed SwiftPM Package.resolved lockfile with osv-scanner on
-# Linux (ubuntu-24.04), uploads SARIF results to GitHub Code Scanning, and fails
-# the check on high or critical advisories.
+# Scans every committed SwiftPM Package.resolved lockfile and the pinned native
+# catbird-mls Cargo.lock with osv-scanner on Linux (ubuntu-24.04), uploads SARIF
+# results to GitHub Code Scanning, and fails the check on high or critical advisories.
 
 on:
   pull_request:
@@ -45,22 +45,48 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read pinned native catbird-mls commit
+        id: pins
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          data = json.loads(Path("Scripts/ffi-release-inputs.json").read_text(encoding="utf-8"))
+          sha = data["sources"]["catbird-mls"]
+          if not re.fullmatch(r"[0-9a-f]{40}", sha):
+              raise SystemExit(f"Invalid 40-char SHA for catbird-mls: {sha!r}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"catbird_mls_ref={sha}\n")
+          print(f"Pinned catbird-mls commit: {sha}")
+
+      - name: Checkout pinned native catbird-mls
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: joshlacal/catbird-mls
+          ref: ${{ steps.pins.outputs.catbird_mls_ref }}
+          path: native-inputs/catbird-mls
+          persist-credentials: false
+
       - name: Install verified osv-scanner
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/osv-scanner" \
             "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
           "$RUNNER_TEMP/osv-scanner" --version
 
-      - name: Scan committed Package.resolved files
+      - name: Scan committed Package.resolved files and native Cargo.lock
         id: scan
         run: |
           set -euo pipefail
           mapfile -d '' lockfiles < <(
             find . -name 'Package.resolved' \
               -not -path './.git/*' \
+              -not -path './native-inputs/*' \
               -not -path '*/.build/*' \
               -not -path '*/DerivedData/*' \
               -not -path '*/SourcePackages/*' \
@@ -71,13 +97,21 @@ jobs:
             exit 1
           fi
 
+          native_cargo_lock="native-inputs/catbird-mls/Cargo.lock"
+          if [[ ! -f "$native_cargo_lock" ]]; then
+            echo "::error::Pinned native Cargo.lock missing at ${native_cargo_lock}." >&2
+            exit 1
+          fi
+
           args=()
-          echo "Scanning ${#lockfiles[@]} Package.resolved file(s):"
+          echo "Scanning ${#lockfiles[@]} Package.resolved file(s) and native Cargo.lock:"
           for lf in "${lockfiles[@]}"; do
             rel="${lf#./}"
             echo "  - $rel"
             args+=("--lockfile=$rel")
           done
+          echo "  - $native_cargo_lock"
+          args+=("--lockfile=$native_cargo_lock")
 
           set +e
           "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \

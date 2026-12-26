@@ -161,6 +161,20 @@ jobs:
             ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-
             ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-macos-host-bindings-
 
+      - name: Audit native Rust lockfile with cargo-audit
+        env:
+          CARGO_AUDIT_VERSION: "0.23.0"
+          CARGO_AUDIT_SHA256: "84101204e5b8013c9a8d7251766aebdef3e7fa1a3ef040cde44d65b48b8c4056"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/cargo-audit-$CARGO_AUDIT_VERSION"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/cargo-audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/cargo-audit-aarch64-apple-darwin-v${CARGO_AUDIT_VERSION}.tgz"
+          echo "$CARGO_AUDIT_SHA256  $dir/cargo-audit.tgz" | shasum -a 256 -c -
+          tar -xzf "$dir/cargo-audit.tgz" -C "$dir" --strip-components=1
+          "$dir/cargo-audit" audit -f native-inputs/catbird-mls/Cargo.lock
+
       - name: Enable fixture public reads in the pinned native source
         working-directory: native-inputs/catbird-mls
         run: |
