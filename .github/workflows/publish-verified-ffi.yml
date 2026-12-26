@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       release_tag: ${{ steps.stage.outputs.release_tag }}
     env:
@@ -56,14 +57,31 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify origin/main ancestry for final and source commits
+      - name: Verify open same-repository release PR and commit lineage
         run: |
           set -euo pipefail
+          mkdir -p .build/ffi-artifact-work
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" \
+            | jq 'add // []' > .build/ffi-artifact-work/open-release-prs.json
+          jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg sha "$FINAL_COMMIT_SHA" \
+            '
+              [ .[] | select(
+                .state == "open"
+                and .base.ref == "main"
+                and .base.repo.full_name == $repo
+                and (.head.repo != null)
+                and .head.repo.full_name == $repo
+                and .head.ref != "main"
+                and .head.sha == $sha
+              ) ] | length >= 1
+            ' .build/ffi-artifact-work/open-release-prs.json > /dev/null
           git -C target show-ref --verify --quiet refs/remotes/origin/main
-          git -C target merge-base --is-ancestor "$FINAL_COMMIT_SHA" refs/remotes/origin/main
+          git -C target merge-base "$FINAL_COMMIT_SHA" refs/remotes/origin/main > /dev/null
           source_sha="$(jq -er '.sources.CatbirdMLSCore' target/Scripts/ffi-release-inputs.json)"
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
-          git -C target merge-base --is-ancestor "$source_sha" refs/remotes/origin/main
+          git -C target merge-base --is-ancestor "$source_sha" "$FINAL_COMMIT_SHA"
       - name: Retrieve and verify immutable build artifact
         run: |
           set -euo pipefail

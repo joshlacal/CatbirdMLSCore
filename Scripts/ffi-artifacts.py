@@ -127,26 +127,53 @@ def verify(expected, run, artifact, workspace):
     return receipt
 
 
-def require_main_ancestry(root, *labeled_commits):
+def require_release_pr_and_lineage(root, final_sha, source_sha, open_prs, repository='joshlacal/CatbirdMLSCore'):
+    ffi.require(re.fullmatch(r'[0-9a-f]{40}', final_sha), 'Final commit must be immutable')
+    ffi.require(re.fullmatch(r'[0-9a-f]{40}', source_sha), 'Source commit must be immutable')
+    ffi.require(isinstance(open_prs, list), 'Open release PR metadata must be a list')
+    matching_prs = []
+    for pr in open_prs:
+        if not isinstance(pr, dict) or pr.get('state') != 'open':
+            continue
+        base = pr.get('base') if isinstance(pr.get('base'), dict) else {}
+        head = pr.get('head') if isinstance(pr.get('head'), dict) else {}
+        base_repo = base.get('repo') if isinstance(base.get('repo'), dict) else {}
+        head_repo = head.get('repo') if isinstance(head.get('repo'), dict) else {}
+        if (
+            base.get('ref') == 'main'
+            and base_repo.get('full_name') == repository
+            and head_repo.get('full_name') == repository
+            and isinstance(head.get('ref'), str)
+            and head['ref']
+            and head['ref'] != 'main'
+            and head.get('sha') == final_sha
+        ):
+            matching_prs.append(pr)
+    ffi.require(
+        len(matching_prs) >= 1,
+        f'Final commit {final_sha} is not the head of an open same-repository PR based on main',
+    )
     try:
         ffi.run('git', 'show-ref', '--verify', '--quiet', 'refs/remotes/origin/main', cwd=root)
     except subprocess.CalledProcessError as exc:
-        raise ValueError('Missing refs/remotes/origin/main for ancestry verification') from exc
-    for label, commit_sha in labeled_commits:
-        ffi.require(re.fullmatch(r'[0-9a-f]{40}', commit_sha), f'{label} commit must be immutable')
-        try:
-            ffi.run('git', 'merge-base', '--is-ancestor', commit_sha, 'refs/remotes/origin/main', cwd=root)
-        except subprocess.CalledProcessError as exc:
-            raise ValueError(f'{label} commit {commit_sha} is not an ancestor of origin/main') from exc
+        raise ValueError('Missing refs/remotes/origin/main for release lineage verification') from exc
+    try:
+        ffi.run('git', 'merge-base', final_sha, 'refs/remotes/origin/main', cwd=root)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f'Final commit {final_sha} does not share history with origin/main') from exc
+    try:
+        ffi.run('git', 'merge-base', '--is-ancestor', source_sha, final_sha, cwd=root)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f'Source commit {source_sha} is not an ancestor of final commit {final_sha}') from exc
 
 
-def publication(root, expected, receipt, final_sha, tag):
+def publication(root, expected, receipt, final_sha, tag, open_prs, repository='joshlacal/CatbirdMLSCore'):
     ffi.check_writer_features(expected['release_tag'], receipt.get('features'))
     ffi.require(re.fullmatch(r'[0-9a-f]{40}', final_sha), 'Final commit must be immutable')
     ffi.require(tag['object']['type'] == 'commit' and tag['object']['sha'] == final_sha, 'Existing release tag does not name final commit')
     ffi.require(tag['ref'] == 'refs/tags/' + expected['release_tag'], 'Unexpected release tag')
     ffi.require(ffi.run('git', 'rev-parse', 'HEAD', cwd=root) == final_sha, 'Final checkout mismatch')
-    require_main_ancestry(root, ('Final', final_sha), ('Source', expected['sources']['CatbirdMLSCore']))
+    require_release_pr_and_lineage(root, final_sha, expected['sources']['CatbirdMLSCore'], open_prs, repository=repository)
     # The final package commit may update release metadata and dependency pins,
     # but the source and tests must remain exactly those compiled by the source run.
     ffi.run('git', 'diff', '--exit-code', expected['sources']['CatbirdMLSCore'], final_sha, '--', 'Sources', 'Tests', cwd=root)
@@ -198,7 +225,15 @@ def main(argv=None):
             ffi.require(str(receipt['artifact_id']) == os.environ['EXPECTED_ARTIFACT_ID'], 'Publication artifact ID mismatch')
             ffi.require(receipt['archive_sha256'] == os.environ['EXPECTED_ARCHIVE_SHA256'], 'Publication archive checksum mismatch')
     else:
-        publication(target_root, expected, load(workspace / 'metadata/handoff-receipt.json'), os.environ['FINAL_COMMIT_SHA'], load(workspace / 'release-tag.json'))
+        publication(
+            target_root,
+            expected,
+            load(workspace / 'metadata/handoff-receipt.json'),
+            os.environ['FINAL_COMMIT_SHA'],
+            load(workspace / 'release-tag.json'),
+            load(workspace / 'open-release-prs.json'),
+            repository=os.environ.get('GITHUB_REPOSITORY', 'joshlacal/CatbirdMLSCore'),
+        )
 
 
 if __name__ == '__main__':
