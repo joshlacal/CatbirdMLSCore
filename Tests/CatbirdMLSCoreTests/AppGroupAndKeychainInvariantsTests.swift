@@ -1,5 +1,6 @@
 import CatbirdMLS
 @testable import CatbirdMLSCore
+import CatbirdMLSTestSupport
 import Darwin
 import Foundation
 import os
