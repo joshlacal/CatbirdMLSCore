@@ -334,7 +334,7 @@ class ResolutionGuardTests(unittest.TestCase):
             root = Path(directory)
             framework = root / "CatbirdMLSFFI.xcframework"
             framework.mkdir()
-            manifest = root / "apple-artifact-manifest.json"
+            manifest = root / "spaces-apple-artifact-manifest.json"
 
             with self.assertRaisesRegex(RuntimeError, "identity manifest is absent"):
                 self.verifier.verify_local_ffi_manifest(framework, manifest)
