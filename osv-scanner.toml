@@ -1,0 +1,14 @@
+# OSV Scanner configuration for CatbirdMLSCore.
+# Documented, time-bounded waivers for pre-existing advisories in the pinned
+# native catbird-mls Cargo.lock (Scripts/ffi-release-inputs.json) that cannot
+# be remediated without updating joshlacal/catbird-mls and cutting a new FFI release.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0340"
+effectiveUntil = 2027-03-31
+reason = "Transitive quinn-proto@0.11.15 via reqwest@0.12.28 (optional http3/quinn feature disabled in catbird-mls Cargo.toml) in pinned native catbird-mls@e46cf2059ee7e180d77f8b22dfe054e88df57f09 Cargo.lock (v1.5.60); pending upstream catbird-mls Cargo.lock refresh and FFI release."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0341"
+effectiveUntil = 2027-03-31
+reason = "Transitive quinn-proto@0.11.15 via reqwest@0.12.28 (optional http3/quinn feature disabled in catbird-mls Cargo.toml) in pinned native catbird-mls@e46cf2059ee7e180d77f8b22dfe054e88df57f09 Cargo.lock (v1.5.60); pending upstream catbird-mls Cargo.lock refresh and FFI release."

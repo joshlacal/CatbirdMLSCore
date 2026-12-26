@@ -10,6 +10,7 @@ on:
       - 'Package.swift'
       - 'Package.resolved'
       - 'Scripts/ffi-release-inputs.json'
+      - 'osv-scanner.toml'
       - '.github/workflows/dependency-security.yml'
   push:
     branches: [main, staging]
@@ -17,6 +18,7 @@ on:
       - 'Package.swift'
       - 'Package.resolved'
       - 'Scripts/ffi-release-inputs.json'
+      - 'osv-scanner.toml'
       - '.github/workflows/dependency-security.yml'
   schedule:
     - cron: "15 7 * * *"
@@ -114,10 +116,10 @@ jobs:
           args+=("--lockfile=$native_cargo_lock")
 
           set +e
-          "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
+          "$RUNNER_TEMP/osv-scanner" scan source --config=osv-scanner.toml "${args[@]}" \
             --format=sarif --output-file="$RUNNER_TEMP/osv-results.sarif"
           sarif_status=$?
-          "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
+          "$RUNNER_TEMP/osv-scanner" scan source --config=osv-scanner.toml "${args[@]}" \
             --all-packages --format=json --output-file="$RUNNER_TEMP/osv-results.json"
           json_status=$?
           set -e
