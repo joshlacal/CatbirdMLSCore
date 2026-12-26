@@ -246,7 +246,7 @@ jobs:
 
       - name: Select the Xcode toolchain required by the Swift packages
         run: |
-          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
           xcodebuild -version
           swift --version
 
@@ -271,9 +271,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             native-inputs/catbird-mls/target
-          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          key: ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-${{ matrix.shard }}-
 
       - name: Build and package this shard
         working-directory: CatbirdMLSCore
@@ -371,7 +371,7 @@ jobs:
 
       - name: Select the Xcode toolchain required by the Swift packages
         run: |
-          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
           xcodebuild -version
           swift --version
 
@@ -409,9 +409,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             ~/.cargo/git/db
-          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-registry-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          key: ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-registry-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-registry-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-registry-
 
       - name: Build and package every slice on this runner
         if: inputs.runner_mode != 'matrix'
