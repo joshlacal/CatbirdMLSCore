@@ -4,7 +4,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -146,17 +149,128 @@ class ArtifactGuards(unittest.TestCase):
         self.expected.update(generated_swift_sha256=receipt['metadata_files_sha256']['CatbirdMLS.swift'], archive_sha256=receipt['archive_sha256'])
         final = 'a' * 40
         tag = {'ref': 'refs/tags/v1.5.18', 'object': {'type': 'commit', 'sha': final}}
-        with patch.object(a.ffi, 'run', side_effect=[final, '']):
+        git_ok = [final, '', '', '', '']
+        with patch.object(a.ffi, 'run', side_effect=git_ok):
             a.publication(root, self.expected, receipt, final, tag)
         checksum.write_text('0' * 64 + '  CatbirdMLSFFI.xcframework.zip\n')
-        with patch.object(a.ffi, 'run', side_effect=[final, '']), self.assertRaisesRegex(ValueError, 'Final archive checksum file'):
+        with patch.object(a.ffi, 'run', side_effect=git_ok), self.assertRaisesRegex(ValueError, 'Final archive checksum file'):
             a.publication(root, self.expected, receipt, final, tag)
         checksum.write_bytes(verified_checksum)
         with self.assertRaisesRegex(ValueError, 'does not name final commit'):
             a.publication(root, self.expected, receipt, final, {**tag, 'object': {'type': 'commit', 'sha': 'b' * 40}})
         (root / 'Package.swift').write_text(manifest.replace(receipt['archive_sha256'], 'e' * 64))
-        with patch.object(a.ffi, 'run', side_effect=[final, '']), self.assertRaisesRegex(ValueError, 'public binary target'):
+        with patch.object(a.ffi, 'run', side_effect=git_ok), self.assertRaisesRegex(ValueError, 'public binary target'):
             a.publication(root, self.expected, receipt, final, tag)
+
+    def _git(self, repo, *args):
+        env = {
+            **os.environ,
+            'GIT_AUTHOR_NAME': 'Test',
+            'GIT_AUTHOR_EMAIL': 'test@example.com',
+            'GIT_COMMITTER_NAME': 'Test',
+            'GIT_COMMITTER_EMAIL': 'test@example.com',
+        }
+        return subprocess.check_output(('git', *args), cwd=repo, env=env, text=True).strip()
+
+    def _init_release_repo(self, repo, receipt):
+        repo.mkdir(parents=True)
+        self._git(repo, 'init', '-b', 'main')
+        binding = repo / 'Sources/CatbirdMLS/CatbirdMLS.swift'
+        binding.parent.mkdir(parents=True)
+        binding.write_bytes(b'Swift fixture')
+        tests_file = repo / 'Tests/Placeholder.swift'
+        tests_file.parent.mkdir(parents=True)
+        tests_file.write_text('// test\n')
+        self._git(repo, 'add', '.')
+        self._git(repo, 'commit', '-m', 'source commit')
+        source_sha = self._git(repo, 'rev-parse', 'HEAD')
+
+        manifest = '\n'.join([
+            f'.package(url: "https://github.com/joshlacal/{name}.git", revision: "{self.expected["sources"][name]}")'
+            for name in ('Petrel', 'PetrelCatbird')
+        ])
+        manifest += (
+            '\n.binaryTarget(name: "CatbirdMLSFFI", '
+            'url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.18/CatbirdMLSFFI.xcframework.zip", '
+            f'checksum: "{receipt["archive_sha256"]}")\n'
+        )
+        (repo / 'Package.swift').write_text(manifest)
+        (repo / 'CatbirdMLSFFI.xcframework.zip.sha256').write_bytes(
+            (self.workspace / 'metadata/CatbirdMLSFFI.xcframework.zip.sha256').read_bytes()
+        )
+        self._git(repo, 'add', '.')
+        self._git(repo, 'commit', '-m', 'final release commit')
+        final_sha = self._git(repo, 'rev-parse', 'HEAD')
+        self._git(repo, 'update-ref', 'refs/remotes/origin/main', final_sha)
+        return source_sha, final_sha
+
+    def test_publication_rejects_non_ancestor_commits_and_missing_origin_main(self):
+        self.build_fixture()
+        receipt = self.verify()
+        repo = self.workspace / 'release-repo'
+        source_sha, final_sha = self._init_release_repo(repo, receipt)
+        expected = copy.deepcopy(self.expected)
+        expected['sources']['CatbirdMLSCore'] = source_sha
+        expected.update(
+            generated_swift_sha256=receipt['metadata_files_sha256']['CatbirdMLS.swift'],
+            archive_sha256=receipt['archive_sha256'],
+        )
+        tag = {'ref': 'refs/tags/v1.5.18', 'object': {'type': 'commit', 'sha': final_sha}}
+
+        # Valid ancestor commits on origin/main pass.
+        a.publication(repo, expected, receipt, final_sha, tag)
+
+        # Off-main final commit is rejected.
+        self._git(repo, 'checkout', '-b', 'untrusted-branch', final_sha)
+        (repo / 'Package.swift').write_text((repo / 'Package.swift').read_text() + '// off-main\n')
+        self._git(repo, 'add', 'Package.swift')
+        self._git(repo, 'commit', '-m', 'off-main final commit')
+        off_main_sha = self._git(repo, 'rev-parse', 'HEAD')
+        off_main_tag = {'ref': 'refs/tags/v1.5.18', 'object': {'type': 'commit', 'sha': off_main_sha}}
+        with self.assertRaisesRegex(ValueError, 'Final commit .* is not an ancestor of origin/main'):
+            a.publication(repo, expected, receipt, off_main_sha, off_main_tag)
+
+        # Off-main source commit is rejected even if final_sha is on origin/main.
+        self._git(repo, 'checkout', 'main')
+        expected_bad_source = copy.deepcopy(expected)
+        expected_bad_source['sources']['CatbirdMLSCore'] = off_main_sha
+        with self.assertRaisesRegex(ValueError, 'Source commit .* is not an ancestor of origin/main'):
+            a.publication(repo, expected_bad_source, receipt, final_sha, tag)
+
+        # Missing refs/remotes/origin/main is rejected.
+        self._git(repo, 'update-ref', '-d', 'refs/remotes/origin/main')
+        with self.assertRaisesRegex(ValueError, 'Missing refs/remotes/origin/main'):
+            a.publication(repo, expected, receipt, final_sha, tag)
+
+    def test_target_root_isolation_does_not_load_code_from_target(self):
+        self.build_fixture()
+        target_root = self.workspace / 'target-checkout'
+        (target_root / 'Scripts').mkdir(parents=True)
+        (target_root / 'Scripts/ffi-release-inputs.json').write_text(json.dumps(self.expected))
+        sentinel = self.workspace / 'poisoned.txt'
+        (target_root / 'Scripts/ffi-release.py').write_text(
+            f'from pathlib import Path\nPath({str(sentinel)!r}).write_text("pwned")\nraise RuntimeError("should never execute")\n'
+        )
+        work = self.workspace / 'work'
+        work.mkdir()
+        (work / 'source-run.json').write_text(json.dumps(self.run))
+        (work / 'source-artifacts.json').write_text(json.dumps({'artifacts': [self.artifact]}))
+        (work / 'build-artifact.zip').write_bytes((self.workspace / 'build-artifact.zip').read_bytes())
+
+        script_path = Path(__file__).parents[1] / 'ffi-artifacts.py'
+        selected = subprocess.check_output(
+            [sys.executable, str(script_path), 'select', '--target-root', str(target_root), '--workspace', str(work)],
+            text=True,
+        ).strip()
+        self.assertEqual(selected, '456')
+        self.assertFalse(sentinel.exists())
+
+        subprocess.check_call(
+            [sys.executable, str(script_path), 'verify', '--target-root', str(target_root), '--workspace', str(work)],
+            stdout=subprocess.DEVNULL,
+        )
+        self.assertFalse(sentinel.exists())
+        self.assertTrue((work / 'metadata/handoff-receipt.json').is_file())
 
 
 if __name__ == '__main__':

@@ -10,11 +10,13 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('ffi_release', ROOT / 'Scripts/ffi-release.py')
 ffi = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = ffi
 spec.loader.exec_module(ffi)
 
 
@@ -125,12 +127,26 @@ def verify(expected, run, artifact, workspace):
     return receipt
 
 
+def require_main_ancestry(root, *labeled_commits):
+    try:
+        ffi.run('git', 'show-ref', '--verify', '--quiet', 'refs/remotes/origin/main', cwd=root)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError('Missing refs/remotes/origin/main for ancestry verification') from exc
+    for label, commit_sha in labeled_commits:
+        ffi.require(re.fullmatch(r'[0-9a-f]{40}', commit_sha), f'{label} commit must be immutable')
+        try:
+            ffi.run('git', 'merge-base', '--is-ancestor', commit_sha, 'refs/remotes/origin/main', cwd=root)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f'{label} commit {commit_sha} is not an ancestor of origin/main') from exc
+
+
 def publication(root, expected, receipt, final_sha, tag):
     ffi.check_writer_features(expected['release_tag'], receipt.get('features'))
     ffi.require(re.fullmatch(r'[0-9a-f]{40}', final_sha), 'Final commit must be immutable')
     ffi.require(tag['object']['type'] == 'commit' and tag['object']['sha'] == final_sha, 'Existing release tag does not name final commit')
     ffi.require(tag['ref'] == 'refs/tags/' + expected['release_tag'], 'Unexpected release tag')
     ffi.require(ffi.run('git', 'rev-parse', 'HEAD', cwd=root) == final_sha, 'Final checkout mismatch')
+    require_main_ancestry(root, ('Final', final_sha), ('Source', expected['sources']['CatbirdMLSCore']))
     # The final package commit may update release metadata and dependency pins,
     # but the source and tests must remain exactly those compiled by the source run.
     ffi.run('git', 'diff', '--exit-code', expected['sources']['CatbirdMLSCore'], final_sha, '--', 'Sources', 'Tests', cwd=root)
@@ -149,12 +165,29 @@ def publication(root, expected, receipt, final_sha, tag):
     ffi.require(expected['archive_sha256'] == receipt['archive_sha256'], 'Published archive selection digest mismatch')
 
 
-if __name__ == '__main__':
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phase', choices=('select', 'verify', 'publication'))
-    args = parser.parse_args()
-    expected = load(ROOT / 'Scripts/ffi-release-inputs.json')
-    workspace = ROOT / '.build/ffi-artifact-work'
+    parser.add_argument(
+        '--target-root',
+        type=Path,
+        default=ROOT,
+        help='Target checkout root to inspect without loading code from it',
+    )
+    parser.add_argument(
+        '--workspace',
+        type=Path,
+        default=None,
+        help='Artifact working directory (defaults to <script-root>/.build/ffi-artifact-work)',
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    target_root = args.target_root.resolve()
+    workspace = args.workspace.resolve() if args.workspace is not None else (ROOT / '.build/ffi-artifact-work')
+    expected = load(target_root / 'Scripts/ffi-release-inputs.json')
     run = load(workspace / 'source-run.json')
     artifact = checked_run(expected, run, load(workspace / 'source-artifacts.json'))
     if args.phase == 'select':
@@ -165,4 +198,8 @@ if __name__ == '__main__':
             ffi.require(str(receipt['artifact_id']) == os.environ['EXPECTED_ARTIFACT_ID'], 'Publication artifact ID mismatch')
             ffi.require(receipt['archive_sha256'] == os.environ['EXPECTED_ARCHIVE_SHA256'], 'Publication archive checksum mismatch')
     else:
-        publication(ROOT, expected, load(workspace / 'metadata/handoff-receipt.json'), os.environ['FINAL_COMMIT_SHA'], load(workspace / 'release-tag.json'))
+        publication(target_root, expected, load(workspace / 'metadata/handoff-receipt.json'), os.environ['FINAL_COMMIT_SHA'], load(workspace / 'release-tag.json'))
+
+
+if __name__ == '__main__':
+    main()
