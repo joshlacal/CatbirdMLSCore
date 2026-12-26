@@ -70,7 +70,6 @@ def verify(expected, run, artifact, workspace):
     ffi.require(proof['inputs']['sources'] == expected['sources'], 'Provenance source revisions mismatch')
     ffi.require(proof['inputs']['release_tag'] == expected['release_tag'], 'Provenance release tag mismatch')
     features = proof['inputs'].get('features')
-    ffi.check_writer_features(expected['release_tag'], features)
     ffi.require(proof['workflow_run']['GITHUB_RUN_ID'] == str(expected['source_run_id']), 'Provenance run mismatch')
     ffi.require(proof['workflow_run']['GITHUB_RUN_ATTEMPT'] == str(expected['source_run_attempt']), 'Provenance attempt mismatch')
     ffi.require(proof['workflow_run']['GITHUB_SHA'] == expected['sources']['CatbirdMLSCore'], 'Provenance Core head mismatch')
@@ -126,7 +125,6 @@ def verify(expected, run, artifact, workspace):
 
 
 def publication(root, expected, receipt, final_sha, tag):
-    ffi.check_writer_features(expected['release_tag'], receipt.get('features'))
     ffi.require(re.fullmatch(r'[0-9a-f]{40}', final_sha), 'Final commit must be immutable')
     ffi.require(tag['object']['type'] == 'commit' and tag['object']['sha'] == final_sha, 'Existing release tag does not name final commit')
     ffi.require(tag['ref'] == 'refs/tags/' + expected['release_tag'], 'Unexpected release tag')

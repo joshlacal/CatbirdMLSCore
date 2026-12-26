@@ -61,10 +61,7 @@ export OPUS_NO_PKG_CONFIG=1
 export RUSTUP_TOOLCHAIN=1.97.1
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
 export CARGO_NET_RETRY=10
-case "$release_tag" in
-  v1.5.49|v1.5.50) export CATBIRD_MLS_FEATURES=labyrinth,state-v4-compat ;;
-  *) export CATBIRD_MLS_FEATURES=labyrinth ;;
-esac
+export CATBIRD_MLS_FEATURES=labyrinth
 export RELEASE_TAG="$release_tag"
 export CATBIRD_MLS_REF="$mls_ref" CATBIRD_ATPROTO_REF="$atproto_ref" LABYRINTH_REF="$labyrinth_ref"
 export PETREL_REF="$petrel_ref" PETREL_CATBIRD_REF="$petrel_catbird_ref"
@@ -74,7 +71,7 @@ export CATBIRD_MLS_NATIVE_DIR=../native-inputs/catbird-mls
 GITHUB_RUN_ID="local-$(date -u +%Y%m%dT%H%M%SZ)"
 export GITHUB_SHA="$core_ref" GITHUB_RUN_ID GITHUB_RUN_ATTEMPT=1
 
-# Refuse a split PetrelCatbird pair before fetching anything.
+# Refuse split Swift and native SDK pairs before fetching anything.
 python3 "$script_dir/ffi-release.py" check-paired-inputs
 
 # Use the pinned toolchain even when ~/.cargo/bin holds plain symlinks rather than rustup proxies.
