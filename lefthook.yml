@@ -1,0 +1,33 @@
+# Local Git hooks for CatbirdMLSCore (https://github.com/evilmartians/lefthook)
+#
+# Install once:
+#   brew install lefthook swiftlint swiftformat
+#   lefthook install
+#
+# Note for Jujutsu (jj) users: jj does not invoke git hooks automatically.
+# Run `lefthook run pre-commit` and `lefthook run pre-push` manually before pushing or opening a PR.
+
+pre-commit:
+  parallel: true
+  commands:
+    swiftlint:
+      glob: "{Sources,Tests}/**/*.swift"
+      exclude: "(^|/)(\\.build|_trash)/|^Sources/CatbirdMLS/"
+      run: |
+        if ! command -v swiftlint >/dev/null 2>&1; then
+          echo "ERROR: swiftlint not found. Install with: brew install swiftlint" >&2
+          exit 1
+        fi
+        swiftlint lint --quiet --strict --force-exclude --baseline .swiftlint-baseline.json -- {staged_files}
+      fail_text: "SwiftLint failed. Fix the reported violations above (do not grow .swiftlint-baseline.json unless intentionally grandfathering debt)."
+
+    swiftformat:
+      glob: "{Sources,Tests}/**/*.swift"
+      exclude: "(^|/)(\\.build|_trash)/|^Sources/CatbirdMLS/"
+      run: |
+        if ! command -v swiftformat >/dev/null 2>&1; then
+          echo "ERROR: swiftformat not found. Install with: brew install swiftformat" >&2
+          exit 1
+        fi
+        swiftformat --lint {staged_files}
+      fail_text: "SwiftFormat check failed. Fix with: swiftformat <file.swift>"
