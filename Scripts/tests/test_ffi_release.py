@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -421,6 +422,35 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
         self.assertIn('Scripts/build-ffi-slices.sh', workflow)
         builder = (Path(__file__).parents[1] / 'build-ffi-slices.sh').read_text()
         self.assertIn('cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"', builder)
+
+    def test_slice_builder_retries_downloads_before_any_build(self):
+        ffi.preflight(self.root)
+        log = self.parent / 'calls'
+        stub = self.parent / 'bin'
+        self.write(stub / 'rustup', f'''#!/bin/bash
+echo "rustup $*" >> "{log}"
+[ "$(grep -c ^rustup "{log}")" -ge 3 ]
+''')
+        # Stops the script at the first build: only the order before it matters here.
+        self.write(stub / 'cargo', f'''#!/bin/bash
+echo "cargo $1" >> "{log}"
+[ "$1" = fetch ]
+''')
+        for tool in ('rustup', 'cargo'):
+            (stub / tool).chmod(0o755)
+        scripts = Path(__file__).parents[1]
+        for name in ('build-ffi-slices.sh', 'ffi-release.py'):
+            self.write(self.root / 'Scripts' / name, (scripts / name).read_text())
+        result = subprocess.run(
+            ['/bin/bash', str(self.root / 'Scripts/build-ffi-slices.sh'), '--output', str(self.parent / 'out'),
+             '--shard', 'ios-simulator', '--shard', 'maccatalyst'],
+            env={**os.environ, 'PATH': f'{stub}:{os.environ["PATH"]}', 'CATBIRD_MLS_FEATURES': 'labyrinth',
+                 'RUSTUP_TOOLCHAIN': '1.0', 'FFI_RETRY_SECONDS': '0'},
+            capture_output=True, text=True)
+        targets = 'aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi'
+        self.assertEqual(log.read_text().splitlines(),
+                         [f'rustup target add --toolchain 1.0 {targets}'] * 3 + ['cargo fetch', 'cargo build'],
+                         result.stderr)
 
     def test_package_slice_rejects_binding_drift(self):
         ffi.preflight(self.root)

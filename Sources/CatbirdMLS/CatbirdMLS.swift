@@ -653,6 +653,10 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
      */
     func circleRoster(circleId: String, serverMemberDids: [String], serverHighestKeyVersion: UInt64) throws -> CircleRoster
 
+    func circleStoryOpen(req: CircleStoryOpenRequest) throws -> CircleStoryPicture?
+
+    func circleStorySeal(req: CircleStorySealRequest) throws -> CircleStorySealResult
+
     func closeConversation(conversationId: String) throws
 
     func completeOtcPairing(sixDigitCode: String) throws -> OtcPairingCompletion
@@ -1157,6 +1161,20 @@ open class CatbirdMlsClient:
                                                                         FfiConverterString.lower(circleId),
                                                                         FfiConverterSequenceString.lower(serverMemberDids),
                                                                         FfiConverterUInt64.lower(serverHighestKeyVersion), $0)
+        })
+    }
+
+    open func circleStoryOpen(req: CircleStoryOpenRequest) throws -> CircleStoryPicture? {
+        return try FfiConverterOptionTypeCircleStoryPicture.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_circle_story_open(self.uniffiClonePointer(),
+                                                                            FfiConverterTypeCircleStoryOpenRequest.lower(req), $0)
+        })
+    }
+
+    open func circleStorySeal(req: CircleStorySealRequest) throws -> CircleStorySealResult {
+        return try FfiConverterTypeCircleStorySealResult.lift(rustCallWithError(FfiConverterTypeCircleFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_circle_story_seal(self.uniffiClonePointer(),
+                                                                            FfiConverterTypeCircleStorySealRequest.lower(req), $0)
         })
     }
 
@@ -5862,6 +5880,684 @@ public func FfiConverterTypeCircleRosterMember_lower(_ value: CircleRosterMember
 }
 
 /**
+ * Inputs for opening a story. Pass every string exactly as it was read.
+ */
+public struct CircleStoryOpenRequest {
+    /**
+     * The object that `sealed_json` was published as, without the record's
+     * other fields. Cut it out of the record's raw bytes: a model type can add
+     * a `$type` field when it encodes again, and then the story does not open.
+     */
+    public var sealedJson: String
+    public var circleId: String
+    /**
+     * In the `at:space/` form. The older `at://` form is refused.
+     */
+    public var spaceUri: String
+    /**
+     * Where the story was read from.
+     */
+    public var storyUri: String
+    /**
+     * The repo the story was read from. It must be the Circle's owner.
+     */
+    public var authorDid: String
+    /**
+     * From the record, as it stands there.
+     */
+    public var createdAt: String
+    /**
+     * From the record, as it stands there.
+     */
+    public var expiresAt: String
+    /**
+     * The service's half: 32 bytes.
+     */
+    public var serviceHalf: Data
+    /**
+     * The server's time in Unix milliseconds. The user can change the
+     * device's own clock.
+     */
+    public var nowMs: UInt64
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(
+        /* 
+         * The object that `sealed_json` was published as, without the record's
+         * other fields. Cut it out of the record's raw bytes: a model type can add
+         * a `$type` field when it encodes again, and then the story does not open.
+         */ sealedJson: String, circleId: String,
+        /* 
+            * In the `at:space/` form. The older `at://` form is refused.
+            */ spaceUri: String,
+        /* 
+            * Where the story was read from.
+            */ storyUri: String,
+        /* 
+            * The repo the story was read from. It must be the Circle's owner.
+            */ authorDid: String,
+        /* 
+            * From the record, as it stands there.
+            */ createdAt: String,
+        /* 
+            * From the record, as it stands there.
+            */ expiresAt: String,
+        /* 
+            * The service's half: 32 bytes.
+            */ serviceHalf: Data,
+        /* 
+            * The server's time in Unix milliseconds. The user can change the
+            * device's own clock.
+            */ nowMs: UInt64
+    ) {
+        self.sealedJson = sealedJson
+        self.circleId = circleId
+        self.spaceUri = spaceUri
+        self.storyUri = storyUri
+        self.authorDid = authorDid
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.serviceHalf = serviceHalf
+        self.nowMs = nowMs
+    }
+}
+
+extension CircleStoryOpenRequest: Equatable, Hashable {
+    public static func == (lhs: CircleStoryOpenRequest, rhs: CircleStoryOpenRequest) -> Bool {
+        if lhs.sealedJson != rhs.sealedJson {
+            return false
+        }
+        if lhs.circleId != rhs.circleId {
+            return false
+        }
+        if lhs.spaceUri != rhs.spaceUri {
+            return false
+        }
+        if lhs.storyUri != rhs.storyUri {
+            return false
+        }
+        if lhs.authorDid != rhs.authorDid {
+            return false
+        }
+        if lhs.createdAt != rhs.createdAt {
+            return false
+        }
+        if lhs.expiresAt != rhs.expiresAt {
+            return false
+        }
+        if lhs.serviceHalf != rhs.serviceHalf {
+            return false
+        }
+        if lhs.nowMs != rhs.nowMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sealedJson)
+        hasher.combine(circleId)
+        hasher.combine(spaceUri)
+        hasher.combine(storyUri)
+        hasher.combine(authorDid)
+        hasher.combine(createdAt)
+        hasher.combine(expiresAt)
+        hasher.combine(serviceHalf)
+        hasher.combine(nowMs)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleStoryOpenRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleStoryOpenRequest {
+        return
+            try CircleStoryOpenRequest(
+                sealedJson: FfiConverterString.read(from: &buf),
+                circleId: FfiConverterString.read(from: &buf),
+                spaceUri: FfiConverterString.read(from: &buf),
+                storyUri: FfiConverterString.read(from: &buf),
+                authorDid: FfiConverterString.read(from: &buf),
+                createdAt: FfiConverterString.read(from: &buf),
+                expiresAt: FfiConverterString.read(from: &buf),
+                serviceHalf: FfiConverterData.read(from: &buf),
+                nowMs: FfiConverterUInt64.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleStoryOpenRequest, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.sealedJson, into: &buf)
+        FfiConverterString.write(value.circleId, into: &buf)
+        FfiConverterString.write(value.spaceUri, into: &buf)
+        FfiConverterString.write(value.storyUri, into: &buf)
+        FfiConverterString.write(value.authorDid, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterString.write(value.expiresAt, into: &buf)
+        FfiConverterData.write(value.serviceHalf, into: &buf)
+        FfiConverterUInt64.write(value.nowMs, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStoryOpenRequest_lift(_ buf: RustBuffer) throws -> CircleStoryOpenRequest {
+    return try FfiConverterTypeCircleStoryOpenRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStoryOpenRequest_lower(_ value: CircleStoryOpenRequest) -> RustBuffer {
+    return FfiConverterTypeCircleStoryOpenRequest.lower(value)
+}
+
+/**
+ * The key and details of a story's one encrypted picture.
+ */
+public struct CircleStoryPicture {
+    public var cid: String
+    /**
+     * AES-256-GCM: 32 bytes.
+     */
+    public var key: Data
+    /**
+     * 12 bytes.
+     */
+    public var iv: Data
+    /**
+     * As in a Circle post's media key.
+     */
+    public var sha256: String
+    public var mimeType: String
+    public var alt: String?
+    public var width: UInt32?
+    public var height: UInt32?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(cid: String,
+                /* 
+                    * AES-256-GCM: 32 bytes.
+                    */ key: Data,
+                /* 
+                    * 12 bytes.
+                    */ iv: Data,
+                /* 
+                    * As in a Circle post's media key.
+                    */ sha256: String, mimeType: String, alt: String?, width: UInt32?, height: UInt32?)
+    {
+        self.cid = cid
+        self.key = key
+        self.iv = iv
+        self.sha256 = sha256
+        self.mimeType = mimeType
+        self.alt = alt
+        self.width = width
+        self.height = height
+    }
+}
+
+extension CircleStoryPicture: Equatable, Hashable {
+    public static func == (lhs: CircleStoryPicture, rhs: CircleStoryPicture) -> Bool {
+        if lhs.cid != rhs.cid {
+            return false
+        }
+        if lhs.key != rhs.key {
+            return false
+        }
+        if lhs.iv != rhs.iv {
+            return false
+        }
+        if lhs.sha256 != rhs.sha256 {
+            return false
+        }
+        if lhs.mimeType != rhs.mimeType {
+            return false
+        }
+        if lhs.alt != rhs.alt {
+            return false
+        }
+        if lhs.width != rhs.width {
+            return false
+        }
+        if lhs.height != rhs.height {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(cid)
+        hasher.combine(key)
+        hasher.combine(iv)
+        hasher.combine(sha256)
+        hasher.combine(mimeType)
+        hasher.combine(alt)
+        hasher.combine(width)
+        hasher.combine(height)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleStoryPicture: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleStoryPicture {
+        return
+            try CircleStoryPicture(
+                cid: FfiConverterString.read(from: &buf),
+                key: FfiConverterData.read(from: &buf),
+                iv: FfiConverterData.read(from: &buf),
+                sha256: FfiConverterString.read(from: &buf),
+                mimeType: FfiConverterString.read(from: &buf),
+                alt: FfiConverterOptionString.read(from: &buf),
+                width: FfiConverterOptionUInt32.read(from: &buf),
+                height: FfiConverterOptionUInt32.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleStoryPicture, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.cid, into: &buf)
+        FfiConverterData.write(value.key, into: &buf)
+        FfiConverterData.write(value.iv, into: &buf)
+        FfiConverterString.write(value.sha256, into: &buf)
+        FfiConverterString.write(value.mimeType, into: &buf)
+        FfiConverterOptionString.write(value.alt, into: &buf)
+        FfiConverterOptionUInt32.write(value.width, into: &buf)
+        FfiConverterOptionUInt32.write(value.height, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStoryPicture_lift(_ buf: RustBuffer) throws -> CircleStoryPicture {
+    return try FfiConverterTypeCircleStoryPicture.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStoryPicture_lower(_ value: CircleStoryPicture) -> RustBuffer {
+    return FfiConverterTypeCircleStoryPicture.lower(value)
+}
+
+/**
+ * Inputs for sealing a story as this account, which must own the Circle. Who
+ * can open it is decided from the owner-approved member list, not by the
+ * caller.
+ *
+ * The record has to be published with exactly these strings: they are part of
+ * what is signed.
+ */
+public struct CircleStorySealRequest {
+    public var circleId: String
+    /**
+     * In the `at:space/` form. The older `at://` form is refused.
+     */
+    public var spaceUri: String
+    /**
+     * Where the story will be published. Use a new record key every time.
+     */
+    public var storyUri: String
+    /**
+     * UTC with milliseconds, as `2026-12-24T12:00:00.000Z`. Take it from the
+     * server's time.
+     */
+    public var createdAt: String
+    /**
+     * Same form, at most 24 hours later.
+     */
+    public var expiresAt: String
+    public var picture: CircleStoryPicture
+    /**
+     * The server's member list, unverified. It can leave accounts out but
+     * never bring one in.
+     */
+    public var serverMemberDids: [String]
+    /**
+     * Newest key version the server lists, 0 if none. Nothing is sealed if
+     * it is one the member list does not mention.
+     */
+    public var serverHighestKeyVersion: UInt64
+    /**
+     * The server's time in Unix milliseconds. A story that has ended by then,
+     * or that readers would refuse as starting in the future, isn't sealed.
+     */
+    public var nowMs: UInt64
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(circleId: String,
+                /* 
+                    * In the `at:space/` form. The older `at://` form is refused.
+                    */ spaceUri: String,
+                /* 
+                    * Where the story will be published. Use a new record key every time.
+                    */ storyUri: String,
+                /* 
+                    * UTC with milliseconds, as `2026-12-24T12:00:00.000Z`. Take it from the
+                    * server's time.
+                    */ createdAt: String,
+                /* 
+                    * Same form, at most 24 hours later.
+                    */ expiresAt: String, picture: CircleStoryPicture,
+                /* 
+                    * The server's member list, unverified. It can leave accounts out but
+                    * never bring one in.
+                    */ serverMemberDids: [String],
+                /* 
+                    * Newest key version the server lists, 0 if none. Nothing is sealed if
+                    * it is one the member list does not mention.
+                    */ serverHighestKeyVersion: UInt64,
+                /* 
+                    * The server's time in Unix milliseconds. A story that has ended by then,
+                    * or that readers would refuse as starting in the future, isn't sealed.
+                    */ nowMs: UInt64)
+    {
+        self.circleId = circleId
+        self.spaceUri = spaceUri
+        self.storyUri = storyUri
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.picture = picture
+        self.serverMemberDids = serverMemberDids
+        self.serverHighestKeyVersion = serverHighestKeyVersion
+        self.nowMs = nowMs
+    }
+}
+
+extension CircleStorySealRequest: Equatable, Hashable {
+    public static func == (lhs: CircleStorySealRequest, rhs: CircleStorySealRequest) -> Bool {
+        if lhs.circleId != rhs.circleId {
+            return false
+        }
+        if lhs.spaceUri != rhs.spaceUri {
+            return false
+        }
+        if lhs.storyUri != rhs.storyUri {
+            return false
+        }
+        if lhs.createdAt != rhs.createdAt {
+            return false
+        }
+        if lhs.expiresAt != rhs.expiresAt {
+            return false
+        }
+        if lhs.picture != rhs.picture {
+            return false
+        }
+        if lhs.serverMemberDids != rhs.serverMemberDids {
+            return false
+        }
+        if lhs.serverHighestKeyVersion != rhs.serverHighestKeyVersion {
+            return false
+        }
+        if lhs.nowMs != rhs.nowMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(circleId)
+        hasher.combine(spaceUri)
+        hasher.combine(storyUri)
+        hasher.combine(createdAt)
+        hasher.combine(expiresAt)
+        hasher.combine(picture)
+        hasher.combine(serverMemberDids)
+        hasher.combine(serverHighestKeyVersion)
+        hasher.combine(nowMs)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleStorySealRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleStorySealRequest {
+        return
+            try CircleStorySealRequest(
+                circleId: FfiConverterString.read(from: &buf),
+                spaceUri: FfiConverterString.read(from: &buf),
+                storyUri: FfiConverterString.read(from: &buf),
+                createdAt: FfiConverterString.read(from: &buf),
+                expiresAt: FfiConverterString.read(from: &buf),
+                picture: FfiConverterTypeCircleStoryPicture.read(from: &buf),
+                serverMemberDids: FfiConverterSequenceString.read(from: &buf),
+                serverHighestKeyVersion: FfiConverterUInt64.read(from: &buf),
+                nowMs: FfiConverterUInt64.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleStorySealRequest, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.circleId, into: &buf)
+        FfiConverterString.write(value.spaceUri, into: &buf)
+        FfiConverterString.write(value.storyUri, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterString.write(value.expiresAt, into: &buf)
+        FfiConverterTypeCircleStoryPicture.write(value.picture, into: &buf)
+        FfiConverterSequenceString.write(value.serverMemberDids, into: &buf)
+        FfiConverterUInt64.write(value.serverHighestKeyVersion, into: &buf)
+        FfiConverterUInt64.write(value.nowMs, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStorySealRequest_lift(_ buf: RustBuffer) throws -> CircleStorySealRequest {
+    return try FfiConverterTypeCircleStorySealRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStorySealRequest_lower(_ value: CircleStorySealRequest) -> RustBuffer {
+    return FfiConverterTypeCircleStorySealRequest.lower(value)
+}
+
+/**
+ * A sealed story and who can open it.
+ *
+ * Send `service_half` to the Circle service first, along with the commitment
+ * and the epoch head, and publish `sealed_json` once the service has stored
+ * it. After a failure, seal again under a new `story_uri`.
+ *
+ * Nobody can be added later, so tell the owner who is in `excluded_dids` and
+ * `missing` before sending anything.
+ */
+public struct CircleStorySealResult {
+    /**
+     * The public part. It opens for nobody without the service's half. The
+     * record also has to carry `created_at` and `expires_at`.
+     */
+    public var sealedJson: String
+    /**
+     * The secret for the service alone: 32 bytes. Don't store or log it.
+     */
+    public var serviceHalf: Data
+    /**
+     * Public. The service checks the half against it: 32 bytes.
+     */
+    public var serviceHalfCommitment: Data
+    /**
+     * Public. The service needs it for the same check: 32 bytes.
+     */
+    public var authorEpochHead: Data
+    /**
+     * Members who can open the story, without the owner.
+     */
+    public var recipientDids: [String]
+    /**
+     * Listed by the server but not approved; the owner decides about them.
+     */
+    public var unapproved: [CircleUnapprovedAccount]
+    /**
+     * Approved but no longer listed by the server, so left out.
+     */
+    public var missing: [String]
+    /**
+     * Approved members left out; `excluded_reasons[i]` explains
+     * `excluded_dids[i]`.
+     */
+    public var excludedDids: [String]
+    public var excludedReasons: [String]
+    /**
+     * Those of `excluded_dids` whose keys could not be looked up just now.
+     * Sealing again may include them.
+     */
+    public var unreachableDids: [String]
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(
+        /* 
+         * The public part. It opens for nobody without the service's half. The
+         * record also has to carry `created_at` and `expires_at`.
+         */ sealedJson: String,
+        /* 
+            * The secret for the service alone: 32 bytes. Don't store or log it.
+            */ serviceHalf: Data,
+        /* 
+            * Public. The service checks the half against it: 32 bytes.
+            */ serviceHalfCommitment: Data,
+        /* 
+            * Public. The service needs it for the same check: 32 bytes.
+            */ authorEpochHead: Data,
+        /* 
+            * Members who can open the story, without the owner.
+            */ recipientDids: [String],
+        /* 
+            * Listed by the server but not approved; the owner decides about them.
+            */ unapproved: [CircleUnapprovedAccount],
+        /* 
+            * Approved but no longer listed by the server, so left out.
+            */ missing: [String],
+        /* 
+            * Approved members left out; `excluded_reasons[i]` explains
+            * `excluded_dids[i]`.
+            */ excludedDids: [String], excludedReasons: [String],
+        /* 
+            * Those of `excluded_dids` whose keys could not be looked up just now.
+            * Sealing again may include them.
+            */ unreachableDids: [String]
+    ) {
+        self.sealedJson = sealedJson
+        self.serviceHalf = serviceHalf
+        self.serviceHalfCommitment = serviceHalfCommitment
+        self.authorEpochHead = authorEpochHead
+        self.recipientDids = recipientDids
+        self.unapproved = unapproved
+        self.missing = missing
+        self.excludedDids = excludedDids
+        self.excludedReasons = excludedReasons
+        self.unreachableDids = unreachableDids
+    }
+}
+
+extension CircleStorySealResult: Equatable, Hashable {
+    public static func == (lhs: CircleStorySealResult, rhs: CircleStorySealResult) -> Bool {
+        if lhs.sealedJson != rhs.sealedJson {
+            return false
+        }
+        if lhs.serviceHalf != rhs.serviceHalf {
+            return false
+        }
+        if lhs.serviceHalfCommitment != rhs.serviceHalfCommitment {
+            return false
+        }
+        if lhs.authorEpochHead != rhs.authorEpochHead {
+            return false
+        }
+        if lhs.recipientDids != rhs.recipientDids {
+            return false
+        }
+        if lhs.unapproved != rhs.unapproved {
+            return false
+        }
+        if lhs.missing != rhs.missing {
+            return false
+        }
+        if lhs.excludedDids != rhs.excludedDids {
+            return false
+        }
+        if lhs.excludedReasons != rhs.excludedReasons {
+            return false
+        }
+        if lhs.unreachableDids != rhs.unreachableDids {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sealedJson)
+        hasher.combine(serviceHalf)
+        hasher.combine(serviceHalfCommitment)
+        hasher.combine(authorEpochHead)
+        hasher.combine(recipientDids)
+        hasher.combine(unapproved)
+        hasher.combine(missing)
+        hasher.combine(excludedDids)
+        hasher.combine(excludedReasons)
+        hasher.combine(unreachableDids)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCircleStorySealResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CircleStorySealResult {
+        return
+            try CircleStorySealResult(
+                sealedJson: FfiConverterString.read(from: &buf),
+                serviceHalf: FfiConverterData.read(from: &buf),
+                serviceHalfCommitment: FfiConverterData.read(from: &buf),
+                authorEpochHead: FfiConverterData.read(from: &buf),
+                recipientDids: FfiConverterSequenceString.read(from: &buf),
+                unapproved: FfiConverterSequenceTypeCircleUnapprovedAccount.read(from: &buf),
+                missing: FfiConverterSequenceString.read(from: &buf),
+                excludedDids: FfiConverterSequenceString.read(from: &buf),
+                excludedReasons: FfiConverterSequenceString.read(from: &buf),
+                unreachableDids: FfiConverterSequenceString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: CircleStorySealResult, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.sealedJson, into: &buf)
+        FfiConverterData.write(value.serviceHalf, into: &buf)
+        FfiConverterData.write(value.serviceHalfCommitment, into: &buf)
+        FfiConverterData.write(value.authorEpochHead, into: &buf)
+        FfiConverterSequenceString.write(value.recipientDids, into: &buf)
+        FfiConverterSequenceTypeCircleUnapprovedAccount.write(value.unapproved, into: &buf)
+        FfiConverterSequenceString.write(value.missing, into: &buf)
+        FfiConverterSequenceString.write(value.excludedDids, into: &buf)
+        FfiConverterSequenceString.write(value.excludedReasons, into: &buf)
+        FfiConverterSequenceString.write(value.unreachableDids, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStorySealResult_lift(_ buf: RustBuffer) throws -> CircleStorySealResult {
+    return try FfiConverterTypeCircleStorySealResult.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCircleStorySealResult_lower(_ value: CircleStorySealResult) -> RustBuffer {
+    return FfiConverterTypeCircleStorySealResult.lower(value)
+}
+
+/**
  * An account on the server's list that the owner did not approve.
  */
 public struct CircleUnapprovedAccount {
@@ -6312,6 +7008,78 @@ public func FfiConverterTypeCommitResult_lift(_ buf: RustBuffer) throws -> Commi
 #endif
 public func FfiConverterTypeCommitResult_lower(_ value: CommitResult) -> RustBuffer {
     return FfiConverterTypeCommitResult.lower(value)
+}
+
+/**
+ * Conversation participant paired with verified role and membership status.
+ */
+public struct ConversationMemberInfo {
+    public var did: String
+    public var role: MemberRole
+    public var status: String
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(did: String, role: MemberRole, status: String) {
+        self.did = did
+        self.role = role
+        self.status = status
+    }
+}
+
+extension ConversationMemberInfo: Equatable, Hashable {
+    public static func == (lhs: ConversationMemberInfo, rhs: ConversationMemberInfo) -> Bool {
+        if lhs.did != rhs.did {
+            return false
+        }
+        if lhs.role != rhs.role {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(did)
+        hasher.combine(role)
+        hasher.combine(status)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeConversationMemberInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ConversationMemberInfo {
+        return
+            try ConversationMemberInfo(
+                did: FfiConverterString.read(from: &buf),
+                role: FfiConverterTypeMemberRole.read(from: &buf),
+                status: FfiConverterString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ConversationMemberInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.did, into: &buf)
+        FfiConverterTypeMemberRole.write(value.role, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeConversationMemberInfo_lift(_ buf: RustBuffer) throws -> ConversationMemberInfo {
+    return try FfiConverterTypeConversationMemberInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeConversationMemberInfo_lower(_ value: ConversationMemberInfo) -> RustBuffer {
+    return FfiConverterTypeConversationMemberInfo.lower(value)
 }
 
 public struct ConversationRow {
@@ -15157,7 +15925,7 @@ extension CircleConfirmationReason: Equatable, Hashable {}
 public enum CircleFfiError {
     /**
      * Authentic-looking input that does not open for this key: AEAD tag,
-     * signature, or wrap failure.
+     * signature, or wrap failure, or a story that has ended.
      */
     case NotOpenable(reason: String)
     /**
@@ -18644,6 +19412,30 @@ private struct FfiConverterOptionTypeCircleRoster: FfiConverterRustBuffer {
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterOptionTypeCircleStoryPicture: FfiConverterRustBuffer {
+    typealias SwiftType = CircleStoryPicture?
+
+    static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCircleStoryPicture.write(value, into: &buf)
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCircleStoryPicture.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterOptionTypeCommitMetadataInfo: FfiConverterRustBuffer {
     typealias SwiftType = CommitMetadataInfo?
 
@@ -20290,6 +21082,12 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_roster() != 57149 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_story_open() != 48234 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_story_seal() != 61825 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_close_conversation() != 13128 {

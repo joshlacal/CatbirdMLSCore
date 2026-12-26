@@ -4,7 +4,8 @@
 # locally built release XCFramework (CATBIRD_MLS_LOCAL_INTEGRATION=1, used by
 # build-ffi.yml), skipping only Golden50 and the 19 synthetic-`did:plc` tests
 # that require the non-distributable debug `--cfg catbird_mls_xctest_fixture`
-# archive (`DevelopmentIntegration/run-native-archive-tests.sh`).
+# archive (`DevelopmentIntegration/run-native-archive-tests.sh`), and the Circle
+# story round trips, which nightly-local-ffi.yml runs.
 #
 # Usage: Scripts/ci-swift-test.sh [LOG_FILE]
 set -euo pipefail
@@ -48,6 +49,10 @@ skip_args=(
   # Golden50 replays a qualified corpus and throws without CATBIRD_GOLDEN_50_DIR
   # (Scripts/qualify-golden-50.sh); it is a release gate, not a PR check.
   --skip CatbirdMLSGolden50Tests
+  # Every test in this class needs a library built with the `fixture-public-reads`
+  # Cargo feature and skips itself without one. nightly-local-ffi.yml builds that
+  # library and runs them.
+  --skip "CatbirdMLSCoreTests\\.CircleStoryRoundTripTests/"
 )
 for test_id in "${remote_mode_failures[@]}"; do
   # Anchor each entry so it skips exactly that test, not a name sharing its prefix.
@@ -82,4 +87,4 @@ if ! grep -Eq "Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed" "$log"
   echo "No passing Swift Testing run was reported" >&2
   exit 1
 fi
-echo "Swift tests passed with ${#remote_mode_failures[@]} xctest-fixture exclusions and Golden50 skipped"
+echo "Swift tests passed with ${#remote_mode_failures[@]} xctest-fixture exclusions, Golden50 and the Circle story round trips skipped"

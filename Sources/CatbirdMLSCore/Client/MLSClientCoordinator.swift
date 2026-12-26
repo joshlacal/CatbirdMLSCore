@@ -48,6 +48,10 @@ extension CircleRosterMember: @unchecked Sendable {}
 extension CircleUnapprovedAccount: @unchecked Sendable {}
 extension CirclePostOpenRequest: @unchecked Sendable {}
 extension CirclePostSealRequest: @unchecked Sendable {}
+extension CircleStoryPicture: @unchecked Sendable {}
+extension CircleStorySealRequest: @unchecked Sendable {}
+extension CircleStorySealResult: @unchecked Sendable {}
+extension CircleStoryOpenRequest: @unchecked Sendable {}
 extension DeviceRevocationReport: @unchecked Sendable {}
 extension LeaveConversationOutcome: @unchecked Sendable {}
 extension MailboxReadStateRecord: @unchecked Sendable {}
@@ -1116,6 +1120,11 @@ public final class MLSClientCoordinator {
 
   /// Encrypted Circle operations over this account's Rust client.
   public func circleCrypto() -> any CircleOwnerCrypto {
+    FFICircleCrypto(client: client)
+  }
+
+  /// Circle story sealing and opening over this account's Rust client.
+  public func circleStoryCrypto() -> any CircleStoryCrypto {
     FFICircleCrypto(client: client)
   }
 

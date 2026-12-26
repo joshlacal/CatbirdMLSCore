@@ -235,7 +235,8 @@ jobs:
 
           log="$RUNNER_TEMP/nightly-swift-test.log"
           set +e
-          CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1 swift test --skip CatbirdMLSGolden50Tests 2>&1 | tee "$log"
+          CATBIRD_MLS_FIXTURE_PUBLIC_READS=1 CATBIRD_REQUIRE_SIGNED_WAKE_FIXTURE=1 \
+            swift test --skip CatbirdMLSGolden50Tests 2>&1 | tee "$log"
           status=${PIPESTATUS[0]}
           set -e
           if [[ "$status" -ne 0 ]]; then
