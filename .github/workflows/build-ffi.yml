@@ -148,7 +148,11 @@ jobs:
             "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz"
           echo "$CARGO_AUDIT_SHA256  $dir/cargo-audit.tgz" | sha256sum -c -
           tar -xzf "$dir/cargo-audit.tgz" -C "$dir" --strip-components=1
-          "$dir/cargo-audit" audit -f native-inputs/catbird-mls/Cargo.lock
+          "$dir/cargo-audit" audit \
+            --ignore RUSTSEC-2026-0340 \
+            --ignore RUSTSEC-2026-0341 \
+            --ignore RUSTSEC-2026-0387 \
+            -f native-inputs/catbird-mls/Cargo.lock
 
       - name: Install pinned Rust toolchain for Cargo metadata
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal

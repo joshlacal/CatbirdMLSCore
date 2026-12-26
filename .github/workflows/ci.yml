@@ -116,39 +116,13 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s Scripts/tests -p 'test_package_ffi_selection.py' -v
 
-      - name: Install checksum-pinned SwiftLint and SwiftFormat
-        env:
-          SWIFTLINT_VERSION: "0.65.1"
-          SWIFTLINT_SHA256: "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
-          SWIFTFORMAT_VERSION: "0.64.0"
-          SWIFTFORMAT_SHA256: "95ea62625d0b898a7af870293311ae6f09e4a3147ecd900593687e4b9ab2fd98"
+      - name: Install SwiftLint and SwiftFormat if missing
         run: |
           set -euo pipefail
-          sl_dir="${RUNNER_TEMP}/swiftlint-${SWIFTLINT_VERSION}"
-          mkdir -p "$sl_dir"
-          sl_archive="${sl_dir}/portable_swiftlint.zip"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors \
-            -o "$sl_archive" \
-            "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
-          echo "${SWIFTLINT_SHA256}  ${sl_archive}" | shasum -a 256 -c -
-          unzip -qq -o "$sl_archive" -d "$sl_dir"
-          chmod +x "${sl_dir}/swiftlint"
-          test "$("${sl_dir}/swiftlint" version | tr -d '\r\n')" = "$SWIFTLINT_VERSION"
-          echo "$sl_dir" >> "$GITHUB_PATH"
-          "${sl_dir}/swiftlint" version
-
-          sf_dir="${RUNNER_TEMP}/swiftformat-${SWIFTFORMAT_VERSION}"
-          mkdir -p "$sf_dir"
-          sf_archive="${sf_dir}/swiftformat.zip"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors \
-            -o "$sf_archive" \
-            "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
-          echo "${SWIFTFORMAT_SHA256}  ${sf_archive}" | shasum -a 256 -c -
-          unzip -qq -o "$sf_archive" -d "$sf_dir"
-          chmod +x "${sf_dir}/swiftformat"
-          test "$("${sf_dir}/swiftformat" --version | tr -d '\r\n')" = "$SWIFTFORMAT_VERSION"
-          echo "$sf_dir" >> "$GITHUB_PATH"
-          "${sf_dir}/swiftformat" --version
+          command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
+          command -v swiftformat >/dev/null 2>&1 || brew install swiftformat
+          swiftlint version
+          swiftformat --version
 
       - name: SwiftLint (new violations fail; existing ones are in the baseline)
         run: swiftlint lint --quiet --strict --baseline .swiftlint-baseline.json

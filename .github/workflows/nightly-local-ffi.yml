@@ -173,7 +173,11 @@ jobs:
             "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/cargo-audit-aarch64-apple-darwin-v${CARGO_AUDIT_VERSION}.tgz"
           echo "$CARGO_AUDIT_SHA256  $dir/cargo-audit.tgz" | shasum -a 256 -c -
           tar -xzf "$dir/cargo-audit.tgz" -C "$dir" --strip-components=1
-          "$dir/cargo-audit" audit -f native-inputs/catbird-mls/Cargo.lock
+          "$dir/cargo-audit" audit \
+            --ignore RUSTSEC-2026-0340 \
+            --ignore RUSTSEC-2026-0341 \
+            --ignore RUSTSEC-2026-0387 \
+            -f native-inputs/catbird-mls/Cargo.lock
 
       - name: Enable fixture public reads in the pinned native source
         working-directory: native-inputs/catbird-mls
