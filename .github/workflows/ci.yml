@@ -91,6 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Show toolchain
@@ -116,13 +117,67 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s Scripts/tests -p 'test_package_ffi_selection.py' -v
 
-      - name: Install SwiftLint and SwiftFormat if missing
+      - name: Install checksum-pinned SwiftLint
         run: |
           set -euo pipefail
-          command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
-          command -v swiftformat >/dev/null 2>&1 || brew install swiftformat
-          swiftlint version
-          swiftformat --version
+          swiftlint_dir="$(Scripts/install-swiftlint.sh --print-dir)"
+          echo "$swiftlint_dir" >> "$GITHUB_PATH"
+
+      - name: Install checksum-pinned SwiftFormat 0.64.0
+        env:
+          SWIFTFORMAT_VERSION: "0.64.0"
+          SWIFTFORMAT_SHA256: "95ea62625d0b898a7af870293311ae6f09e4a3147ecd900593687e4b9ab2fd98"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/swiftformat-$SWIFTFORMAT_VERSION"
+          mkdir -p "$dir"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 5 -o "$dir/swiftformat.zip" \
+            "https://github.com/nicklockwood/SwiftFormat/releases/download/$SWIFTFORMAT_VERSION/swiftformat.zip"
+          echo "$SWIFTFORMAT_SHA256  $dir/swiftformat.zip" | shasum -a 256 -c -
+          unzip -q -o "$dir/swiftformat.zip" -d "$dir"
+          chmod +x "$dir/swiftformat"
+          test "$("$dir/swiftformat" --version | tr -d '\r\n')" = "$SWIFTFORMAT_VERSION"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Check SwiftLint baseline ratchet
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          BASE_BASELINE="$(mktemp)"
+          trap 'rm -f "$BASE_BASELINE"' EXIT
+
+          BASE_REF=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
+              BASE_REF="$(git rev-parse 'HEAD^1')"
+            elif [[ -n "$EVENT_BASE_SHA" ]] && git cat-file -e "${EVENT_BASE_SHA}^{commit}" 2>/dev/null; then
+              BASE_REF="$(git merge-base "$EVENT_BASE_SHA" HEAD)"
+            else
+              echo "Could not resolve pull request base commit for baseline ratchet." >&2
+              exit 1
+            fi
+          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            BASE_REF="$BEFORE_SHA"
+          fi
+
+          if [[ -n "$BASE_REF" ]]; then
+            if git cat-file -e "${BASE_REF}:.swiftlint-baseline.json" 2>/dev/null; then
+              git show "${BASE_REF}:.swiftlint-baseline.json" > "$BASE_BASELINE"
+            else
+              echo "[]" > "$BASE_BASELINE"
+            fi
+            python3 Scripts/check-swiftlint-baseline.py \
+              --base "$BASE_BASELINE" \
+              --head .swiftlint-baseline.json
+          else
+            python3 Scripts/check-swiftlint-baseline.py \
+              --base .swiftlint-baseline.json \
+              --head .swiftlint-baseline.json
+          fi
 
       - name: SwiftLint (new violations fail; existing ones are in the baseline)
         run: swiftlint lint --quiet --strict --baseline .swiftlint-baseline.json
