@@ -31,8 +31,13 @@ public struct CircleStoryPictureKey: Sendable, Equatable {
 }
 
 extension CircleStoryPictureKey: CustomStringConvertible, CustomDebugStringConvertible {
-  public var description: String { "CircleStoryPictureKey(cid: \(cid), key: <redacted>)" }
-  public var debugDescription: String { description }
+  public var description: String {
+    "CircleStoryPictureKey(cid: \(cid), key: <redacted>)"
+  }
+
+  public var debugDescription: String {
+    description
+  }
 }
 
 /// Who posts what, and for how long. The member list is the server's and
@@ -115,7 +120,9 @@ extension CircleStorySealOutcome: CustomStringConvertible, CustomDebugStringConv
       + "serviceHalf: <redacted>)"
   }
 
-  public var debugDescription: String { description }
+  public var debugDescription: String {
+    description
+  }
 }
 
 /// A published story as read. Pass every string exactly as it stands.
