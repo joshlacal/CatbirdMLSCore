@@ -134,6 +134,28 @@ jobs:
           path: native-inputs/PetrelCatbird
           persist-credentials: false
 
+      - name: Audit native Rust lockfile with cargo-audit
+        env:
+          CARGO_AUDIT_VERSION: "0.23.0"
+          CARGO_AUDIT_SHA256: "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/cargo-audit-$CARGO_AUDIT_VERSION"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 -o "$dir/cargo-audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz"
+          echo "$CARGO_AUDIT_SHA256  $dir/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$dir/cargo-audit.tgz" -C "$dir" --strip-components=1
+          # Match catbird-mls/deny.toml unfixable transitive waivers:
+          # - RUSTSEC-2026-0387: crypto-bigint 0.5.5 via elliptic-curve 0.13 / p256 0.13
+          # - RUSTSEC-2026-0620: curve25519-dalek 4.1.3 (AVX-512 IFMA backend disabled)
+          # Advisories fixed on catbird-mls main (#125, #136) are intentionally not waived here
+          # so new FFI releases cannot be cut from a stale vulnerable Cargo.lock.
+          "$dir/cargo-audit" audit \
+            --ignore RUSTSEC-2026-0387 \
+            --ignore RUSTSEC-2026-0620 \
+            -f native-inputs/catbird-mls/Cargo.lock
+
       - name: Install pinned Rust toolchain for Cargo metadata
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
