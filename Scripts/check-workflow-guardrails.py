@@ -7,6 +7,7 @@ Checks every workflow file under .github/workflows/ (or explicit FILE arguments)
   3. Every job declares `timeout-minutes:`.
   4. Every external `uses:` pins to a 40-character lowercase hex commit SHA.
   5. Every `actions/checkout` step sets `persist-credentials: false`.
+  6. No job with `contents: write` checks out a dynamic `inputs.*` or `github.event.inputs.*` ref.
 
 Usage: Scripts/check-workflow-guardrails.py [FILE ...]
 """
@@ -24,6 +25,16 @@ FLOW_PERSIST_FALSE_RE = re.compile(
     r"""(?:^|[{,\s])['"]?persist-credentials['"]?\s*:\s*['"]?false['"]?(?=\s*[,}])""",
     re.IGNORECASE,
 )
+FLOW_CONTENTS_WRITE_RE = re.compile(
+    r"""(?:^|[{,\s])['"]?contents['"]?\s*:\s*['"]?write['"]?(?=\s*[,}])""",
+    re.IGNORECASE,
+)
+FLOW_REF_RE = re.compile(
+    r"""(?:^|[{,\s])['"]?ref['"]?\s*:\s*(?P<val>'[^']*'|"[^"]*"|[^,}]+)""",
+)
+DYNAMIC_INPUT_REF_RE = re.compile(
+    r"\$\{\{[^}]*\b(?:github\.event\.)?inputs\.[A-Za-z0-9_-]+[^}]*\}\}"
+)
 
 
 @dataclass
@@ -31,6 +42,7 @@ class StepInfo:
     line: int
     uses: tuple[int, str] | None = None
     has_persist_credentials_false: bool = False
+    ref: tuple[int, str] | None = None
 
 
 @dataclass
@@ -38,6 +50,7 @@ class JobInfo:
     name: str
     line: int
     has_permissions: bool = False
+    has_contents_write: bool = False
     has_timeout: bool = False
     uses: tuple[int, str] | None = None
     steps: list[StepInfo] = field(default_factory=list)
@@ -87,14 +100,18 @@ def default_files() -> list[pathlib.Path]:
     return sorted(files)
 
 
-def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
+def parse_workflow(text: str) -> tuple[bool, bool, bool, list[JobInfo]]:
     has_top_concurrency = False
     has_top_permissions = False
+    top_has_contents_write = False
     jobs: list[JobInfo] = []
 
+    in_top_permissions = False
     in_jobs = False
     job_indent: int | None = None
     current_job: JobInfo | None = None
+    in_job_permissions = False
+    job_permissions_indent: int | None = None
     in_steps = False
     steps_indent: int | None = None
     step_list_indent: int | None = None
@@ -122,9 +139,12 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
         indent = len(cleaned) - len(stripped)
 
         if indent == 0:
+            in_top_permissions = False
             in_jobs = False
             job_indent = None
             current_job = None
+            in_job_permissions = False
+            job_permissions_indent = None
             in_steps = False
             steps_indent = None
             step_list_indent = None
@@ -139,6 +159,12 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
                     has_top_concurrency = True
                 elif key == "permissions":
                     has_top_permissions = True
+                    if unquote(val).lower() == "write-all" or (
+                        val.startswith("{") and FLOW_CONTENTS_WRITE_RE.search(val)
+                    ):
+                        top_has_contents_write = True
+                    elif not val:
+                        in_top_permissions = True
                 elif key == "jobs":
                     in_jobs = True
                 if BLOCK_SCALAR_RE.match(val):
@@ -147,14 +173,19 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
 
         if not in_jobs:
             kv = parse_key_value(stripped.lstrip("- ").strip() if stripped.startswith("- ") else stripped)
-            if kv and BLOCK_SCALAR_RE.match(kv[1]):
-                block_scalar_indent = indent
+            if kv:
+                if in_top_permissions and kv[0] == "contents" and unquote(kv[1]).lower() == "write":
+                    top_has_contents_write = True
+                if BLOCK_SCALAR_RE.match(kv[1]):
+                    block_scalar_indent = indent
             continue
 
         if job_indent is None:
             job_indent = indent
 
         if indent == job_indent:
+            in_job_permissions = False
+            job_permissions_indent = None
             in_steps = False
             steps_indent = None
             step_list_indent = None
@@ -174,6 +205,10 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
         if current_job is None:
             continue
 
+        if in_job_permissions and job_permissions_indent is not None and indent <= job_permissions_indent:
+            in_job_permissions = False
+            job_permissions_indent = None
+
         if in_steps and steps_indent is not None and indent <= steps_indent:
             in_steps = False
             steps_indent = None
@@ -186,8 +221,18 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
             kv = parse_key_value(stripped)
             if kv:
                 key, val = kv
-                if key == "permissions":
+                if in_job_permissions:
+                    if key == "contents" and unquote(val).lower() == "write":
+                        current_job.has_contents_write = True
+                elif key == "permissions":
                     current_job.has_permissions = True
+                    if unquote(val).lower() == "write-all" or (
+                        val.startswith("{") and FLOW_CONTENTS_WRITE_RE.search(val)
+                    ):
+                        current_job.has_contents_write = True
+                    elif not val:
+                        in_job_permissions = True
+                        job_permissions_indent = indent
                 elif key == "timeout-minutes" and val:
                     current_job.has_timeout = True
                 elif key == "uses" and val:
@@ -222,6 +267,9 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
                         if val.startswith("{"):
                             if FLOW_PERSIST_FALSE_RE.search(val):
                                 current_step.has_persist_credentials_false = True
+                            flow_ref = FLOW_REF_RE.search(val)
+                            if flow_ref:
+                                current_step.ref = (lineno, unquote(flow_ref.group("val").strip()))
                         else:
                             in_with = True
                             with_indent = indent + 2
@@ -238,6 +286,8 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
                 key, val = kv
                 if key == "persist-credentials" and unquote(val).lower() == "false":
                     current_step.has_persist_credentials_false = True
+                elif key == "ref" and val:
+                    current_step.ref = (lineno, unquote(val))
                 if BLOCK_SCALAR_RE.match(val):
                     block_scalar_indent = indent
             continue
@@ -253,13 +303,16 @@ def parse_workflow(text: str) -> tuple[bool, bool, list[JobInfo]]:
                 if val.startswith("{"):
                     if FLOW_PERSIST_FALSE_RE.search(val):
                         current_step.has_persist_credentials_false = True
+                    flow_ref = FLOW_REF_RE.search(val)
+                    if flow_ref:
+                        current_step.ref = (lineno, unquote(flow_ref.group("val").strip()))
                 else:
                     in_with = True
                     with_indent = indent
             if BLOCK_SCALAR_RE.match(val):
                 block_scalar_indent = indent
 
-    return has_top_concurrency, has_top_permissions, jobs
+    return has_top_concurrency, has_top_permissions, top_has_contents_write, jobs
 
 
 def check_uses(shown: pathlib.Path, lineno: int, ref: str, failures: list[str]) -> None:
@@ -274,7 +327,7 @@ def check_uses(shown: pathlib.Path, lineno: int, ref: str, failures: list[str]) 
 def check_workflow(path: pathlib.Path) -> list[str]:
     shown = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
     text = path.read_text(encoding="utf-8")
-    has_top_concurrency, has_top_permissions, jobs = parse_workflow(text)
+    has_top_concurrency, has_top_permissions, top_has_contents_write, jobs = parse_workflow(text)
     failures: list[str] = []
 
     if not has_top_concurrency:
@@ -299,16 +352,27 @@ def check_workflow(path: pathlib.Path) -> list[str]:
                 f"::error file={shown},line={job.line}::Job '{job.name}' is missing 'timeout-minutes'."
             )
 
+        job_has_contents_write = (
+            job.has_contents_write if job.has_permissions else top_has_contents_write
+        )
+
         for step in job.steps:
             if step.uses is None:
                 continue
             uses_line, uses_ref = step.uses
             check_uses(shown, uses_line, uses_ref, failures)
             action_name = uses_ref.split("@", 1)[0].lower()
-            if action_name == "actions/checkout" and not step.has_persist_credentials_false:
-                failures.append(
-                    f"::error file={shown},line={uses_line}::Checkout step '{uses_ref}' must set 'persist-credentials: false'."
-                )
+            if action_name == "actions/checkout":
+                if not step.has_persist_credentials_false:
+                    failures.append(
+                        f"::error file={shown},line={uses_line}::Checkout step '{uses_ref}' must set 'persist-credentials: false'."
+                    )
+                if job_has_contents_write and step.ref is not None:
+                    ref_line, ref_val = step.ref
+                    if DYNAMIC_INPUT_REF_RE.search(ref_val):
+                        failures.append(
+                            f"::error file={shown},line={ref_line}::Job '{job.name}' grants 'contents: write' and checks out dynamic input ref '{ref_val}'."
+                        )
 
     return failures
 

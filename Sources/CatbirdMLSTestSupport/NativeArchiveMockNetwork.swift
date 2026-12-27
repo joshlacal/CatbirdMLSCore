@@ -16,26 +16,34 @@ import PetrelCatbird
 /// Fixed test-only keys. Each account's PDS is `https://<plc-id>.pds.catbird.blue`, so the PDS host
 /// names the OAuth principal; DS principals are the enrolled chat device a request names.
 /// Requests that break the contract are refused and recorded in `contractViolations`.
-final class NativeArchiveMockNetwork: @unchecked Sendable {
-  typealias JSON = [String: Any]
+public final class NativeArchiveMockNetwork: @unchecked Sendable {
+  public typealias JSON = [String: Any]
 
-  struct Reply {
-    var status: Int
-    var headers: [String: String] = ["Content-Type": "application/json"]
-    var body: Data
+  public struct Reply: Sendable {
+    public var status: Int
+    public var headers: [String: String] = ["Content-Type": "application/json"]
+    public var body: Data
+
+    public init(status: Int, headers: [String: String] = ["Content-Type": "application/json"], body: Data) {
+      self.status = status
+      self.headers = headers
+      self.body = body
+    }
   }
 
-  static let shared = NativeArchiveMockNetwork()
-  static let dsDid = "did:web:chat.catbird.blue"
-  static let dsEndpoint = "https://chat.catbird.blue"
-  static let batch = "blue.catbird.partridge.batch"
-  static let ownerBatch = "blue.catbird.partridge.ownerBatch"
+  public static let shared = NativeArchiveMockNetwork()
+  public static let dsDid = "did:web:chat.catbird.blue"
+  public static let dsEndpoint = "https://chat.catbird.blue"
+  public static let batch = "blue.catbird.partridge.batch"
+  public static let ownerBatch = "blue.catbird.partridge.ownerBatch"
   private static let dsHost = "chat.catbird.blue"
   private static let pdsSuffix = ".pds.catbird.blue"
   private static let mailboxKeysCollection = "blue.catbird.partridge.mailboxKeys"
   private static let credentialLabel = "atproto-space-credential"
 
-  static func pdsEndpoint(for did: String) -> String {
+  public init() {}
+
+  public static func pdsEndpoint(for did: String) -> String {
     "https://\(did.dropFirst("did:plc:".count))\(pdsSuffix)"
   }
 
@@ -119,14 +127,14 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
 
   /// How a conversation Space refusal deviates from the authority's signed denial
   /// (`mls-ds` `space_denial_two_home_live.rs` relays).
-  enum SpaceDenialForgery {
+  public enum SpaceDenialForgery: Sendable {
     /// The refusal without its `denial`.
     case unsigned
     /// The denial's `jti` claim altered under the original signature.
     case tampered
   }
 
-  func reset() {
+  public func reset() {
     lock.lock()
     defer { lock.unlock() }
     violations = []
@@ -164,35 +172,35 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
 
   /// Every Space operation on `space` answers `status` (`503` offline, `403` access revoked). A
   /// `403` conversation Space credential request gets the authority's signed denial, as from `mls-ds`.
-  func setStatusOverride(_ status: Int?, forSpace space: String) {
+  public func setStatusOverride(_ status: Int?, forSpace space: String) {
     locked { statusOverrides[space] = status }
   }
 
-  func rateLimitInventory(for deviceID: String) {
+  public func rateLimitInventory(for deviceID: String) {
     locked { rateLimitedInventoryDevice = deviceID }
   }
 
-  var inventoryRateLimitResponseCount: Int {
+  public var inventoryRateLimitResponseCount: Int {
     locked { inventoryRateLimitResponses }
   }
 
   /// Serve each signed Space denial `forgery`d; `nil` serves it as the authority signed it.
-  func forgeSpaceDenials(_ forgery: SpaceDenialForgery?) {
+  public func forgeSpaceDenials(_ forgery: SpaceDenialForgery?) {
     locked { spaceDenialForgery = forgery }
   }
 
   /// Space operations on `space` answered with its status override so far.
-  func overrideRejections(forSpace space: String) -> Int {
+  public func overrideRejections(forSpace space: String) -> Int {
     locked { overrideRejections[space] ?? 0 }
   }
 
-  func recordCount(space: String, repo: String, collection: String) -> Int {
+  public func recordCount(space: String, repo: String, collection: String) -> Int {
     locked { records.keys.filter { $0.space == space && $0.repo == repo && $0.collection == collection }.count }
   }
 
   /// `messageId` of every sealed item across `collection` batch records (the server-visible
   /// `items` arrays), sorted and with repeats kept. Control-entry markers have `ctrl-` IDs.
-  func archivedMessageIds(space: String, repo: String, collection: String) -> [String] {
+  public func archivedMessageIds(space: String, repo: String, collection: String) -> [String] {
     locked {
       records.filter { $0.key.space == space && $0.key.repo == repo && $0.key.collection == collection }
         .flatMap { ($0.value.value as? JSON)?["items"] as? [JSON] ?? [] }
@@ -201,17 +209,17 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
     }
   }
 
-  var contractViolations: [String] { locked { violations } }
-  var sawMainThreadRequest: Bool { locked { mainThreadRequest } }
+  public var contractViolations: [String] { locked { violations } }
+  public var sawMainThreadRequest: Bool { locked { mainThreadRequest } }
 
   /// `getEntries` serves each listed message's application entry with one bit of its `I13`
   /// receipt signature flipped; the stored entry is unchanged, so `[]` serves every entry genuine.
-  func forgeReceipts(messageIds: Set<String>) {
+  public func forgeReceipts(messageIds: Set<String>) {
     locked { forgedReceiptMessageIds = messageIds }
   }
 
   /// Hex Labyrinth device key of the `account` mailbox device bound to chat device `chatDeviceId`.
-  func labyrinthDeviceKeyHex(account: String, chatDeviceId: String) -> String? {
+  public func labyrinthDeviceKeyHex(account: String, chatDeviceId: String) -> String? {
     locked {
       guard let chatKey = deviceKeys[account]?[chatDeviceId] else { return nil }
       let mailbox = "at:space/\(account)/blue.catbird.partridge.mailbox/self"
@@ -230,7 +238,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
 
   // MARK: - Dispatch
 
-  func handle(_ request: URLRequest, body: Data, onMainThread: Bool) -> Reply {
+  public func handle(_ request: URLRequest, body: Data, onMainThread: Bool) -> Reply {
     lock.lock()
     defer { lock.unlock() }
     if onMainThread {
@@ -270,7 +278,7 @@ final class NativeArchiveMockNetwork: @unchecked Sendable {
   }
 
   /// `PetrelPlatformTransport` `httpOverride` entry: the same dispatch `NativeArchiveMockURLProtocol` uses.
-  func handle(_ request: PlatformHttpRequest) -> PlatformHttpResponse {
+  public func handle(_ request: PlatformHttpRequest) -> PlatformHttpResponse {
     guard let url = URL(string: request.url) else {
       let reply = xrpcError(400, "InvalidRequest", "invalid URL")
       return PlatformHttpResponse(status: UInt16(reply.status), headers: [], body: reply.body)
@@ -2230,17 +2238,17 @@ private extension ISO8601DateFormatter {
 }
 
 /// Routes `MLSBoundedURLSession` traffic into `NativeArchiveMockNetwork.shared`.
-final class NativeArchiveMockURLProtocol: URLProtocol, @unchecked Sendable {
+public final class NativeArchiveMockURLProtocol: URLProtocol, @unchecked Sendable {
   private static let queue = DispatchQueue(
     label: "blue.catbird.mls.test.native-archive-urlprotocol",
     qos: .userInitiated,
     attributes: .concurrent
   )
 
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  public override class func canInit(with request: URLRequest) -> Bool { true }
+  public override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-  override func startLoading() {
+  public override func startLoading() {
     let request = self.request
     let body = Self.body(of: request)
     let onMain = Thread.isMainThread
@@ -2254,7 +2262,7 @@ final class NativeArchiveMockURLProtocol: URLProtocol, @unchecked Sendable {
     }
   }
 
-  override func stopLoading() {}
+  public override func stopLoading() {}
 
   private static func body(of request: URLRequest) -> Data {
     if let body = request.httpBody { return body }

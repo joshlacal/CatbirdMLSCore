@@ -130,7 +130,7 @@ jobs:
       - name: Select the Xcode toolchain required by the Swift packages
         run: |
           set -euo pipefail
-          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
           xcodebuild -version
           swift --version
 
@@ -148,18 +148,19 @@ jobs:
           fi
           df -h /
 
-      - name: Cache Cargo registry and macOS arm64 build outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Cargo registry and macOS arm64 build outputs
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             ~/.cargo/git/db
             native-inputs/catbird-mls/target
-          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          key: ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-macos-host-bindings-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-macos-host-bindings-
 
       - name: Audit native Rust lockfile with cargo-audit
         env:
@@ -199,6 +200,7 @@ jobs:
           echo "CATBIRD_MLS_FEATURES=$CATBIRD_MLS_FEATURES fixture-public-reads" >> "$GITHUB_ENV"
 
       - name: Build single aarch64-apple-darwin Rust slice
+        id: build-rust
         working-directory: native-inputs/catbird-mls
         run: |
           set -euo pipefail
@@ -234,8 +236,9 @@ jobs:
             -headers native-inputs/catbird-mls/build/libs/macos/Headers \
             -output CatbirdMLSCore/Sources/CatbirdMLSFFI.xcframework
 
-      - name: Cache SwiftPM build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore SwiftPM build cache
+        id: swiftpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: CatbirdMLSCore/.build
           key: mlscore-nightly-swift-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CatbirdMLSCore/Package.swift', 'CatbirdMLSCore/Scripts/ffi-release-inputs.json', 'CatbirdMLSCore/Sources/**', 'CatbirdMLSCore/Tests/**') }}
@@ -243,6 +246,7 @@ jobs:
             mlscore-nightly-swift-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Run full Swift test suite against local FFI
+        id: swift-tests
         working-directory: CatbirdMLSCore
         run: |
           set -euo pipefail
@@ -278,6 +282,26 @@ jobs:
             exit 1
           fi
           echo "Full CatbirdMLSCoreTests suite passed with zero XCTest skips"
+
+      - name: Save Cargo registry and macOS arm64 build outputs
+        if: always() && !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' && steps.build-rust.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            native-inputs/catbird-mls/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Save SwiftPM build cache
+        if: always() && !cancelled() && steps.swiftpm-cache.outputs.cache-hit != 'true' && steps.swift-tests.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: CatbirdMLSCore/.build
+          key: ${{ steps.swiftpm-cache.outputs.cache-primary-key }}
 
       - name: Preserve the nightly Swift test log
         if: failure()

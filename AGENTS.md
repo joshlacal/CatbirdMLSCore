@@ -30,6 +30,8 @@ See `~/Developer/AGENTS.md` for global agent guidelines.
 - `unset CATBIRD_MLS_FFI_PATH && CATBIRD_MLS_LOCAL_INTEGRATION=0 ~/.cargo/bin/ctl run --slot xcode -- swift build` — build with this revision’s remote framework and Swift dependencies.
 - `CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh` — rebuild the 7-target Apple XCFramework and generated interface from sibling `catbird-mls`, `catbird-atproto`, and `labyrinth`; then regenerate and verify `DevelopmentIntegration/spaces-apple-artifact-manifest.json` (see `DevelopmentIntegration/README.md`).
 - `python3 -m unittest discover -s Scripts/tests -v` — FFI and manifest tooling tests.
+- `brew install lefthook swiftlint swiftformat && lefthook install` — install local git hooks (`swiftlint` + `swiftformat` on staged Swift files matching `.github/workflows/ci.yml`).
+- `lefthook run pre-commit && lefthook run pre-push` — manual hook check for Jujutsu (`jj`) users since `jj` does not invoke native git hooks automatically.
 
 ## Coding Style & Naming Conventions
 - Xcode 27 with Swift 6.4 for the pinned dependencies. The package manifest uses Swift tools 6.0 and selects Swift 5 language mode for the UniFFI bindings. Deployment targets are iOS 18 and macOS 15.

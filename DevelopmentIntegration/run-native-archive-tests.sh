@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Build a separate, non-distributable host for the in-process archive tests.
+# Local developer workflow: build a separate, non-distributable macOS debug host
+# (`--cfg catbird_mls_xctest_fixture`) for running the in-process archive fixture
+# tests locally. Daily automated CI coverage of the 19 synthetic `did:plc`
+# fixture tests is owned by `.github/workflows/nightly-local-ffi.yml`.
 set -euo pipefail
 
 if [[ $# -ne 1 || ! -f "$1/CatbirdMLSFFI.h" || ! -f "$1/module.modulemap" ]]; then
@@ -20,7 +23,7 @@ mkdir -p "$host/Sources"
 ln -s "$core/../Petrel" "$work/Petrel"
 ln -s "$core/../PetrelCatbird" "$work/PetrelCatbird"
 cp "$core/DevelopmentIntegration/NativeArchiveHost/Package.swift" "$host/"
-cp -R "$core/Sources/CatbirdMLS" "$core/Sources/CatbirdMLSCore" "$core/Sources/CatbirdMLSCoreMacrosPlugin" "$host/Sources/"
+cp -R "$core/Sources/CatbirdMLS" "$core/Sources/CatbirdMLSCore" "$core/Sources/CatbirdMLSCoreMacrosPlugin" "$core/Sources/CatbirdMLSTestSupport" "$host/Sources/"
 cp -R "$core/Tests" "$host/"
 export CARGO_TARGET_DIR="$work/target"
 export MACOSX_DEPLOYMENT_TARGET=15.0

@@ -21,14 +21,146 @@ concurrency:
   group: publish-verified-ffi
   cancel-in-progress: false
 jobs:
-  public-package:
-    runs-on: macos-26
+  verify-release:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      release_tag: ${{ steps.stage.outputs.release_tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONDONTWRITEBYTECODE: "1"
+      FINAL_COMMIT_SHA: ${{ inputs.final_commit_sha }}
+      EXPECTED_ARTIFACT_ID: ${{ inputs.expected_artifact_id }}
+      EXPECTED_ARCHIVE_SHA256: ${{ inputs.expected_archive_sha256 }}
+    steps:
+      - name: Require dispatch from default branch main
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          [[ "$FINAL_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - name: Check out trusted main scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: trusted
+          persist-credentials: false
+      - name: Check out target release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.final_commit_sha }}
+          path: target
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify open same-repository release PR and commit lineage
+        run: |
+          set -euo pipefail
+          mkdir -p .build/ffi-artifact-work
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" \
+            | jq 'add // []' > .build/ffi-artifact-work/open-release-prs.json
+          jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg sha "$FINAL_COMMIT_SHA" \
+            '
+              [ .[] | select(
+                .state == "open"
+                and .base.ref == "main"
+                and .base.repo.full_name == $repo
+                and (.head.repo != null)
+                and .head.repo.full_name == $repo
+                and .head.ref != "main"
+                and .head.sha == $sha
+              ) ] | length >= 1
+            ' .build/ffi-artifact-work/open-release-prs.json > /dev/null
+          git -C target show-ref --verify --quiet refs/remotes/origin/main
+          git -C target merge-base "$FINAL_COMMIT_SHA" refs/remotes/origin/main > /dev/null
+          source_sha="$(jq -er '.sources.CatbirdMLSCore' target/Scripts/ffi-release-inputs.json)"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          git -C target merge-base --is-ancestor "$source_sha" "$FINAL_COMMIT_SHA"
+      - name: Retrieve and verify immutable build artifact
+        run: |
+          set -euo pipefail
+          mkdir -p .build/ffi-artifact-work
+          run_id="$(jq -er '.source_run_id' target/Scripts/ffi-release-inputs.json)"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > .build/ffi-artifact-work/source-run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" > .build/ffi-artifact-work/source-artifacts.json
+          artifact_id="$(python3 trusted/Scripts/ffi-artifacts.py select --target-root target --workspace .build/ffi-artifact-work)"
+          test "$artifact_id" = "$EXPECTED_ARTIFACT_ID"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > .build/ffi-artifact-work/build-artifact.zip
+          python3 trusted/Scripts/ffi-artifacts.py verify --target-root target --workspace .build/ffi-artifact-work
+          tag="$(jq -er '.release_tag' target/Scripts/ffi-release-inputs.json)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > .build/ffi-artifact-work/release-tag.json
+          python3 trusted/Scripts/ffi-artifacts.py publication --target-root target --workspace .build/ffi-artifact-work
+      - name: Stage verified release assets and manifest
+        id: stage
+        run: |
+          set -euo pipefail
+          tag="$(jq -er '.release_tag' .build/ffi-artifact-work/metadata/handoff-receipt.json)"
+          source_sha="$(jq -er '.source_head_sha' .build/ffi-artifact-work/metadata/handoff-receipt.json)"
+          archive_sha="$(jq -er '.archive_sha256' .build/ffi-artifact-work/metadata/handoff-receipt.json)"
+          test "$archive_sha" = "$EXPECTED_ARCHIVE_SHA256"
+          rm -rf staged-release
+          mkdir -p staged-release/assets staged-release/metadata
+          cp .build/ffi-artifact-work/unpacked/CatbirdMLSFFI.xcframework.zip staged-release/assets/
+          cp .build/ffi-artifact-work/unpacked/CatbirdMLSFFI.xcframework.zip.sha256 staged-release/assets/
+          for file in \
+            CatbirdMLS.swift \
+            CatbirdMLSFFI.h \
+            CatbirdMLSFFI.modulemap \
+            ffi-provenance.json \
+            handoff-receipt.json \
+            CatbirdMLSCore.Package.resolved \
+            PetrelCatbird.Package.resolved; do
+            cp ".build/ffi-artifact-work/metadata/$file" staged-release/assets/
+          done
+          cp -R .build/ffi-artifact-work/metadata/. staged-release/metadata/
+          jq -n \
+            --arg release_tag "$tag" \
+            --arg final_commit_sha "$FINAL_COMMIT_SHA" \
+            --arg source_commit_sha "$source_sha" \
+            --arg artifact_id "$EXPECTED_ARTIFACT_ID" \
+            --arg archive_sha256 "$archive_sha" \
+            '{
+              release_tag: $release_tag,
+              final_commit_sha: $final_commit_sha,
+              source_commit_sha: $source_commit_sha,
+              artifact_id: $artifact_id,
+              archive_sha256: $archive_sha256
+            }' > staged-release/release-manifest.json
+          printf 'release_tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Upload verified release staging artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-ffi-release
+          path: staged-release/
+          retention-days: 1
+          if-no-files-found: error
+  public-package:
+    needs: verify-release
+    runs-on: xcode-27
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.final_commit_sha }}
           persist-credentials: false
+      - name: Show toolchain
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun swift --version
       - name: Evaluate the final Swift package as an external consumer
         env:
           CATBIRD_MLS_LOCAL_INTEGRATION: "0"
@@ -40,7 +172,7 @@ jobs:
             | length == 1 and .[0].checksum == $checksum and (.[0].url | startswith("https://"))
           ' "$RUNNER_TEMP/package.json"
   publish:
-    needs: public-package
+    needs: [verify-release, public-package]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -48,55 +180,47 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      PYTHONDONTWRITEBYTECODE: "1"
-      FINAL_COMMIT_SHA: ${{ github.event.inputs.final_commit_sha }}
-      EXPECTED_ARTIFACT_ID: ${{ github.event.inputs.expected_artifact_id }}
-      EXPECTED_ARCHIVE_SHA256: ${{ github.event.inputs.expected_archive_sha256 }}
+      RELEASE_TAG: ${{ needs.verify-release.outputs.release_tag }}
+      FINAL_COMMIT_SHA: ${{ inputs.final_commit_sha }}
+      EXPECTED_ARCHIVE_SHA256: ${{ inputs.expected_archive_sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download verified release artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ github.event.inputs.final_commit_sha }}
-          persist-credentials: false
-      - name: Retrieve the same immutable build artifact
+          name: verified-ffi-release
+          path: staged-release
+      - name: Re-verify checksum and publish original paired assets without creating or replacing a tag
         run: |
-          mkdir -p .build/ffi-artifact-work
-          run_id="$(python3 -c 'import json; print(json.load(open("Scripts/ffi-release-inputs.json"))["source_run_id"])')"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > .build/ffi-artifact-work/source-run.json
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" > .build/ffi-artifact-work/source-artifacts.json
-          artifact_id="$(python3 Scripts/ffi-artifacts.py select)"
-          test "$artifact_id" = "$EXPECTED_ARTIFACT_ID"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > .build/ffi-artifact-work/build-artifact.zip
-          python3 Scripts/ffi-artifacts.py verify
-      - name: Check final package source, public manifest and existing tag
-        run: |
-          source_sha="$(python3 -c 'import json; print(json.load(open("Scripts/ffi-release-inputs.json"))["sources"]["CatbirdMLSCore"])')"
-          git fetch --no-tags --depth=1 origin "$source_sha"
-          tag="$(python3 -c 'import json; print(json.load(open("Scripts/ffi-release-inputs.json"))["release_tag"])')"
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > .build/ffi-artifact-work/release-tag.json
-          python3 Scripts/ffi-artifacts.py publication
-      - name: Publish original paired assets without creating or replacing a tag
-        run: |
-          tag="$(python3 -c 'import json; print(json.load(open("Scripts/ffi-release-inputs.json"))["release_tag"])')"
-          gh release create "$tag" \
-            .build/ffi-artifact-work/unpacked/CatbirdMLSFFI.xcframework.zip \
-            .build/ffi-artifact-work/unpacked/CatbirdMLSFFI.xcframework.zip.sha256 \
-            .build/ffi-artifact-work/metadata/CatbirdMLS.swift \
-            .build/ffi-artifact-work/metadata/CatbirdMLSFFI.h \
-            .build/ffi-artifact-work/metadata/CatbirdMLSFFI.modulemap \
-            .build/ffi-artifact-work/metadata/ffi-provenance.json \
-            .build/ffi-artifact-work/metadata/handoff-receipt.json \
-            .build/ffi-artifact-work/metadata/CatbirdMLSCore.Package.resolved \
-            .build/ffi-artifact-work/metadata/PetrelCatbird.Package.resolved \
+          set -euo pipefail
+          test -n "$RELEASE_TAG"
+          test "$(jq -er '.release_tag' staged-release/release-manifest.json)" = "$RELEASE_TAG"
+          test "$(jq -er '.final_commit_sha' staged-release/release-manifest.json)" = "$FINAL_COMMIT_SHA"
+          test "$(jq -er '.archive_sha256' staged-release/release-manifest.json)" = "$EXPECTED_ARCHIVE_SHA256"
+          printf '%s  %s\n' "$EXPECTED_ARCHIVE_SHA256" "staged-release/assets/CatbirdMLSFFI.xcframework.zip" | sha256sum -c -
+          tag_type="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.type')"
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')"
+          test "$tag_type" = "commit"
+          test "$tag_sha" = "$FINAL_COMMIT_SHA"
+          gh release create "$RELEASE_TAG" \
+            staged-release/assets/CatbirdMLSFFI.xcframework.zip \
+            staged-release/assets/CatbirdMLSFFI.xcframework.zip.sha256 \
+            staged-release/assets/CatbirdMLS.swift \
+            staged-release/assets/CatbirdMLSFFI.h \
+            staged-release/assets/CatbirdMLSFFI.modulemap \
+            staged-release/assets/ffi-provenance.json \
+            staged-release/assets/handoff-receipt.json \
+            staged-release/assets/CatbirdMLSCore.Package.resolved \
+            staged-release/assets/PetrelCatbird.Package.resolved \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "CatbirdMLSFFI $tag" \
+            --title "CatbirdMLSFFI $RELEASE_TAG" \
             --notes "Paired Swift bindings and framework from the recorded successful immutable build. The existing version tag names the final package commit with its matching public binary URL and checksum." \
             --latest
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > .build/ffi-artifact-work/release-tag.json
-          python3 Scripts/ffi-artifacts.py publication
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > .build/ffi-artifact-work/metadata/published-release.json
+          post_tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')"
+          test "$post_tag_sha" = "$FINAL_COMMIT_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > staged-release/metadata/published-release.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffi-publication-receipt
-          path: .build/ffi-artifact-work/metadata/
+          path: staged-release/metadata/
           include-hidden-files: true
           if-no-files-found: error

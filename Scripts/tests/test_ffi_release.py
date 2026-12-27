@@ -82,11 +82,11 @@ class ReleaseGuards(unittest.TestCase):
         self.assertEqual(len(proof['libraries']), 4)
         self.assertEqual(len(proof['paired_files_sha256']), 3)
 
-    def test_migrated_release_records_independent_native_sdk_pins(self):
+    def test_migrated_release_records_native_sdk_pins(self):
         hashes = {'Petrel-rust': 'a' * 64, 'PetrelCatbird-rust': 'b' * 64}
         with patch.object(ffi, 'native_sdks', return_value=hashes):
             with patch.dict(os.environ, {'PETREL_RUST_REF': '0' * 40}):
-                with self.assertRaisesRegex(ValueError, 'Petrel-rust checkout differs'):
+                with self.assertRaisesRegex(ValueError, 'Native Petrel revision 0{40} .* differs from Swift Petrel'):
                     ffi.preflight(self.root)
             ffi.preflight(self.root)
         inputs = json.loads((self.root / 'release-support/inputs.json').read_text())
@@ -96,23 +96,25 @@ class ReleaseGuards(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Native SDK sources changed'):
                 ffi.verify(self.root)
 
-    def test_preflight_rejects_split_petrel_catbird_pair_before_touching_inputs(self):
-        with patch.dict(os.environ, {'PETREL_CATBIRD_RUST_REF': 'f' * 40}):
-            with self.assertRaisesRegex(ValueError, 'Native PetrelCatbird revision f{40} .* differs from Swift PetrelCatbird'):
-                ffi.preflight(self.root)
-            with self.assertRaisesRegex(ValueError, 'petrel_catbird_rust_ref'):
-                ffi.check_paired_inputs()
+    def test_preflight_rejects_split_sdk_pairs_before_touching_inputs(self):
+        for sdk, rust_env in (('Petrel', 'PETREL_RUST_REF'), ('PetrelCatbird', 'PETREL_CATBIRD_RUST_REF')):
+            with self.subTest(sdk=sdk), patch.dict(os.environ, {rust_env: 'f' * 40}):
+                with self.assertRaisesRegex(ValueError, f'Native {sdk} revision f{{40}} .* differs from Swift {sdk}'):
+                    ffi.preflight(self.root)
+                with self.assertRaisesRegex(ValueError, rust_env.lower()):
+                    ffi.check_paired_inputs()
         ffi.run.assert_not_called()
         self.assertFalse((self.root / 'release-support').exists())
 
     def test_paired_inputs_accept_omitted_or_equal_native_refs(self):
         ffi.check_paired_inputs()
-        with patch.dict(os.environ, {'PETREL_RUST_REF': '0' * 40,
+        with patch.dict(os.environ, {'PETREL_RUST_REF': self.revisions['Petrel'],
                                      'PETREL_CATBIRD_RUST_REF': self.revisions['PetrelCatbird']}):
-            ffi.check_paired_inputs()  # Petrel's Swift and Rust revisions may differ.
-        with patch.dict(os.environ, {'PETREL_CATBIRD_REF': 'main'}):
-            with self.assertRaisesRegex(ValueError, 'PETREL_CATBIRD_REF must be a full commit SHA'):
-                ffi.check_paired_inputs()
+            ffi.check_paired_inputs()
+        for swift_env in ('PETREL_REF', 'PETREL_CATBIRD_REF'):
+            with self.subTest(swift_env=swift_env), patch.dict(os.environ, {swift_env: 'main'}):
+                with self.assertRaisesRegex(ValueError, f'{swift_env} must be a full commit SHA'):
+                    ffi.check_paired_inputs()
 
     def test_rejects_moving_ref(self):
         with patch.dict(os.environ, {'CATBIRD_MLS_REF': 'main'}):
@@ -380,45 +382,11 @@ class ParallelMatrixAssemblyGuards(unittest.TestCase):
         self.assertEqual(len(marker['librarySHA256']), 4)
         self.assertEqual(len(list((self.root / 'release-support/slices').glob('*-manifest.json'))), 4)
 
-    def test_staged_writer_survives_every_apple_slice(self):
-        features = ['labyrinth', 'state-v4-compat']
-        with patch.dict(os.environ, {'RELEASE_TAG': 'v1.5.49', 'CATBIRD_MLS_FEATURES': ','.join(features)}):
-            ffi.preflight(self.root)
-            inputs = json.loads((self.root / 'release-support/inputs.json').read_text())
-            self.assertEqual(inputs['features'], features)
-            slices = self.produce_all_slices()
-            ffi.assemble(self.root, slices)
-            ffi.verify(self.root)
-            marker = self.root / 'Sources/CatbirdMLSFFI.xcframework/labyrinth-space-protocol.json'
-            evidence = json.loads(marker.read_text())
-            self.assertEqual(evidence['features'], features)
-            self.assertEqual(len(evidence['librarySHA256']), 4)
-            for path in slices.glob('*/slice-manifest.json'):
-                self.assertEqual(json.loads(path.read_text())['features'], features)
-            marker.write_text(json.dumps({**evidence, 'features': ['labyrinth']}))
-            with self.assertRaisesRegex(ValueError, 'framework features'):
-                ffi.verify(self.root)
-
-    def test_v1_5_50_also_requires_the_v4_writer(self):
-        for tag in ('v1.5.49', 'v1.5.50'):
-            with patch.dict(os.environ, {'RELEASE_TAG': tag, 'CATBIRD_MLS_FEATURES': 'labyrinth'}):
-                with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
-                    ffi.check_writer_features(tag, ['labyrinth'])
-        ffi.check_writer_features('v1.5.51', ['labyrinth'])
-
-    def test_staged_writer_rejects_default_and_drifted_features(self):
-        with patch.dict(os.environ, {'RELEASE_TAG': 'v1.5.49'}):
-            with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
-                ffi.preflight(self.root)
-            with patch.dict(os.environ, {'CATBIRD_MLS_FEATURES': 'labyrinth,state-v4-compat'}):
-                ffi.preflight(self.root)
-                slices = self.produce_all_slices()
-            with self.assertRaisesRegex(ValueError, 'features'):
-                ffi.assemble(self.root, slices)
-
-    def test_release_workflow_passes_staged_features_to_cargo(self):
+    def test_release_workflow_passes_default_features_to_cargo(self):
         workflow = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()
-        self.assertIn("(inputs.release_tag == 'v1.5.49' || inputs.release_tag == 'v1.5.50') && 'labyrinth,state-v4-compat' || 'labyrinth'", workflow)
+        self.assertIn('CATBIRD_MLS_FEATURES: "labyrinth"', workflow)
+        self.assertNotIn('v1.5.49', workflow)
+        self.assertNotIn('v1.5.50', workflow)
         self.assertIn('Scripts/build-ffi-slices.sh', workflow)
         builder = (Path(__file__).parents[1] / 'build-ffi-slices.sh').read_text()
         self.assertIn('cargo build --locked --release --target "$target" --features "$CATBIRD_MLS_FEATURES"', builder)
@@ -590,6 +558,34 @@ echo "cargo $1" >> "{log}"
         preflight_job = text.split('\n  preflight:\n', 1)[1].split('\n  build-slices:\n', 1)[0]
         self.assertLess(preflight_job.index('ffi-release.py check-paired-inputs'),
                         preflight_job.index('repository: joshlacal/catbird-mls'))
+
+    def test_build_ffi_assemble_has_bounded_sccache_and_swiftpm_caches_without_fixture_flags(self):
+        text = (Path(__file__).parents[2] / '.github/workflows/build-ffi.yml').read_text()
+        # Production and published XCFrameworks must never enable fixture-only paths.
+        self.assertNotIn('fixture-public-reads', text)
+        self.assertNotIn('catbird_mls_xctest_fixture', text)
+        assemble_section = text.split('\n  assemble:\n', 1)[1]
+        self.assertIn('path: PetrelCatbird/.build', assemble_section)
+        self.assertIn('path: CatbirdMLSCore/.build', assemble_section)
+        self.assertIn('SCCACHE_SHA256:', assemble_section)
+        self.assertIn('SCCACHE_CACHE_SIZE=', assemble_section)
+        self.assertIn('RUSTC_WRAPPER=', assemble_section)
+        self.assertIn('path: ~/.cache/sccache', assemble_section)
+        self.assertIn('actions/cache/restore@', assemble_section)
+        self.assertIn('actions/cache/save@', assemble_section)
+
+    def test_nightly_workflow_splits_cache_restore_save_and_guards_fixture_patches(self):
+        text = (Path(__file__).parents[2] / '.github/workflows/nightly-local-ffi.yml').read_text()
+        self.assertNotIn('uses: actions/cache@', text)
+        self.assertEqual(text.count('uses: actions/cache/restore@'), 2)
+        self.assertEqual(text.count('uses: actions/cache/save@'), 2)
+        self.assertIn("if: always() && !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' && steps.build-rust.outcome == 'success'", text)
+        self.assertIn("if: always() && !cancelled() && steps.swiftpm-cache.outputs.cache-hit != 'true' && steps.swift-tests.outcome != 'skipped'", text)
+        # Both fixture patches must remain guarded by source checks so they auto-skip when upstream pins include them.
+        self.assertIn("if ! grep -q '^fixture-public-reads' Cargo.toml; then", text)
+        self.assertIn('nightly-fixture-public-reads.patch', text)
+        self.assertIn("if grep -q 'fixture.is_some() || cfg!(test)' src/client/public_read.rs; then", text)
+        self.assertIn('nightly-fixture-public-reads-batch.patch', text)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
 import CatbirdMLS
 @testable import CatbirdMLSCore
+import CatbirdMLSTestSupport
 import Foundation
 import Petrel
 import PetrelCatbird
@@ -32,7 +33,9 @@ final class CircleStoryRoundTripTests: XCTestCase { // swiftlint:disable:this ty
     let blob: BlobCrypto.EncryptedBlob
     let picture: CircleStoryPictureKey
     var createdAt: Date
-    var half: Data { outcome.serviceHalf }
+    var half: Data {
+      outcome.serviceHalf
+    }
   }
 
   private enum Outcome: Equatable {
@@ -66,9 +69,13 @@ final class CircleStoryRoundTripTests: XCTestCase { // swiftlint:disable:this ty
 
   override func tearDown() async throws {
     XCTAssertEqual(network.contractViolations, [])
-    for client in clients { await client.close() }
+    for client in clients {
+      await client.close()
+    }
     clients = []
-    for root in roots { trash(root) }
+    for root in roots {
+      trash(root)
+    }
     roots = []
     try await super.tearDown()
   }
@@ -259,7 +266,9 @@ final class CircleStoryRoundTripTests: XCTestCase { // swiftlint:disable:this ty
         copy[key] = try mapBytes(XCTUnwrap(sealed[key] as? [String: Any])) { flipped($0) }
       }
       let result = try await open(member, posted, sealedJSON: json(copy))
-      if case .opened = result { XCTFail("\(key) altered and still opened") }
+      if case .opened = result {
+        XCTFail("\(key) altered and still opened")
+      }
     }
     // And of the owner's epoch inside it.
     let epoch = try XCTUnwrap(sealed["authorEpoch"] as? [String: Any])
@@ -269,12 +278,16 @@ final class CircleStoryRoundTripTests: XCTestCase { // swiftlint:disable:this ty
       var copy = sealed
       copy["authorEpoch"] = changed
       let result = try await open(member, posted, sealedJSON: json(copy))
-      if case .opened = result { XCTFail("authorEpoch.\(key) altered and still opened") }
+      if case .opened = result {
+        XCTFail("authorEpoch.\(key) altered and still opened")
+      }
     }
     var swapped = sealed
     swapped["ciphertext"] = try object(other.story.sealedJSON)["ciphertext"]
     let result = try await open(member, posted, sealedJSON: json(swapped))
-    if case .opened = result { XCTFail("another story's ciphertext opened") }
+    if case .opened = result {
+      XCTFail("another story's ciphertext opened")
+    }
   }
 
   func testExpiryIsDecidedByTheTimePassedIn() async throws {
@@ -290,7 +303,9 @@ final class CircleStoryRoundTripTests: XCTestCase { // swiftlint:disable:this ty
         XCTAssertEqual(over, .notOpenable, "+\(later)s")
       }
       let early = await open(account, posted, now: created.addingTimeInterval(-86400))
-      if case .opened = early { XCTFail("opened a day before it was made") }
+      if case .opened = early {
+        XCTFail("opened a day before it was made")
+      }
     }
   }
 
@@ -348,7 +363,9 @@ final class CircleStoryRoundTripTests: XCTestCase { // swiftlint:disable:this ty
     let kept = await open(member, after)
     XCTAssertEqual(kept, .opened(after.picture), "remaining device")
     let gone = await open(second, after)
-    if case .opened = gone { XCTFail("the removed device opened a story sealed after its removal") }
+    if case .opened = gone {
+      XCTFail("the removed device opened a story sealed after its removal")
+    }
   }
 
   /// The owner's epoch moves when a device is added with the recovery code, and again when one
@@ -523,20 +540,28 @@ final class CircleStoryRoundTripTests: XCTestCase { // swiftlint:disable:this ty
     _ value: Any, _ options: JSONSerialization.WritingOptions = [], escapeSlashes: Bool = false
   ) throws -> String {
     var options = options
-    if !escapeSlashes { options.insert(.withoutEscapingSlashes) }
+    if !escapeSlashes {
+      options.insert(.withoutEscapingSlashes)
+    }
     return try text(JSONSerialization.data(withJSONObject: value, options: options))
   }
 
   private func mapBytes(_ value: Any, _ change: (String) -> String) -> Any {
     if let map = value as? [String: Any] {
-      if map.count == 1, let text = map["$bytes"] as? String { return ["$bytes": change(text)] }
+      if map.count == 1, let text = map["$bytes"] as? String {
+        return ["$bytes": change(text)]
+      }
       return map.mapValues { mapBytes($0, change) }
     }
-    if let list = value as? [Any] { return list.map { mapBytes($0, change) } }
+    if let list = value as? [Any] {
+      return list.map { mapBytes($0, change) }
+    }
     return value
   }
 
-  private func unpadded(_ text: String) -> String { String(text.prefix { $0 != "=" }) }
+  private func unpadded(_ text: String) -> String {
+    String(text.prefix { $0 != "=" })
+  }
 
   private func padded(_ text: String) -> String {
     let bare = unpadded(text)

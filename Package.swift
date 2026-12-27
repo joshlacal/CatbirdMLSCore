@@ -45,11 +45,11 @@ if !forceRemote,
   sdkDependencies = [
     .package(
       url: "https://github.com/joshlacal/Petrel.git",
-      revision: "ed090a160b1bb3e0f897dfcc541d9f8c261c428d"
+      revision: "e3c7df15838a70c047e57b8998be92f7414e4a7b"
     ),
     .package(
       url: "https://github.com/joshlacal/PetrelCatbird.git",
-      revision: "f3bf6202c4b1fa480ff1b88902a10574e88aa4b2"
+      revision: "337334b5c25e0ee5c0a2e9eeb6d5adace3a9cede"
     ),
   ]
 }
@@ -141,8 +141,8 @@ let selectedLocalRelativeFFI: String? = {
 func publishedArtifact() -> Target {
   let target: Target = .binaryTarget(
     name: "CatbirdMLSFFI",
-    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.60/CatbirdMLSFFI.xcframework.zip",
-    checksum: "c99caa64459d0d9880c3aa704f50d466b664fb8dab653958d61b5aa78d57119e"
+    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.61/CatbirdMLSFFI.xcframework.zip",
+    checksum: "8fd7c94089e0cb5415b1df8c654efee2264507debbd4b3b18cefff324e185208"
   )
   // SwiftPM evaluates repository revisions through a virtual /Package.swift before
   // creating a checkout. Only the manifest is materialized for that subprocess.
@@ -192,6 +192,10 @@ let package = Package(
       name: "CatbirdNetGuard",
       targets: ["CatbirdNetGuard"]
     ),
+    .library(
+      name: "CatbirdMLSTestSupport",
+      targets: ["CatbirdMLSTestSupport"]
+    ),
   ],
   dependencies: sdkDependencies + [
     .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
@@ -238,6 +242,14 @@ let package = Package(
         .swiftLanguageMode(.v5),
       ]
     ),
+    .target(
+      name: "CatbirdMLSTestSupport",
+      dependencies: [
+        "CatbirdMLS",
+        "Petrel",
+        .product(name: "PetrelCatbird", package: "PetrelCatbird"),
+      ]
+    ),
     ffiTarget,
     .testTarget(
       name: "CatbirdNetGuardTests",
@@ -252,7 +264,7 @@ let package = Package(
     ),
     .testTarget(
       name: "CatbirdMLSCoreTests",
-      dependencies: ["CatbirdMLSCore", "CatbirdMLS"],
+      dependencies: ["CatbirdMLSCore", "CatbirdMLS", "CatbirdMLSTestSupport"],
       resources: [.copy("SignedWakeFixture")],
       swiftSettings: [
         .define("CATBIRD_MLS_CLEAN_SLATE"),

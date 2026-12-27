@@ -77,7 +77,9 @@ final class MLSRealtimeRepairScheduler {
   private func runLadder(_ repair: Repair, _ delays: ArraySlice<Duration>) async -> LadderResult {
     var rateLimited = false
     for delay in delays {
-      if delay == Self.rateLimitDelay, !rateLimited { break }
+      if delay == Self.rateLimitDelay, !rateLimited {
+        break
+      }
       do {
         try await sleep(delay)
         try Task.checkCancellation()

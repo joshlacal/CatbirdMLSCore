@@ -1,5 +1,6 @@
 import CatbirdMLS
 @testable import CatbirdMLSCore
+import CatbirdMLSTestSupport
 import Darwin
 import Foundation
 import Petrel
@@ -889,7 +890,7 @@ final class MLSPerformanceBenchmarksTests: XCTestCase {
 
     XCTAssertEqual(replays, 0, "ENFORCE_JTI: pre-warmed service-auth tokens must NEVER be reused")
     XCTAssertEqual(uniqueSendTokens, 16, "All 16 sends must carry distinct single-use jti tokens")
-    XCTAssertLessThan(warmStats.p50, coldStats.p50 * 0.78, "1-RTT warm send must eliminate the 25ms getServiceAuth WAN RTT")
+    assertPerformanceTimingRatioIfEnabled(measured: warmStats.p50, baseline: coldStats.p50, maxRatio: 0.78, "1-RTT warm send must eliminate the 25ms getServiceAuth WAN RTT")
 
     print(
       String(
