@@ -56,6 +56,9 @@ For early iOS simulator verification, `CATBIRD_MLS_APPLE_SCOPE=ios-arm64-simulat
 
 ## Native archive fixture suite on macOS
 
-The native SDK resolves public DID documents and signed repositories over its own anonymous HTTPS client. Private test identities in the Swift archive fixture have no public PLC registrations. Run their broad regression suite against a separate macOS debug archive using the SDK's in-memory public reader. The fixture supplies each test identity's document and keys. The same account binding, Space credential, receipt, signed repository and MLS verification still run.
+The native SDK resolves public DID documents and signed repositories over its own anonymous HTTPS client. Private test identities in the Swift archive fixture have no public PLC registrations.
+
+- **Automated daily CI coverage:** `.github/workflows/nightly-local-ffi.yml` owns daily automated coverage of the 19 synthetic `did:plc` fixture tests (plus Circle story round trips) against a locally compiled macOS `fixture-public-reads` FFI slice, while PR CI (`Scripts/ci-swift-test.sh`) runs against the published release XCFramework.
+- **Local developer workflow:** `DevelopmentIntegration/run-native-archive-tests.sh` is a local Apple Silicon developer workflow (not invoked by CI) for running the broad regression suite against a separate macOS debug archive built with `--cfg catbird_mls_xctest_fixture`. The fixture supplies each test identity's document and keys, while the same account binding, Space credential, receipt, signed repository and MLS verification still run.
 
 With the candidate SDK and Petrel sibling checkouts, supply the matching FFI slice's Headers directory and the replay-verified Golden50 corpus. Run `CATBIRD_GOLDEN_50_DIR=/path/to/verified-corpus DevelopmentIntegration/run-native-archive-tests.sh /path/to/macos-arm64/Headers`. The script generates fresh signed wake state, runs all Swift test targets, and prints its private temporary workspace. Its test package has no distributable product. Run the official signed-wake artifact qualification separately on the unmodified release binary.

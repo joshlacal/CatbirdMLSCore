@@ -2,10 +2,11 @@
 # Runs the package's Swift tests against either the published CatbirdMLSFFI
 # release (default: CATBIRD_MLS_LOCAL_INTEGRATION=0, used by PR CI) or a
 # locally built release XCFramework (CATBIRD_MLS_LOCAL_INTEGRATION=1, used by
-# build-ffi.yml), skipping only Golden50 and the 19 synthetic-`did:plc` tests
-# that require the non-distributable debug `--cfg catbird_mls_xctest_fixture`
-# archive (`DevelopmentIntegration/run-native-archive-tests.sh`), and the Circle
-# story round trips, which nightly-local-ffi.yml runs.
+# build-ffi.yml), skipping only Golden50, the 19 synthetic-`did:plc` fixture
+# tests, and the Circle story round trips. Daily automated CI coverage of the
+# 19 fixture tests and Circle story round trips is owned by
+# `.github/workflows/nightly-local-ffi.yml`; developers can also run the archive
+# fixture suite locally via `DevelopmentIntegration/run-native-archive-tests.sh`.
 #
 # Usage: Scripts/ci-swift-test.sh [LOG_FILE]
 set -euo pipefail
