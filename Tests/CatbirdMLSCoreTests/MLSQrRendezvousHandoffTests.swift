@@ -245,8 +245,10 @@ struct MLSQrRendezvousHandoffTests {
       #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval","signature":{"$bytes":"not!valid!base64"}}"#
     )
   }
+}
 
-  private static func assertInvalidIdentity(
+private extension MLSQrRendezvousHandoffTests {
+  static func assertInvalidIdentity(
     _ invalid: MLSQrRendezvousDeviceIdentity,
     nonce: String
   ) throws {
@@ -268,7 +270,7 @@ struct MLSQrRendezvousHandoffTests {
     }
   }
 
-  private static func assertInvalidNonce(
+  static func assertInvalidNonce(
     _ badNonce: String,
     identity: MLSQrRendezvousDeviceIdentity
   ) throws {
@@ -290,7 +292,7 @@ struct MLSQrRendezvousHandoffTests {
     }
   }
 
-  private static func assertIntegrityMismatch(
+  static func assertIntegrityMismatch(
     identity: MLSQrRendezvousDeviceIdentity,
     nonce: String,
     expectedJkt: String
@@ -306,7 +308,7 @@ struct MLSQrRendezvousHandoffTests {
     }
   }
 
-  private static func assertMalformedCertificate(_ certJSON: String) {
+  static func assertMalformedCertificate(_ certJSON: String) {
     #expect(throws: PartridgeSiblingLeafApprovalError.malformedSiblingLeafCertificate) {
       _ = try PartridgeSiblingLeafApprovalAssembly.assemble(siblingLeafCertJson: certJSON)
     }
