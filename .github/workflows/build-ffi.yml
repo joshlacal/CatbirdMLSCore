@@ -383,9 +383,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: PetrelCatbird/.build
-          key: petrel-catbird-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.0-${{ hashFiles('PetrelCatbird/Package.swift', 'PetrelCatbird/Package.resolved', 'Petrel/Package.swift', 'PetrelCatbird/Sources/**', 'PetrelCatbird/Tests/**') }}
+          key: petrel-catbird-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('PetrelCatbird/Package.swift', 'PetrelCatbird/Package.resolved', 'Petrel/Package.swift', 'PetrelCatbird/Sources/**', 'PetrelCatbird/Tests/**') }}
           restore-keys: |
-            petrel-catbird-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.0-
+            petrel-catbird-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.1-
 
       - name: Test the Swift SDK overlay
         working-directory: PetrelCatbird
@@ -450,10 +450,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache
-          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-sccache-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}-${{ github.run_id }}
+          key: ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-sccache-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-sccache-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}-
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-sccache-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-sccache-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-sccache-
 
       - name: Build and package every slice on this runner
         if: inputs.runner_mode != 'matrix'
@@ -482,9 +482,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: CatbirdMLSCore/.build
-          key: mlscore-ffi-assemble-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.0-${{ hashFiles('CatbirdMLSCore/Package.swift', 'CatbirdMLSCore/Package.resolved', 'CatbirdMLSCore/Sources/**', 'CatbirdMLSCore/Tests/**') }}
+          key: mlscore-ffi-assemble-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('CatbirdMLSCore/Package.swift', 'CatbirdMLSCore/Package.resolved', 'CatbirdMLSCore/Sources/**', 'CatbirdMLSCore/Tests/**') }}
           restore-keys: |
-            mlscore-ffi-assemble-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.0-
+            mlscore-ffi-assemble-swift-${{ runner.os }}-${{ runner.arch }}-xcode27.1-
 
       - name: Verify Swift package against the new local binary
         working-directory: CatbirdMLSCore
