@@ -209,4 +209,77 @@ struct PartridgeHardeningAndQRTests {
     )
     #expect(MLSSystemMessagePresentation.text(peerKey).contains("safety key changed"))
   }
+
+  @Test("MLSQrRendezvousOfferPayload v2 roundtrips device identity, verifies bound jkt, and preserves v1 compatibility")
+  func qrRendezvousOfferPayloadVersioningAndIntegrity() throws {
+    let rawOffer = Data("opaque-stage1-hybrid-pq-offer".utf8)
+    let v1Encoded = try MLSQrRendezvousOfferPayload.encode(offerBytes: rawOffer, deviceIdentity: nil)
+    #expect(v1Encoded == rawOffer)
+    let v1Decoded = try MLSQrRendezvousOfferPayload.decode(v1Encoded)
+    #expect(v1Decoded.version == 1)
+    #expect(v1Decoded.offerBytes == rawOffer)
+    #expect(v1Decoded.deviceIdentity == nil)
+    try MLSQrRendezvousOfferPayload.verifyIntegrity(decoded: v1Decoded, requestedJkt: String(repeating: "A", count: 43))
+
+    let pubKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
+    let identity = MLSQrRendezvousDeviceIdentity(
+      deviceId: "12345678-1234-4123-8123-123456789abc",
+      signaturePublicKey: pubKey,
+      authGeneration: 1
+    )
+    let nonce = String(repeating: "B", count: 43)
+    let jkt = MLSQrRendezvousOfferPayload.boundJkt(bindingNonce: nonce, deviceIdentity: identity)
+    #expect(jkt.count == 43)
+
+    let v2Encoded = try MLSQrRendezvousOfferPayload.encode(
+      offerBytes: rawOffer,
+      deviceIdentity: identity,
+      bindingNonce: nonce
+    )
+    let v2Decoded = try MLSQrRendezvousOfferPayload.decode(v2Encoded)
+    #expect(v2Decoded.version == 2)
+    #expect(v2Decoded.offerBytes == rawOffer)
+    #expect(v2Decoded.deviceIdentity == identity)
+    try MLSQrRendezvousOfferPayload.verifyIntegrity(decoded: v2Decoded, requestedJkt: jkt)
+
+    #expect(throws: MLSQrRendezvousOfferPayload.PayloadError.integrityMismatch) {
+      try MLSQrRendezvousOfferPayload.verifyIntegrity(
+        decoded: v2Decoded,
+        requestedJkt: String(repeating: "C", count: 43)
+      )
+    }
+  }
+
+  @Test("PartridgeAppHandoffAssembly extracts siblingApproveSig and derives 32-byte base64url partridgeEpochRoot")
+  func partridgeAppHandoffAssemblyExtractsSignatureAndEpochRoot() throws {
+    let rawSig = Data(repeating: 0x5A, count: 64)
+    let expectedSig = MLSQrRendezvousOfferPayload.base64URLEncode(rawSig)
+    let certJSON = #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval","signature":{"$bytes":"\#(rawSig.base64EncodedString())"}}"#
+
+    let handoff = try PartridgeAppHandoffAssembly.assemble(
+      siblingLeafCertJson: certJSON,
+      accountDidHash: String(repeating: "a", count: 64),
+      epochSeq: 7,
+      recoveryGeneration: 2
+    )
+    #expect(handoff.siblingLeafCertJson == certJSON)
+    #expect(handoff.siblingApproveSig == expectedSig)
+    #expect(handoff.partridgeEpochRoot.count == 43)
+    #expect(!handoff.partridgeEpochRoot.contains("="))
+
+    #expect(throws: PartridgeAppHandoffBuilderError.emptySiblingLeafCertificate) {
+      _ = try PartridgeAppHandoffAssembly.assemble(
+        siblingLeafCertJson: "   ",
+        accountDidHash: String(repeating: "a", count: 64),
+        epochSeq: 1
+      )
+    }
+    #expect(throws: PartridgeAppHandoffBuilderError.malformedSiblingLeafCertificate) {
+      _ = try PartridgeAppHandoffAssembly.assemble(
+        siblingLeafCertJson: "not-json",
+        accountDidHash: String(repeating: "a", count: 64),
+        epochSeq: 1
+      )
+    }
+  }
 }
