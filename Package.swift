@@ -192,6 +192,10 @@ let package = Package(
       name: "CatbirdNetGuard",
       targets: ["CatbirdNetGuard"]
     ),
+    .library(
+      name: "CatbirdMLSTestSupport",
+      targets: ["CatbirdMLSTestSupport"]
+    ),
   ],
   dependencies: sdkDependencies + [
     .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
@@ -238,6 +242,14 @@ let package = Package(
         .swiftLanguageMode(.v5),
       ]
     ),
+    .target(
+      name: "CatbirdMLSTestSupport",
+      dependencies: [
+        "CatbirdMLS",
+        "Petrel",
+        .product(name: "PetrelCatbird", package: "PetrelCatbird"),
+      ]
+    ),
     ffiTarget,
     .testTarget(
       name: "CatbirdNetGuardTests",
@@ -252,7 +264,7 @@ let package = Package(
     ),
     .testTarget(
       name: "CatbirdMLSCoreTests",
-      dependencies: ["CatbirdMLSCore", "CatbirdMLS"],
+      dependencies: ["CatbirdMLSCore", "CatbirdMLS", "CatbirdMLSTestSupport"],
       resources: [.copy("SignedWakeFixture")],
       swiftSettings: [
         .define("CATBIRD_MLS_CLEAN_SLATE"),

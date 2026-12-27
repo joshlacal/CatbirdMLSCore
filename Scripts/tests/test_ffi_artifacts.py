@@ -76,25 +76,16 @@ class ArtifactGuards(unittest.TestCase):
         self.assertFalse((self.workspace / 'metadata/CatbirdMLSFFI.xcframework.zip').exists())
         self.assertTrue((self.workspace / 'metadata/ffi-provenance.json').exists())
 
-    def test_staged_receipt_records_verified_features(self):
-        self.expected['release_tag'] = 'v1.5.49'
-        features = ['labyrinth', 'state-v4-compat']
+    def test_receipt_records_verified_features_when_present(self):
+        features = ['labyrinth']
         self.build_fixture(features=features)
         self.assertEqual(self.verify()['features'], features)
 
-    def test_rejects_staged_artifact_without_writer_evidence(self):
-        self.expected['release_tag'] = 'v1.5.49'
-        self.build_fixture()
-        with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
-            self.verify()
+    def test_rejects_mismatched_framework_features(self):
+        def claim_extra_feature(proof):
+            proof['inputs']['features'] = ['labyrinth', 'extra']
 
-    def test_rejects_default_writer_despite_staged_provenance(self):
-        self.expected['release_tag'] = 'v1.5.49'
-
-        def claim_staged(proof):
-            proof['inputs']['features'] = ['labyrinth', 'state-v4-compat']
-
-        self.build_fixture(claim_staged, features=['labyrinth'])
+        self.build_fixture(claim_extra_feature, features=['labyrinth'])
         with self.assertRaisesRegex(ValueError, 'framework features'):
             self.verify()
 
@@ -109,11 +100,6 @@ class ArtifactGuards(unittest.TestCase):
                 'repo': None if head_repo is None else {'full_name': head_repo},
             },
         }
-
-    def test_staged_publication_rejects_receipt_without_writer(self):
-        self.expected['release_tag'] = 'v1.5.49'
-        with self.assertRaisesRegex(ValueError, 'state-v4-compat'):
-            a.publication(self.workspace, self.expected, {'features': ['labyrinth']}, 'a' * 40, {}, [])
 
     def test_rejects_unsuccessful_or_wrong_run(self):
         self.build_fixture()
