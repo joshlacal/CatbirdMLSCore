@@ -25,8 +25,33 @@ public struct MLSQrRendezvousDeviceIdentity: Codable, Equatable, Hashable, Senda
   }
 
   public var isValid: Bool {
-    let trimmed = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
-    return !trimmed.isEmpty && signaturePublicKey.count == 32 && authGeneration >= 0
+    Self.isCanonicalLowercaseUUIDv4(deviceId)
+      && signaturePublicKey.count == 32
+      && authGeneration >= 1
+  }
+
+  /// Returns `true` iff `value` is a canonical lowercase RFC 4122 UUIDv4
+  /// (`xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`) with no surrounding whitespace.
+  public static func isCanonicalLowercaseUUIDv4(_ value: String) -> Bool {
+    let bytes = Array(value.utf8)
+    guard bytes.count == 36,
+          bytes[8] == 0x2D,
+          bytes[13] == 0x2D,
+          bytes[18] == 0x2D,
+          bytes[23] == 0x2D,
+          bytes[14] == 0x34,
+          [0x38, 0x39, 0x61, 0x62].contains(bytes[19])
+    else {
+      return false
+    }
+    let hyphenPositions: Set = [8, 13, 18, 23]
+    return bytes.enumerated().allSatisfy { index, byte in
+      hyphenPositions.contains(index) || isLowercaseHexByte(byte)
+    }
+  }
+
+  private static func isLowercaseHexByte(_ byte: UInt8) -> Bool {
+    (0x30 ... 0x39).contains(byte) || (0x61 ... 0x66).contains(byte)
   }
 }
 
@@ -70,32 +95,18 @@ public enum MLSQrRendezvousOfferPayload {
     public var errorDescription: String? {
       switch self {
       case .invalidDeviceIdentity:
-        return "The QR rendezvous offer contained an invalid device identity."
+        "The QR rendezvous offer contained an invalid device identity."
       case .invalidBindingNonce:
-        return "The QR rendezvous offer contained an invalid binding nonce."
+        "The QR rendezvous offer contained an invalid binding nonce."
       case let .unsupportedVersion(version):
-        return "Unsupported QR rendezvous offer version \(version)."
+        "Unsupported QR rendezvous offer version \(version)."
       case .malformedEnvelope:
-        return "The QR rendezvous offer payload was malformed."
+        "The QR rendezvous offer payload was malformed."
       case let .frameTooLarge(byteCount):
-        return "QR rendezvous offer size \(byteCount) bytes exceeds the \(MLSQrRendezvousClient.maxFrameBytes)-byte limit."
+        "QR rendezvous offer size \(byteCount) bytes exceeds the \(MLSQrRendezvousClient.maxFrameBytes)-byte limit."
       case .integrityMismatch:
-        return "The QR rendezvous device identity did not match the authenticated offer transcript."
+        "The QR rendezvous device identity did not match the authenticated offer transcript."
       }
-    }
-  }
-
-  private struct EnvelopeV2: Codable {
-    let version: Int
-    let offerBytes: Data
-    let deviceIdentity: MLSQrRendezvousDeviceIdentity
-    let bindingNonce: String
-
-    enum CodingKeys: String, CodingKey {
-      case version = "v"
-      case offerBytes = "offer"
-      case deviceIdentity = "device"
-      case bindingNonce = "nonce"
     }
   }
 
@@ -139,16 +150,15 @@ public enum MLSQrRendezvousOfferPayload {
     guard deviceIdentity.isValid else {
       throw PayloadError.invalidDeviceIdentity
     }
-    let trimmedNonce = (bindingNonce ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedNonce.isEmpty else {
+    guard let bindingNonce, isValidBindingNonce(bindingNonce) else {
       throw PayloadError.invalidBindingNonce
     }
 
-    let envelope = EnvelopeV2(
+    let envelope = MLSQrRendezvousOfferEnvelopeV2(
       version: currentVersion,
       offerBytes: offerBytes,
       deviceIdentity: deviceIdentity,
-      bindingNonce: trimmedNonce
+      bindingNonce: bindingNonce
     )
     let encodedJSON = try JSONEncoder().encode(envelope)
     var framed = Data(capacity: v2MagicPrefix.count + encodedJSON.count)
@@ -176,9 +186,9 @@ public enum MLSQrRendezvousOfferPayload {
     }
 
     let jsonBytes = rawBytes.dropFirst(v2MagicPrefix.count)
-    let envelope: EnvelopeV2
+    let envelope: MLSQrRendezvousOfferEnvelopeV2
     do {
-      envelope = try JSONDecoder().decode(EnvelopeV2.self, from: jsonBytes)
+      envelope = try JSONDecoder().decode(MLSQrRendezvousOfferEnvelopeV2.self, from: jsonBytes)
     } catch {
       throw PayloadError.malformedEnvelope
     }
@@ -191,7 +201,7 @@ public enum MLSQrRendezvousOfferPayload {
     guard envelope.deviceIdentity.isValid else {
       throw PayloadError.invalidDeviceIdentity
     }
-    guard !envelope.bindingNonce.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    guard isValidBindingNonce(envelope.bindingNonce) else {
       throw PayloadError.invalidBindingNonce
     }
 
@@ -205,20 +215,48 @@ public enum MLSQrRendezvousOfferPayload {
 
   /// Verifies that a decoded v2 offer's `deviceIdentity` and `bindingNonce` match the
   /// transcript-authenticated `requestedJkt` returned by `QrRendezvousResponderHandle`.
+  ///
+  /// - Returns: The verified `MLSQrRendezvousDeviceIdentity` for v2 offers, or `nil` for
+  ///   legacy v1 offers that do not carry a pre-staged device identity.
   public static func verifyIntegrity(
     decoded: DecodedOffer,
     requestedJkt: String
-  ) throws {
-    guard decoded.version >= 2 else { return }
+  ) throws -> MLSQrRendezvousDeviceIdentity? {
+    guard decoded.version >= 2 else { return nil }
     guard let deviceIdentity = decoded.deviceIdentity,
           let bindingNonce = decoded.bindingNonce
     else {
       throw PayloadError.malformedEnvelope
     }
+    guard deviceIdentity.isValid else {
+      throw PayloadError.invalidDeviceIdentity
+    }
+    guard isValidBindingNonce(bindingNonce) else {
+      throw PayloadError.invalidBindingNonce
+    }
     let expected = boundJkt(bindingNonce: bindingNonce, deviceIdentity: deviceIdentity)
     guard constantTimeEquals(expected, requestedJkt) else {
       throw PayloadError.integrityMismatch
     }
+    return deviceIdentity
+  }
+
+  /// Returns `true` iff `value` is a canonical unpadded base64url encoding of exactly 32 bytes.
+  public static func isValidBindingNonce(_ value: String) -> Bool {
+    guard value.utf8.count == 43,
+          value.utf8.allSatisfy(isBase64URLByte)
+    else {
+      return false
+    }
+    let standard = value
+      .replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/") + "="
+    guard let decoded = Data(base64Encoded: standard),
+          decoded.count == 32
+    else {
+      return false
+    }
+    return base64URLEncode(decoded) == value
   }
 
   static func base64URLEncode(_ data: Data) -> String {
@@ -226,6 +264,14 @@ public enum MLSQrRendezvousOfferPayload {
       .replacingOccurrences(of: "+", with: "-")
       .replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
+  }
+
+  private static func isBase64URLByte(_ byte: UInt8) -> Bool {
+    (0x41 ... 0x5A).contains(byte)
+      || (0x61 ... 0x7A).contains(byte)
+      || (0x30 ... 0x39).contains(byte)
+      || byte == 0x2D
+      || byte == 0x5F
   }
 
   private static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
@@ -237,5 +283,19 @@ public enum MLSQrRendezvousOfferPayload {
       diff |= lhsBytes[index] ^ rhsBytes[index]
     }
     return diff == 0
+  }
+}
+
+private struct MLSQrRendezvousOfferEnvelopeV2: Codable {
+  let version: Int
+  let offerBytes: Data
+  let deviceIdentity: MLSQrRendezvousDeviceIdentity
+  let bindingNonce: String
+
+  enum CodingKeys: String, CodingKey {
+    case version = "v"
+    case offerBytes = "offer"
+    case deviceIdentity = "device"
+    case bindingNonce = "nonce"
   }
 }

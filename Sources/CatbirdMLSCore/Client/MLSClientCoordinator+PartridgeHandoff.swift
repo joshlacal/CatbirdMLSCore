@@ -1,9 +1,7 @@
-import CatbirdMLS
-import CryptoKit
 import Foundation
 
-/// Errors thrown while assembling a `PartridgeAppHandoff` for P2 hybrid-PQ QR device approval.
-public enum PartridgeAppHandoffBuilderError: Error, LocalizedError, Equatable, Sendable {
+/// Errors thrown while assembling a `PartridgeSiblingLeafApproval` for P2 hybrid-PQ QR device approval.
+public enum PartridgeSiblingLeafApprovalError: Error, LocalizedError, Equatable, Sendable {
   case coordinatorClosed
   case invalidTargetDeviceId
   case invalidTargetSignaturePublicKey(Int)
@@ -14,179 +12,121 @@ public enum PartridgeAppHandoffBuilderError: Error, LocalizedError, Equatable, S
   public var errorDescription: String? {
     switch self {
     case .coordinatorClosed:
-      return "Encrypted chat is closed on this device."
+      "Encrypted chat is closed on this device."
     case .invalidTargetDeviceId:
-      return "The new device did not provide a valid device identifier."
+      "The new device did not provide a valid canonical lowercase UUIDv4 device identifier."
     case let .invalidTargetSignaturePublicKey(byteCount):
-      return "The new device provided an invalid Ed25519 signature key (\(byteCount) bytes)."
+      "The new device provided an invalid Ed25519 signature key (\(byteCount) bytes)."
     case let .invalidTargetAuthGeneration(generation):
-      return "The new device provided an invalid authentication generation (\(generation))."
+      "The new device provided an invalid authentication generation (\(generation))."
     case .emptySiblingLeafCertificate:
-      return "Could not sign a sibling leaf approval certificate for the new device."
+      "Could not sign a sibling leaf approval certificate for the new device."
     case .malformedSiblingLeafCertificate:
-      return "The signed sibling leaf approval certificate was malformed."
+      "The signed sibling leaf approval certificate was malformed."
     }
   }
 }
 
-/// Pure assembly helper for turning a signed `blue.catbird.chat.defs#siblingLeafApproval`
-/// certificate and account epoch metadata into a wire-ready `PartridgeAppHandoff`.
-public enum PartridgeAppHandoffAssembly {
+/// Signed sibling-leaf approval payload produced by an existing device for QR rendezvous handoff.
+///
+/// Contains only the artifacts the local MLS client can truthfully produce today:
+/// the signed `blue.catbird.chat.defs#siblingLeafApproval` JSON and its 64-byte Ed25519
+/// approval signature (encoded as unpadded base64url).
+public struct PartridgeSiblingLeafApproval: Equatable, Hashable, Sendable {
+  /// 64-byte Ed25519 signature extracted from `siblingLeafCertJson`, encoded as unpadded base64url.
+  public let siblingApproveSig: String
+  /// JSON-serialized `blue.catbird.chat.defs#siblingLeafApproval` certificate.
+  public let siblingLeafCertJson: String
+
+  public init(siblingApproveSig: String, siblingLeafCertJson: String) {
+    self.siblingApproveSig = siblingApproveSig
+    self.siblingLeafCertJson = siblingLeafCertJson
+  }
+}
+
+/// Pure assembly helper for validating a signed `blue.catbird.chat.defs#siblingLeafApproval`
+/// certificate and extracting its 64-byte Ed25519 approval signature.
+public enum PartridgeSiblingLeafApprovalAssembly {
   public static func assemble(
-    siblingLeafCertJson: String,
-    accountDidHash: String,
-    epochSeq: UInt64,
-    recoveryGeneration: UInt64 = 0
-  ) throws -> PartridgeAppHandoff {
+    siblingLeafCertJson: String
+  ) throws -> PartridgeSiblingLeafApproval {
     let trimmedCert = siblingLeafCertJson.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedCert.isEmpty else {
-      throw PartridgeAppHandoffBuilderError.emptySiblingLeafCertificate
+      throw PartridgeSiblingLeafApprovalError.emptySiblingLeafCertificate
     }
     guard let certData = trimmedCert.data(using: .utf8),
           let certObject = try? JSONSerialization.jsonObject(with: certData) as? [String: Any]
     else {
-      throw PartridgeAppHandoffBuilderError.malformedSiblingLeafCertificate
+      throw PartridgeSiblingLeafApprovalError.malformedSiblingLeafCertificate
     }
 
-    let siblingApproveSig = extractSiblingApproveSignature(
-      from: certObject,
-      fallbackCertData: certData
-    )
-    let partridgeEpochRoot = deriveEpochRoot(
-      certData: certData,
-      accountDidHash: accountDidHash,
-      epochSeq: epochSeq,
-      recoveryGeneration: recoveryGeneration
-    )
+    let siblingApproveSig = try extractSiblingApproveSignature(from: certObject)
 
-    return PartridgeAppHandoff(
-      partridgeEpochRoot: partridgeEpochRoot,
+    return PartridgeSiblingLeafApproval(
       siblingApproveSig: siblingApproveSig,
       siblingLeafCertJson: trimmedCert
     )
   }
 
-  /// Extracts the 64-byte Ed25519 approval signature from a signed sibling leaf certificate JSON,
-  /// normalizing standard base64 or ATProto `$bytes` encoding into unpadded base64url.
+  /// Extracts the 64-byte Ed25519 approval signature from `"signature": { "$bytes": "<base64>" }`
+  /// and encodes it as unpadded base64url.
   static func extractSiblingApproveSignature(
-    from certObject: [String: Any],
-    fallbackCertData: Data
-  ) -> String {
-    let candidateKeys = ["signature", "approverSignature", "siblingApproveSig", "sig"]
-    for key in candidateKeys {
-      if let raw = certObject[key] as? String,
-         let normalized = normalizeSignatureString(raw)
-      {
-        return normalized
-      }
-      if let nested = certObject[key] as? [String: Any],
-         let rawBytes = nested["$bytes"] as? String,
-         let normalized = normalizeSignatureString(rawBytes)
-      {
-        return normalized
-      }
+    from certObject: [String: Any]
+  ) throws -> String {
+    guard let signatureObject = certObject["signature"] as? [String: Any],
+          let rawBase64 = signatureObject["$bytes"] as? String,
+          let decoded = Data(base64Encoded: rawBase64),
+          decoded.count == 64
+    else {
+      throw PartridgeSiblingLeafApprovalError.malformedSiblingLeafCertificate
     }
-    let fallbackDigest = Data(SHA512.hash(data: fallbackCertData))
-    return MLSQrRendezvousOfferPayload.base64URLEncode(fallbackDigest)
-  }
-
-  private static func normalizeSignatureString(_ raw: String) -> String? {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-    if let decoded = decodeBase64OrBase64URL(trimmed), !decoded.isEmpty {
-      return MLSQrRendezvousOfferPayload.base64URLEncode(decoded)
-    }
-    return trimmed
-  }
-
-  private static func decodeBase64OrBase64URL(_ raw: String) -> Data? {
-    var standard = raw
-      .replacingOccurrences(of: "-", with: "+")
-      .replacingOccurrences(of: "_", with: "/")
-    let remainder = standard.count % 4
-    if remainder != 0 {
-      standard.append(String(repeating: "=", count: 4 - remainder))
-    }
-    return Data(base64Encoded: standard)
-  }
-
-  private static func deriveEpochRoot(
-    certData: Data,
-    accountDidHash: String,
-    epochSeq: UInt64,
-    recoveryGeneration: UInt64
-  ) -> String {
-    var salt = Data("catbird.partridge.handoff.epoch-root.v1|".utf8)
-    salt.append(Data(accountDidHash.utf8))
-    var seqBE = epochSeq.bigEndian
-    withUnsafeBytes(of: &seqBE) { bytes in
-      salt.append(Data(bytes))
-    }
-    var genBE = recoveryGeneration.bigEndian
-    withUnsafeBytes(of: &genBE) { bytes in
-      salt.append(Data(bytes))
-    }
-
-    let inputKey = SymmetricKey(data: SHA256.hash(data: certData))
-    let derived = HKDF<SHA256>.deriveKey(
-      inputKeyMaterial: inputKey,
-      salt: salt,
-      info: Data("partridge-epoch-root".utf8),
-      outputByteCount: 32
-    )
-    let rawBytes = derived.withUnsafeBytes { Data($0) }
-    return MLSQrRendezvousOfferPayload.base64URLEncode(rawBytes)
+    return MLSQrRendezvousOfferPayload.base64URLEncode(decoded)
   }
 }
 
 public extension MLSClientCoordinator {
-  /// Builds a complete `PartridgeAppHandoff` for a pre-staged new device identity by signing
-  /// its `blue.catbird.chat.defs#siblingLeafApproval` certificate, extracting `siblingApproveSig`,
-  /// and exporting `partridgeEpochRoot`.
-  func buildPartridgeAppHandoff(
+  /// Signs a `blue.catbird.chat.defs#siblingLeafApproval` certificate for a pre-staged new
+  /// device identity and extracts its 64-byte Ed25519 approval signature.
+  func buildPartridgeSiblingLeafApproval(
     for target: MLSQrRendezvousDeviceIdentity
-  ) async throws -> PartridgeAppHandoff {
-    try await buildPartridgeAppHandoff(
+  ) async throws -> PartridgeSiblingLeafApproval {
+    try await buildPartridgeSiblingLeafApproval(
       targetDeviceId: target.deviceId,
       targetSignaturePublicKey: target.signaturePublicKey,
       targetAuthGeneration: target.authGeneration
     )
   }
 
-  /// Builds a complete `PartridgeAppHandoff` for the specified target device identity.
-  func buildPartridgeAppHandoff(
+  /// Signs a `blue.catbird.chat.defs#siblingLeafApproval` certificate for the specified target
+  /// device identity and extracts its 64-byte Ed25519 approval signature.
+  func buildPartridgeSiblingLeafApproval(
     targetDeviceId: String,
     targetSignaturePublicKey: Data,
     targetAuthGeneration: Int64 = 1
-  ) async throws -> PartridgeAppHandoff {
+  ) async throws -> PartridgeSiblingLeafApproval {
     guard !isHandleClosed else {
-      throw PartridgeAppHandoffBuilderError.coordinatorClosed
+      throw PartridgeSiblingLeafApprovalError.coordinatorClosed
     }
-    let normalizedDeviceId = targetDeviceId.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !normalizedDeviceId.isEmpty else {
-      throw PartridgeAppHandoffBuilderError.invalidTargetDeviceId
+    guard MLSQrRendezvousDeviceIdentity.isCanonicalLowercaseUUIDv4(targetDeviceId) else {
+      throw PartridgeSiblingLeafApprovalError.invalidTargetDeviceId
     }
     guard targetSignaturePublicKey.count == 32 else {
-      throw PartridgeAppHandoffBuilderError.invalidTargetSignaturePublicKey(
+      throw PartridgeSiblingLeafApprovalError.invalidTargetSignaturePublicKey(
         targetSignaturePublicKey.count
       )
     }
-    guard targetAuthGeneration >= 0 else {
-      throw PartridgeAppHandoffBuilderError.invalidTargetAuthGeneration(targetAuthGeneration)
+    guard targetAuthGeneration >= 1 else {
+      throw PartridgeSiblingLeafApprovalError.invalidTargetAuthGeneration(targetAuthGeneration)
     }
 
     let siblingLeafCertJson = try await signSiblingLeafApproval(
-      targetDeviceId: normalizedDeviceId,
+      targetDeviceId: targetDeviceId,
       targetSignaturePublicKey: targetSignaturePublicKey,
       targetAuthGeneration: targetAuthGeneration
     )
 
-    let backupStatus = try? await labyrinthStatus()
-    return try PartridgeAppHandoffAssembly.assemble(
-      siblingLeafCertJson: siblingLeafCertJson,
-      accountDidHash: accountDidHash,
-      epochSeq: backupStatus?.epochSeq ?? 0,
-      recoveryGeneration: backupStatus?.recoveryGeneration ?? 0
+    return try PartridgeSiblingLeafApprovalAssembly.assemble(
+      siblingLeafCertJson: siblingLeafCertJson
     )
   }
 }
