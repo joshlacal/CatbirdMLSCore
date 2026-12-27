@@ -89,14 +89,18 @@ struct MLSCapabilityPoolConcurrencyTests {
     }
 
     func waitUntilStarted(_ did: String) async {
-      if startedDIDs.contains(did) { return }
+      if startedDIDs.contains(did) {
+        return
+      }
       await withCheckedContinuation { continuation in
         startedWaiters[did] = continuation
       }
     }
 
     func waitUntilCompleted(count: Int) async {
-      if completedDIDs.count >= count { return }
+      if completedDIDs.count >= count {
+        return
+      }
       await withCheckedContinuation { continuation in
         completionWaiter = (count, continuation)
       }
