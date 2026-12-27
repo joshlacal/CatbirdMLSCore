@@ -84,6 +84,133 @@ class WorkflowGuardrailsTests(unittest.TestCase):
         failures = self._check_text(broken)
         self.assertTrue(any("persist-credentials: false" in f for f in failures), failures)
 
+    def test_rejects_contents_write_with_inputs_checkout_ref(self) -> None:
+        broken = """\
+name: Unsafe Publish
+on:
+  workflow_dispatch:
+    inputs:
+      final_commit_sha:
+        required: true
+        type: string
+
+concurrency:
+  group: unsafe-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.final_commit_sha }}
+          persist-credentials: false
+"""
+        failures = self._check_text(broken)
+        self.assertTrue(
+            any("contents: write" in f and "inputs.final_commit_sha" in f and "line=25" in f for f in failures),
+            failures,
+        )
+
+    def test_rejects_contents_write_with_github_event_inputs_checkout_ref(self) -> None:
+        broken = """\
+name: Unsafe Publish
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: unsafe-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.final_commit_sha }}
+          persist-credentials: false
+"""
+        failures = self._check_text(broken)
+        self.assertTrue(
+            any("contents: write" in f and "github.event.inputs.final_commit_sha" in f for f in failures),
+            failures,
+        )
+
+    def test_allows_read_only_job_with_inputs_checkout_ref(self) -> None:
+        safe = """\
+name: Safe Verify
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: safe-verify
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.final_commit_sha }}
+          persist-credentials: false
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+"""
+        self.assertEqual(self._check_text(safe), [])
+
+    def test_rejects_write_all_with_flow_input_ref(self) -> None:
+        broken = """\
+name: Unsafe Flow
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: unsafe-flow
+  cancel-in-progress: false
+
+permissions: write-all
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: '${{ inputs.final_commit_sha }}', persist-credentials: false }
+"""
+        failures = self._check_text(broken)
+        self.assertTrue(
+            any("contents: write" in f and "inputs.final_commit_sha" in f for f in failures),
+            failures,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

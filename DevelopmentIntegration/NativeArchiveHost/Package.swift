@@ -35,6 +35,14 @@ let package = Package(
       swiftSettings: [.define("CATBIRD_MLS_CLEAN_SLATE"), .swiftLanguageMode(.v5)],
       linkerSettings: [.linkedFramework("Security"), .linkedFramework("SystemConfiguration")]
     ),
+    .target(
+      name: "CatbirdMLSTestSupport",
+      dependencies: [
+        "CatbirdMLS",
+        "Petrel",
+        .product(name: "PetrelCatbird", package: "PetrelCatbird"),
+      ]
+    ),
     .testTarget(
       name: "CatbirdMLSCoreMacrosTests",
       dependencies: [
@@ -43,7 +51,7 @@ let package = Package(
       ]
     ),
     .testTarget(
-      name: "CatbirdMLSCoreTests", dependencies: ["CatbirdMLSCore", "CatbirdMLS"],
+      name: "CatbirdMLSCoreTests", dependencies: ["CatbirdMLSCore", "CatbirdMLS", "CatbirdMLSTestSupport"],
       resources: [.copy("SignedWakeFixture")], swiftSettings: [.define("CATBIRD_MLS_CLEAN_SLATE")]
     ),
     .testTarget(

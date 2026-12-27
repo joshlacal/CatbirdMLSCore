@@ -1,5 +1,6 @@
 @testable import CatbirdMLSCore
 import CatbirdMLS
+import CatbirdMLSTestSupport
 import Foundation
 import XCTest
 

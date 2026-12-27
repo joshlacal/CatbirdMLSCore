@@ -70,6 +70,22 @@ See [Build and verify local artifacts](DevelopmentIntegration/README.md) for man
 ~/.cargo/bin/ctl run --slot xcode -- DevelopmentIntegration/run-local.sh swift test --scratch-path .build-local-integration
 ```
 
+## Local lint & hooks
+
+Install `lefthook`, `swiftlint`, and `swiftformat` once to run the CI SwiftLint and SwiftFormat gates locally before pushing:
+
+```sh
+brew install lefthook swiftlint swiftformat
+lefthook install
+```
+
+Jujutsu (`jj`) does not invoke native git hooks automatically. Run the hooks manually before pushing:
+
+```sh
+lefthook run pre-commit
+lefthook run pre-push
+```
+
 ## License
 
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE).
