@@ -1,5 +1,6 @@
 import CatbirdMLS
 @testable import CatbirdMLSCore
+import CatbirdMLSTestSupport
 import CryptoKit
 import Foundation
 import PetrelCrypto
