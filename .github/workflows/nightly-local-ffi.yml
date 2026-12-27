@@ -130,7 +130,7 @@ jobs:
       - name: Select the Xcode toolchain required by the Swift packages
         run: |
           set -euo pipefail
-          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
+          sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
           xcodebuild -version
           swift --version
 
@@ -156,10 +156,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             native-inputs/catbird-mls/target
-          key: ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
+          key: ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-${{ hashFiles('native-inputs/catbird-mls/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-
-            ${{ runner.os }}-ffi-xcode27.0-${{ env.RUSTUP_TOOLCHAIN }}-macos-host-bindings-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-nightly-aarch64-apple-darwin-
+            ${{ runner.os }}-ffi-xcode27.1-${{ env.RUSTUP_TOOLCHAIN }}-macos-host-bindings-
 
       - name: Enable fixture public reads in the pinned native source
         working-directory: native-inputs/catbird-mls

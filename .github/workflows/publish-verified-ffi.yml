@@ -144,15 +144,23 @@ jobs:
           if-no-files-found: error
   public-package:
     needs: verify-release
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.final_commit_sha }}
           persist-credentials: false
+      - name: Show toolchain
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun swift --version
       - name: Evaluate the final Swift package as an external consumer
         env:
           CATBIRD_MLS_LOCAL_INTEGRATION: "0"
