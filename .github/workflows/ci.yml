@@ -4,8 +4,9 @@ name: CI
 # shared queue) does only what needs Xcode:
 #   python-scripts (ubuntu): the Linux-compatible tooling tests and a check
 #     that every workflow action is pinned to a commit SHA.
-#   swift (xcode-27): Swift tests against the published FFI release, the one
-#     macOS-only Python test, and SwiftLint/SwiftFormat against baselines.
+#   lint (ubuntu): SwiftLint, SwiftLint baseline ratchet, and SwiftFormat.
+#   swift (xcode-27): Swift tests against the published FFI release and the one
+#     macOS-only Python test.
 
 on:
   pull_request:
@@ -80,64 +81,52 @@ jobs:
           fi
           echo "Every action is pinned to a commit SHA"
 
-  swift:
-    name: Swift tests and lint
-    runs-on: xcode-27
-    timeout-minutes: 45
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
-      # Petrel requires Swift tools 6.4, which ships with Xcode 27.
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      CATBIRD_MLS_LOCAL_INTEGRATION: "0"
+      SWIFTFORMAT_VERSION: "0.64.0"
+      SWIFTFORMAT_LINUX_SHA256: "599eb5d2d8cf43e1128e79cd72f3bc2fec1b3189c3ac7593fbe732f2568fed36"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Show toolchain
-        run: |
-          set -euo pipefail
-          test -d "$DEVELOPER_DIR"
-          xcodebuild -version
-          xcrun swift --version
-
-      - name: Cache SwiftPM build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .build
-          key: mlscore-swift-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Scripts/ffi-release-inputs.json', 'Sources/**', 'Tests/**') }}
-          restore-keys: |
-            mlscore-swift-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Run Swift tests
-        run: Scripts/ci-swift-test.sh "$RUNNER_TEMP/swift-test.log"
-
-      - name: Run the macOS-only tooling test
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -m unittest discover -s Scripts/tests -p 'test_package_ffi_selection.py' -v
-
       - name: Install checksum-pinned SwiftLint
         run: |
           set -euo pipefail
           swiftlint_dir="$(Scripts/install-swiftlint.sh --print-dir)"
           echo "$swiftlint_dir" >> "$GITHUB_PATH"
+          swift_lib_dir=""
+          if command -v swift >/dev/null 2>&1; then
+            candidate="$(cd "$(dirname "$(readlink -f "$(command -v swift)")")/../lib" && pwd)"
+            if [[ -f "$candidate/libsourcekitdInProc.so" ]]; then
+              swift_lib_dir="$candidate"
+            fi
+          fi
+          if [[ -z "$swift_lib_dir" && -f /usr/share/swift/usr/lib/libsourcekitdInProc.so ]]; then
+            swift_lib_dir=/usr/share/swift/usr/lib
+          fi
+          if [[ -n "$swift_lib_dir" ]]; then
+            echo "LINUX_SOURCEKIT_LIB_PATH=$swift_lib_dir" >> "$GITHUB_ENV"
+            echo "LD_LIBRARY_PATH=${swift_lib_dir}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          fi
 
       - name: Install checksum-pinned SwiftFormat 0.64.0
-        env:
-          SWIFTFORMAT_VERSION: "0.64.0"
-          SWIFTFORMAT_SHA256: "95ea62625d0b898a7af870293311ae6f09e4a3147ecd900593687e4b9ab2fd98"
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/swiftformat-$SWIFTFORMAT_VERSION"
           mkdir -p "$dir"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 5 -o "$dir/swiftformat.zip" \
-            "https://github.com/nicklockwood/SwiftFormat/releases/download/$SWIFTFORMAT_VERSION/swiftformat.zip"
-          echo "$SWIFTFORMAT_SHA256  $dir/swiftformat.zip" | shasum -a 256 -c -
-          unzip -q -o "$dir/swiftformat.zip" -d "$dir"
-          chmod +x "$dir/swiftformat"
-          test "$("$dir/swiftformat" --version | tr -d '\r\n')" = "$SWIFTFORMAT_VERSION"
-          echo "$dir" >> "$GITHUB_PATH"
+          archive="$dir/swiftformat_linux.zip"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 5 -o "$archive" \
+            "https://github.com/nicklockwood/SwiftFormat/releases/download/$SWIFTFORMAT_VERSION/swiftformat_linux.zip"
+          echo "$SWIFTFORMAT_LINUX_SHA256  $archive" | sha256sum -c -
+          unzip -q -o "$archive" -d "$dir"
+          chmod +x "$dir/swiftformat_linux"
+          test "$("$dir/swiftformat_linux" --version | tr -d '\r\n')" = "$SWIFTFORMAT_VERSION"
+          echo "SWIFTFORMAT_BIN=$dir/swiftformat_linux" >> "$GITHUB_ENV"
 
       - name: Check SwiftLint baseline ratchet
         env:
@@ -183,7 +172,46 @@ jobs:
         run: swiftlint lint --quiet --strict --baseline .swiftlint-baseline.json
 
       - name: SwiftFormat (files listed in .swiftformat --exclude are grandfathered)
-        run: swiftformat Sources Tests --lint
+        run: |
+          set -euo pipefail
+          "$SWIFTFORMAT_BIN" Sources Tests --lint
+
+  swift:
+    name: Swift tests and lint
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      # Petrel requires Swift tools 6.4, which ships with Xcode 27.
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CATBIRD_MLS_LOCAL_INTEGRATION: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun swift --version
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build
+          key: mlscore-swift-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Scripts/ffi-release-inputs.json', 'Sources/**', 'Tests/**') }}
+          restore-keys: |
+            mlscore-swift-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run Swift tests
+        run: Scripts/ci-swift-test.sh "$RUNNER_TEMP/swift-test.log"
+
+      - name: Run the macOS-only tooling test
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s Scripts/tests -p 'test_package_ffi_selection.py' -v
 
       - name: Preserve the Swift test log
         if: failure()

@@ -12,11 +12,13 @@ name: Publish DocC site
     paths:
       - 'Sources/**'
       - 'docs/**'
+      - 'Scripts/build-docs-site.sh'
       - '.github/workflows/docs-pages.yml'
   pull_request:
     paths:
-      - 'Sources/**'
       - 'docs/**'
+      - 'Sources/**/*.docc/**'
+      - 'Scripts/build-docs-site.sh'
       - '.github/workflows/docs-pages.yml'
   workflow_dispatch:
 
@@ -40,6 +42,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Cache SwiftPM checkouts and DocC derived data
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/docs
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-docc-27.1-${{ hashFiles('Package.resolved', 'Package.swift', 'Scripts/ffi-release-inputs.json') }}
+          restore-keys: |
+            ${{ runner.os }}-docc-27.1-
       - name: Show toolchain
         shell: bash
         run: |

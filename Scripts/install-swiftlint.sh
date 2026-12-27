@@ -28,14 +28,46 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOLS_ROOT="${SWIFTLINT_TOOLS_ROOT:-${RUNNER_TEMP:-$ROOT/.build/release-tools}}"
 DOWNLOAD_ROOT="$TOOLS_ROOT/downloads"
 SWIFTLINT_VERSION="0.65.1"
-SWIFTLINT_ARCHIVE="$DOWNLOAD_ROOT/swiftlint-${SWIFTLINT_VERSION}.zip"
-SWIFTLINT_URL="https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
-SWIFTLINT_SHA256="c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
 SWIFTLINT_REPOSITORY="https://github.com/realm/SwiftLint.git"
 SWIFTLINT_TAG="refs/tags/${SWIFTLINT_VERSION}"
 SWIFTLINT_COMMIT="488642e6fc30e5ffc2b5eb24707bf1c7801f3f19"
-SWIFTLINT_DIR="$TOOLS_ROOT/swiftlint-${SWIFTLINT_VERSION}"
+
+OS_NAME="$(uname -s)"
+ARCH_NAME="$(uname -m)"
+case "$OS_NAME:$ARCH_NAME" in
+  Darwin:*)
+    SWIFTLINT_PLATFORM="macos"
+    SWIFTLINT_ASSET="portable_swiftlint.zip"
+    SWIFTLINT_SHA256="c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
+    ;;
+  Linux:x86_64 | Linux:amd64)
+    SWIFTLINT_PLATFORM="linux-amd64"
+    SWIFTLINT_ASSET="swiftlint_linux_amd64.zip"
+    SWIFTLINT_SHA256="caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d"
+    ;;
+  Linux:aarch64 | Linux:arm64)
+    SWIFTLINT_PLATFORM="linux-arm64"
+    SWIFTLINT_ASSET="swiftlint_linux_arm64.zip"
+    SWIFTLINT_SHA256="9ffa52f478e6d8eb485d37d14715ffac90abc81c58f3370d598bf75be05605f8"
+    ;;
+  *)
+    echo "Unsupported platform for SwiftLint: $OS_NAME/$ARCH_NAME" >&2
+    exit 1
+    ;;
+esac
+
+SWIFTLINT_ARCHIVE="$DOWNLOAD_ROOT/swiftlint-${SWIFTLINT_VERSION}-${SWIFTLINT_PLATFORM}.zip"
+SWIFTLINT_URL="https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/${SWIFTLINT_ASSET}"
+SWIFTLINT_DIR="$TOOLS_ROOT/swiftlint-${SWIFTLINT_VERSION}-${SWIFTLINT_PLATFORM}"
 SWIFTLINT_BIN="$SWIFTLINT_DIR/swiftlint"
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
 
 resolve_tag() {
   local repository="$1"
@@ -67,7 +99,7 @@ if [[ ! -x "$SWIFTLINT_BIN" ]]; then
     download="$SWIFTLINT_ARCHIVE.download.$$.${RANDOM}"
     curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors \
       --retry-max-time 60 -o "$download" "$SWIFTLINT_URL"
-    actual_download_sha="$(shasum -a 256 "$download" | awk '{print $1}')"
+    actual_download_sha="$(sha256_file "$download")"
     if [[ "$actual_download_sha" != "$SWIFTLINT_SHA256" ]]; then
       rm -f "$download"
       echo "SwiftLint archive SHA-256 mismatch (got $actual_download_sha, expected $SWIFTLINT_SHA256)" >&2
@@ -75,7 +107,7 @@ if [[ ! -x "$SWIFTLINT_BIN" ]]; then
     fi
     mv "$download" "$SWIFTLINT_ARCHIVE"
   fi
-  actual_archive_sha="$(shasum -a 256 "$SWIFTLINT_ARCHIVE" | awk '{print $1}')"
+  actual_archive_sha="$(sha256_file "$SWIFTLINT_ARCHIVE")"
   if [[ "$actual_archive_sha" != "$SWIFTLINT_SHA256" ]]; then
     echo "cached SwiftLint archive SHA-256 mismatch (got $actual_archive_sha, expected $SWIFTLINT_SHA256)" >&2
     exit 1
