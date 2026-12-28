@@ -51,8 +51,10 @@ enum NetGuardCompletionTarget {
 
 struct NetGuardTaskState {
   let policy: NetGuardHTTPRequestPolicy
-  let checksPeer: Bool
+  var checksPeer: Bool
   let target: NetGuardCompletionTarget
+  let registeredAt: UInt64
+  var activeHost: String?
   var redirects = 0
   var failure: NetGuardHTTPFetchError?
   var response: URLResponse?
@@ -65,10 +67,16 @@ struct NetGuardTaskState {
   var completionError: (any Error)?
   var peers: [NetGuardPeerObservation]?
 
-  init(policy: NetGuardHTTPRequestPolicy, checksPeer: Bool, target: NetGuardCompletionTarget) {
+  init(
+    policy: NetGuardHTTPRequestPolicy,
+    checksPeer: Bool,
+    target: NetGuardCompletionTarget,
+    registeredAt: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
     self.policy = policy
     self.checksPeer = checksPeer
     self.target = target
+    self.registeredAt = registeredAt
     mimeType = policy.assumedMIMEType
   }
 
@@ -128,8 +136,21 @@ struct NetGuardTaskState {
     if let error = completionError, !truncated {
       return .failure(NetGuardHTTPFetchError.underlying(error))
     }
-    if checksPeer, !NetGuardPeerObservation.allPublic(peers ?? []) {
-      return .failure(NetGuardHTTPFetchError.blockedHost(task.originalRequest?.url?.host ?? ""))
+    if checksPeer {
+      let nonExemptPeers = (peers ?? []).filter { peer in
+        guard let url = peer.requestURL else {
+          return true
+        }
+        return !NetGuardFirstPartyExemption.covers(url, hosts: policy.exemptHosts)
+      }
+      if !NetGuardPeerObservation.allPublic(nonExemptPeers) {
+        let offendingHost = nonExemptPeers.first(where: { !$0.isPublicOrProxy })?.requestURL?.host
+          ?? activeHost
+          ?? task.currentRequest?.url?.host
+          ?? task.originalRequest?.url?.host
+          ?? ""
+        return .failure(NetGuardHTTPFetchError.blockedHost(offendingHost))
+      }
     }
     guard let http = (response ?? task.response) as? HTTPURLResponse else {
       return .failure(NetGuardHTTPFetchError.nonHTTPResponse)
@@ -220,21 +241,25 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
     let taskID = task.taskIdentifier
-    let decision = lock.withLock { () -> (NetGuardRedirectPolicy, Int)? in
+    let context = lock.withLock { () -> RedirectContext? in
       guard var state = tasks[taskID] else {
         return nil
       }
       state.response = response
       state.redirects += 1
-      let result = (state.policy.redirectPolicy, state.redirects)
+      let result = RedirectContext(
+        policy: state.policy,
+        count: state.redirects,
+        registeredAt: state.registeredAt
+      )
       tasks[taskID] = state
       return result
     }
-    guard let (redirectPolicy, count) = decision else {
+    guard let context else {
       completionHandler(nil)
       return
     }
-    handleRedirect(policy: redirectPolicy, count: count, request: request, task: task, completionHandler: completionHandler)
+    handleRedirect(context: context, request: request, task: task, completionHandler: completionHandler)
   }
 
   func urlSession(
@@ -320,17 +345,16 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
   }
 
   private func handleRedirect(
-    policy: NetGuardRedirectPolicy,
-    count: Int,
+    context: RedirectContext,
     request: URLRequest,
     task: URLSessionTask,
     completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
-    switch policy {
+    switch context.policy.redirectPolicy {
     case .stopAndReturnResponse:
       completionHandler(nil)
     case let .follow(maxRedirects, validateHop):
-      guard count <= maxRedirects else {
+      guard context.count <= maxRedirects else {
         completionHandler(nil)
         failTask(task, with: .tooManyRedirects)
         return
@@ -342,16 +366,20 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
       }
       Task {
         do {
-          let validatedURL = try await validateHop(url)
-          var next = request
-          next.url = validatedURL
-          next.httpShouldHandleCookies = false
-          next.setValue(nil, forHTTPHeaderField: "Authorization")
-          next.setValue(nil, forHTTPHeaderField: "Cookie")
+          let next = try await self.prepareRedirectRequest(
+            url: url,
+            context: context,
+            request: request,
+            taskID: task.taskIdentifier,
+            validateHop: validateHop
+          )
           completionHandler(next)
         } catch let error as NetGuardHTTPFetchError {
           completionHandler(nil)
           self.failTask(task, with: error)
+        } catch let error as NetGuardError {
+          completionHandler(nil)
+          self.failTask(task, with: Self.mapGuardError(error))
         } catch {
           completionHandler(nil)
           self.failTask(task, with: .underlying(error))
@@ -383,5 +411,115 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
       return
     }
     state.target.finish(state.buildOutcome(task: task))
+  }
+}
+
+private extension NetGuardSessionDelegate {
+  struct RedirectContext: Sendable {
+    let policy: NetGuardHTTPRequestPolicy
+    let count: Int
+    let registeredAt: UInt64
+  }
+
+  static let strippedRedirectHeaders: Set<String> = ["authorization", "cookie", "dpop", "proxy-authorization"]
+
+  func prepareRedirectRequest(
+    url: URL,
+    context: RedirectContext,
+    request: URLRequest,
+    taskID: Int,
+    validateHop: @Sendable (URL) async throws -> URL
+  ) async throws -> URLRequest? {
+    let validatedURL = try await validateHop(url)
+    var next = request
+    next.url = validatedURL
+    next.httpShouldHandleCookies = false
+    Self.stripSensitiveRedirectHeaders(from: &next)
+
+    let isExempt = NetGuardFirstPartyExemption.covers(validatedURL, hosts: context.policy.exemptHosts)
+    let shouldCheckPeer = !isExempt && guards != nil
+    if shouldCheckPeer, let guards {
+      let (hopTimeout, timeoutError) = try Self.redirectTimeoutBudget(
+        totalTimeout: context.policy.totalTimeout,
+        registeredAt: context.registeredAt,
+        requestTimeout: next.timeoutInterval
+      )
+      try await guards.validateHost(
+        of: next,
+        within: hopTimeout,
+        timeoutError: timeoutError
+      )
+    }
+
+    let shouldContinue = recordFollowedRedirect(
+      taskID: taskID,
+      host: validatedURL.host,
+      enablesPeerCheck: shouldCheckPeer
+    )
+    return shouldContinue ? next : nil
+  }
+
+  func recordFollowedRedirect(
+    taskID: Int,
+    host: String?,
+    enablesPeerCheck: Bool
+  ) -> Bool {
+    lock.withLock {
+      guard var state = tasks[taskID],
+            !state.completed,
+            !state.cancelledByCaller,
+            state.failure == nil
+      else {
+        return false
+      }
+      if let host, !host.isEmpty {
+        state.activeHost = host
+      }
+      if enablesPeerCheck {
+        state.checksPeer = true
+      }
+      tasks[taskID] = state
+      return true
+    }
+  }
+
+  static func stripSensitiveRedirectHeaders(from request: inout URLRequest) {
+    if let fields = request.allHTTPHeaderFields {
+      for key in fields.keys where strippedRedirectHeaders.contains(key.lowercased()) {
+        request.setValue(nil, forHTTPHeaderField: key)
+      }
+    }
+    request.setValue(nil, forHTTPHeaderField: "Authorization")
+    request.setValue(nil, forHTTPHeaderField: "Cookie")
+    request.setValue(nil, forHTTPHeaderField: "DPoP")
+    request.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
+  }
+
+  static func redirectTimeoutBudget(
+    totalTimeout: TimeInterval?,
+    registeredAt: UInt64,
+    requestTimeout: TimeInterval
+  ) throws -> (TimeInterval, NetGuardHTTPFetchError) {
+    if let totalTimeout {
+      let now = DispatchTime.now().uptimeNanoseconds
+      let elapsed = now >= registeredAt ? now - registeredAt : 0
+      let remaining = NetGuardDNSResolver.remainingBudget(total: totalTimeout, elapsedNanoseconds: elapsed)
+      guard remaining > 0 else {
+        throw NetGuardHTTPFetchError.timedOut(seconds: totalTimeout)
+      }
+      return (remaining, .timedOut(seconds: totalTimeout))
+    }
+    return (requestTimeout, .timedOut(seconds: requestTimeout))
+  }
+
+  static func mapGuardError(_ error: NetGuardError) -> NetGuardHTTPFetchError {
+    switch error {
+    case let .blockedHost(host):
+      .blockedHost(host)
+    case .missingHost:
+      .missingHost
+    case .unresolvableHost:
+      .unresolvableHost
+    }
   }
 }
