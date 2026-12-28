@@ -158,6 +158,62 @@ struct MLSQrRendezvousHandoffTests {
     )
   }
 
+  @Test("Stripping CBRV2 envelope fails closed under minimumVersion 2 and v2-marked requestedJkt")
+  func verifyIntegrityRejectsStrippedV2Downgrade() throws {
+    let pubKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
+    let identity = MLSQrRendezvousDeviceIdentity(
+      deviceId: Self.validDeviceId,
+      signaturePublicKey: pubKey,
+      authGeneration: 1
+    )
+    let nonce = Self.makeNonce(0x77)
+    let jkt = MLSQrRendezvousOfferPayload.boundJkt(bindingNonce: nonce, deviceIdentity: identity)
+
+    let v2Encoded = try MLSQrRendezvousOfferPayload.encode(
+      offerBytes: Self.rawOffer,
+      deviceIdentity: identity,
+      bindingNonce: nonce
+    )
+    let v2Decoded = try MLSQrRendezvousOfferPayload.decode(v2Encoded, minimumVersion: 2)
+    let verified = try MLSQrRendezvousOfferPayload.verifyIntegrity(
+      decoded: v2Decoded,
+      requestedJkt: jkt,
+      minimumVersion: 2
+    )
+    #expect(verified == identity)
+
+    let v2MarkedJkt = "\(MLSQrRendezvousOfferPayload.v2JktPrefix)\(jkt)"
+    #expect(MLSQrRendezvousOfferPayload.isV2MarkedJkt(v2MarkedJkt))
+    let verifiedWithPrefix = try MLSQrRendezvousOfferPayload.verifyIntegrity(
+      decoded: v2Decoded,
+      requestedJkt: v2MarkedJkt
+    )
+    #expect(verifiedWithPrefix == identity)
+
+    // Simulate a malicious relay stripping the CBRV2\0 wrapper and serving only the inner offerBytes.
+    let strippedDecoded = try MLSQrRendezvousOfferPayload.decode(v2Decoded.offerBytes)
+    #expect(strippedDecoded.version == 1)
+
+    #expect(throws: MLSQrRendezvousOfferPayload.PayloadError.versionDowngrade(received: 1, minimumRequired: 2)) {
+      _ = try MLSQrRendezvousOfferPayload.verifyIntegrity(
+        decoded: strippedDecoded,
+        requestedJkt: jkt,
+        minimumVersion: 2
+      )
+    }
+
+    #expect(throws: MLSQrRendezvousOfferPayload.PayloadError.versionDowngrade(received: 1, minimumRequired: 2)) {
+      _ = try MLSQrRendezvousOfferPayload.verifyIntegrity(
+        decoded: strippedDecoded,
+        requestedJkt: v2MarkedJkt
+      )
+    }
+
+    #expect(throws: MLSQrRendezvousOfferPayload.PayloadError.versionDowngrade(received: 1, minimumRequired: 2)) {
+      _ = try MLSQrRendezvousOfferPayload.decode(v2Decoded.offerBytes, minimumVersion: 2)
+    }
+  }
+
   @Test("PartridgeSiblingLeafApprovalAssembly extracts valid 64-byte signature and rejects malformed certs")
   func siblingLeafApprovalAssemblyValidation() throws {
     let rawSig = Data(repeating: 0x5A, count: 64)
@@ -189,8 +245,10 @@ struct MLSQrRendezvousHandoffTests {
       #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval","signature":{"$bytes":"not!valid!base64"}}"#
     )
   }
+}
 
-  private static func assertInvalidIdentity(
+private extension MLSQrRendezvousHandoffTests {
+  static func assertInvalidIdentity(
     _ invalid: MLSQrRendezvousDeviceIdentity,
     nonce: String
   ) throws {
@@ -212,7 +270,7 @@ struct MLSQrRendezvousHandoffTests {
     }
   }
 
-  private static func assertInvalidNonce(
+  static func assertInvalidNonce(
     _ badNonce: String,
     identity: MLSQrRendezvousDeviceIdentity
   ) throws {
@@ -234,7 +292,7 @@ struct MLSQrRendezvousHandoffTests {
     }
   }
 
-  private static func assertIntegrityMismatch(
+  static func assertIntegrityMismatch(
     identity: MLSQrRendezvousDeviceIdentity,
     nonce: String,
     expectedJkt: String
@@ -250,7 +308,7 @@ struct MLSQrRendezvousHandoffTests {
     }
   }
 
-  private static func assertMalformedCertificate(_ certJSON: String) {
+  static func assertMalformedCertificate(_ certJSON: String) {
     #expect(throws: PartridgeSiblingLeafApprovalError.malformedSiblingLeafCertificate) {
       _ = try PartridgeSiblingLeafApprovalAssembly.assemble(siblingLeafCertJson: certJSON)
     }

@@ -63,6 +63,7 @@ public struct MLSQrRendezvousDeviceIdentity: Codable, Equatable, Hashable, Senda
 ///   used to derive `jktNew`.
 public enum MLSQrRendezvousOfferPayload {
   public static let currentVersion = 2
+  public static let v2JktPrefix = "v2:"
   static let v2MagicPrefix = Data("CBRV2\0".utf8)
 
   public struct DecodedOffer: Equatable, Sendable {
@@ -88,6 +89,7 @@ public enum MLSQrRendezvousOfferPayload {
     case invalidDeviceIdentity
     case invalidBindingNonce
     case unsupportedVersion(Int)
+    case versionDowngrade(received: Int, minimumRequired: Int)
     case malformedEnvelope
     case frameTooLarge(Int)
     case integrityMismatch
@@ -100,6 +102,8 @@ public enum MLSQrRendezvousOfferPayload {
         "The QR rendezvous offer contained an invalid binding nonce."
       case let .unsupportedVersion(version):
         "Unsupported QR rendezvous offer version \(version)."
+      case let .versionDowngrade(received, minimumRequired):
+        "The QR rendezvous offer version \(received) is below the required version \(minimumRequired)."
       case .malformedEnvelope:
         "The QR rendezvous offer payload was malformed."
       case let .frameTooLarge(byteCount):
@@ -108,6 +112,11 @@ public enum MLSQrRendezvousOfferPayload {
         "The QR rendezvous device identity did not match the authenticated offer transcript."
       }
     }
+  }
+
+  /// Returns `true` iff `jkt` carries the explicit v2 transcript prefix (`v2:`).
+  public static func isV2MarkedJkt(_ jkt: String) -> Bool {
+    jkt.hasPrefix(v2JktPrefix)
   }
 
   /// Derives the 43-character unpadded base64url `jktNew` binding value that commits to both
@@ -171,12 +180,19 @@ public enum MLSQrRendezvousOfferPayload {
     return framed
   }
 
-  /// Decodes Stage 1 offer bytes, accepting both v2 framed offers and legacy v1 raw offers.
-  public static func decode(_ rawBytes: Data) throws -> DecodedOffer {
+  /// Decodes Stage 1 offer bytes, accepting both v2 framed offers and legacy v1 raw offers
+  /// unless `minimumVersion` requires a newer offer version.
+  public static func decode(
+    _ rawBytes: Data,
+    minimumVersion: Int = 1
+  ) throws -> DecodedOffer {
     guard !rawBytes.isEmpty else {
       throw PayloadError.malformedEnvelope
     }
     guard rawBytes.starts(with: v2MagicPrefix) else {
+      guard minimumVersion <= 1 else {
+        throw PayloadError.versionDowngrade(received: 1, minimumRequired: minimumVersion)
+      }
       return DecodedOffer(
         version: 1,
         offerBytes: rawBytes,
@@ -194,6 +210,12 @@ public enum MLSQrRendezvousOfferPayload {
     }
     guard envelope.version == currentVersion else {
       throw PayloadError.unsupportedVersion(envelope.version)
+    }
+    guard envelope.version >= minimumVersion else {
+      throw PayloadError.versionDowngrade(
+        received: envelope.version,
+        minimumRequired: minimumVersion
+      )
     }
     guard !envelope.offerBytes.isEmpty else {
       throw PayloadError.malformedEnvelope
@@ -216,12 +238,23 @@ public enum MLSQrRendezvousOfferPayload {
   /// Verifies that a decoded v2 offer's `deviceIdentity` and `bindingNonce` match the
   /// transcript-authenticated `requestedJkt` returned by `QrRendezvousResponderHandle`.
   ///
+  /// Throws `PayloadError.versionDowngrade` whenever `decoded.version` is below `minimumVersion`
+  /// or when `requestedJkt` is v2-marked (`v2:` prefix) while `decoded.version < 2`.
+  ///
   /// - Returns: The verified `MLSQrRendezvousDeviceIdentity` for v2 offers, or `nil` for
-  ///   legacy v1 offers that do not carry a pre-staged device identity.
+  ///   legacy v1 offers when `minimumVersion <= 1` and `requestedJkt` is not v2-marked.
   public static func verifyIntegrity(
     decoded: DecodedOffer,
-    requestedJkt: String
+    requestedJkt: String,
+    minimumVersion: Int = 1
   ) throws -> MLSQrRendezvousDeviceIdentity? {
+    let effectiveMinimum = max(minimumVersion, isV2MarkedJkt(requestedJkt) ? currentVersion : 1)
+    guard decoded.version >= effectiveMinimum else {
+      throw PayloadError.versionDowngrade(
+        received: decoded.version,
+        minimumRequired: effectiveMinimum
+      )
+    }
     guard decoded.version >= 2 else { return nil }
     guard let deviceIdentity = decoded.deviceIdentity,
           let bindingNonce = decoded.bindingNonce
@@ -235,7 +268,10 @@ public enum MLSQrRendezvousOfferPayload {
       throw PayloadError.invalidBindingNonce
     }
     let expected = boundJkt(bindingNonce: bindingNonce, deviceIdentity: deviceIdentity)
-    guard constantTimeEquals(expected, requestedJkt) else {
+    let normalizedRequestedJkt = isV2MarkedJkt(requestedJkt)
+      ? String(requestedJkt.dropFirst(v2JktPrefix.count))
+      : requestedJkt
+    guard constantTimeEquals(expected, normalizedRequestedJkt) else {
       throw PayloadError.integrityMismatch
     }
     return deviceIdentity

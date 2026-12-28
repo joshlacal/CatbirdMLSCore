@@ -77,17 +77,20 @@ public struct MLSQrRendezvousClient: Sendable {
   }
 
   private let customSession: URLSession?
-  private let allowLoopbackForTesting: Bool
+  let allowLoopbackForTesting: Bool
   private let exemptHosts: Set<String>
+  let allowedRelayOrigins: [URL]?
 
   public init(
     session: URLSession? = nil,
     allowLoopbackForTesting: Bool = false,
-    exemptHosts: Set<String> = []
+    exemptHosts: Set<String> = [],
+    allowedRelayOrigins: [URL]? = nil
   ) {
     self.customSession = session
     self.allowLoopbackForTesting = allowLoopbackForTesting
     self.exemptHosts = exemptHosts
+    self.allowedRelayOrigins = allowedRelayOrigins
   }
 
   /// `POST <relayBaseURL>/rendezvous` with opaque Stage-1 offer bytes (`seq = 1`).
@@ -99,6 +102,11 @@ public struct MLSQrRendezvousClient: Sendable {
       throw RelayError.invalidFrameSize(offerBytes.count)
     }
     try validateRelayURL(relayBaseURL)
+    if let allowedRelayOrigins {
+      guard allowedRelayOrigins.contains(where: { MLSOutboundHTTPValidator.isSameOrigin(relayBaseURL, $0) }) else {
+        throw RelayError.invalidRelayURL(relayBaseURL.absoluteString)
+      }
+    }
 
     let endpoint = Self.rendezvousCollectionURL(from: relayBaseURL)
     try validateRelayURL(endpoint)
@@ -120,7 +128,12 @@ public struct MLSQrRendezvousClient: Sendable {
     else {
       throw RelayError.malformedResponse
     }
-    try validateRelayURL(resolvedURL)
+    try Self.validateChannelURL(
+      resolvedURL,
+      allowedRelayOrigins: [relayBaseURL],
+      expectedChannelID: parsed.id,
+      allowLoopbackForTesting: allowLoopbackForTesting
+    )
     return CreatedChannel(
       id: parsed.id,
       url: resolvedURL,
@@ -134,7 +147,88 @@ public struct MLSQrRendezvousClient: Sendable {
     url channelURL: URL,
     ifNoneMatch: String? = nil
   ) async throws -> FetchOutcome {
-    try validateRelayURL(channelURL)
+    try await performFetchChannel(
+      url: channelURL,
+      ifNoneMatch: ifNoneMatch,
+      allowedRelayOrigins: allowedRelayOrigins
+    )
+  }
+
+  /// `GET <channelURL>` pinned to `allowedRelayOrigins`.
+  public func fetchChannel(
+    url channelURL: URL,
+    ifNoneMatch: String? = nil,
+    allowedRelayOrigins: [URL]
+  ) async throws -> FetchOutcome {
+    try await performFetchChannel(
+      url: channelURL,
+      ifNoneMatch: ifNoneMatch,
+      allowedRelayOrigins: allowedRelayOrigins
+    )
+  }
+
+  /// `PUT <channelURL>` advancing channel payload (`seq = 1 → 2` or `2 → 3`).
+  public func putChannel(
+    url channelURL: URL,
+    payload: Data,
+    ifMatch: String? = nil
+  ) async throws -> PutOutcome {
+    try await performPutChannel(
+      url: channelURL,
+      payload: payload,
+      ifMatch: ifMatch,
+      allowedRelayOrigins: allowedRelayOrigins
+    )
+  }
+
+  /// `PUT <channelURL>` pinned to `allowedRelayOrigins`.
+  public func putChannel(
+    url channelURL: URL,
+    payload: Data,
+    ifMatch: String? = nil,
+    allowedRelayOrigins: [URL]
+  ) async throws -> PutOutcome {
+    try await performPutChannel(
+      url: channelURL,
+      payload: payload,
+      ifMatch: ifMatch,
+      allowedRelayOrigins: allowedRelayOrigins
+    )
+  }
+
+  /// Best-effort `DELETE <channelURL>` to destroy and zeroize the relay channel immediately.
+  public func deleteChannel(url channelURL: URL) async {
+    await performDeleteChannel(
+      url: channelURL,
+      allowedRelayOrigins: allowedRelayOrigins
+    )
+  }
+
+  /// Best-effort `DELETE <channelURL>` pinned to `allowedRelayOrigins`.
+  public func deleteChannel(
+    url channelURL: URL,
+    allowedRelayOrigins: [URL]
+  ) async {
+    await performDeleteChannel(
+      url: channelURL,
+      allowedRelayOrigins: allowedRelayOrigins
+    )
+  }
+}
+
+// MARK: - Private Helpers
+
+private extension MLSQrRendezvousClient {
+  func performFetchChannel(
+    url channelURL: URL,
+    ifNoneMatch: String?,
+    allowedRelayOrigins: [URL]?
+  ) async throws -> FetchOutcome {
+    try Self.validateChannelURL(
+      channelURL,
+      allowedRelayOrigins: allowedRelayOrigins,
+      allowLoopbackForTesting: allowLoopbackForTesting
+    )
 
     var request = URLRequest(url: channelURL)
     request.httpMethod = "GET"
@@ -165,16 +259,20 @@ public struct MLSQrRendezvousClient: Sendable {
     }
   }
 
-  /// `PUT <channelURL>` advancing channel payload (`seq = 1 → 2` or `2 → 3`).
-  public func putChannel(
+  func performPutChannel(
     url channelURL: URL,
     payload: Data,
-    ifMatch: String? = nil
+    ifMatch: String?,
+    allowedRelayOrigins: [URL]?
   ) async throws -> PutOutcome {
     guard !payload.isEmpty, payload.count <= Self.maxFrameBytes else {
       throw RelayError.invalidFrameSize(payload.count)
     }
-    try validateRelayURL(channelURL)
+    try Self.validateChannelURL(
+      channelURL,
+      allowedRelayOrigins: allowedRelayOrigins,
+      allowLoopbackForTesting: allowLoopbackForTesting
+    )
 
     var request = URLRequest(url: channelURL)
     request.httpMethod = "PUT"
@@ -201,72 +299,22 @@ public struct MLSQrRendezvousClient: Sendable {
     return PutOutcome(etag: fallbackEtag, expiresIn: fallbackExpires)
   }
 
-  /// Best-effort `DELETE <channelURL>` to destroy and zeroize the relay channel immediately.
-  public func deleteChannel(url channelURL: URL) async {
-    guard (try? validateRelayURL(channelURL)) != nil else { return }
+  func performDeleteChannel(
+    url channelURL: URL,
+    allowedRelayOrigins: [URL]?
+  ) async {
+    guard (try? Self.validateChannelURL(
+      channelURL,
+      allowedRelayOrigins: allowedRelayOrigins,
+      allowLoopbackForTesting: allowLoopbackForTesting
+    )) != nil else {
+      return
+    }
     var request = URLRequest(url: channelURL)
     request.httpMethod = "DELETE"
     request.timeoutInterval = 10.0
     request.cachePolicy = .reloadIgnoringLocalCacheData
     _ = try? await perform(request, maxBytes: Self.maxMetadataResponseBytes)
-  }
-}
-
-// MARK: - Private Helpers
-
-private extension MLSQrRendezvousClient {
-  func validateRelayURL(_ url: URL) throws {
-    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-          components.user == nil,
-          components.password == nil,
-          components.query == nil,
-          components.fragment == nil,
-          let scheme = components.scheme?.lowercased(),
-          let host = components.host?.lowercased(),
-          !host.isEmpty
-    else {
-      throw RelayError.invalidRelayURL(url.absoluteString)
-    }
-    let isLoopback = host == "127.0.0.1" || host == "::1" || host == "localhost"
-    if allowLoopbackForTesting, scheme == "http", isLoopback {
-      return
-    }
-    do {
-      try MLSOutboundHTTPValidator.validatePublicHTTPSServiceEndpoint(url, preparsedComponents: components)
-    } catch {
-      throw RelayError.invalidRelayURL(url.absoluteString)
-    }
-  }
-
-  static func rendezvousCollectionURL(from base: URL) -> URL {
-    guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-      return base.appendingPathComponent("rendezvous")
-    }
-    var path = components.path
-    while path.hasSuffix("/") {
-      path.removeLast()
-    }
-    if !path.hasSuffix("/rendezvous") {
-      path += "/rendezvous"
-    }
-    components.path = path
-    components.query = nil
-    components.fragment = nil
-    return components.url ?? base.appendingPathComponent("rendezvous")
-  }
-
-  static func resolveChannelURL(_ raw: String, relativeTo base: URL) -> URL? {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.hasPrefix("/") {
-      guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-        return nil
-      }
-      components.path = trimmed
-      components.query = nil
-      components.fragment = nil
-      return components.url
-    }
-    return URL(string: trimmed)
   }
 
   func perform(_ request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
