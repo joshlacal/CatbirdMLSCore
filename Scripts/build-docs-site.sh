@@ -9,7 +9,10 @@ SCHEME=CatbirdMLSCore
 MODULE=CatbirdMLSCore
 DESTINATION='generic/platform=macOS'
 export CATBIRD_MLS_LOCAL_INTEGRATION=0  # remote Petrel deps + released FFI binary, as in CI
-rm -rf _site .build/docs
+rm -rf _site
+if [ -d .build/docs ]; then
+  find .build/docs -type d -name "$MODULE.doccarchive" -prune -exec rm -rf {} +
+fi
 xcodebuild docbuild \
   -scheme "$SCHEME" \
   -destination "$DESTINATION" \
