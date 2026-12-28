@@ -2,11 +2,10 @@ name: CI
 
 # Pull-request checks for CatbirdMLSCore, split so the macOS runner (scarce,
 # shared queue) does only what needs Xcode:
-#   python-scripts (ubuntu): the Linux-compatible tooling tests and a check
-#     that every workflow action is pinned to a commit SHA.
+#   python-scripts (ubuntu): all Python tooling tests (including Package.swift
+#     evaluation) and a check that every workflow action is pinned to a commit SHA.
 #   lint (ubuntu): SwiftLint, SwiftLint baseline ratchet, and SwiftFormat.
-#   swift (xcode-27): Swift tests against the published FFI release and the one
-#     macOS-only Python test.
+#   swift (xcode-27): Swift tests against the published FFI release.
 
 on:
   pull_request:
@@ -45,28 +44,17 @@ jobs:
           python3 --version
           git --version
           cargo --version
+          swift --version
 
-      - name: Run the Linux-compatible tooling tests
-        # test_package_ffi_selection.py evaluates Package.swift with swift and
-        # CryptoKit, so it runs in the macOS job instead.
+      - name: Run the Python tooling tests
         shell: python3 {0}
         run: |
           import sys
           import unittest
 
-          MACOS_ONLY = "test_package_ffi_selection."
-
-          def tests(suite):
-              for item in suite:
-                  if isinstance(item, unittest.TestSuite):
-                      yield from tests(item)
-                  else:
-                      yield item
-
           discovered = unittest.defaultTestLoader.discover("Scripts/tests", pattern="test_*.py")
-          selected = unittest.TestSuite(t for t in tests(discovered) if not t.id().startswith(MACOS_ONLY))
-          print(f"Running {selected.countTestCases()} Linux-compatible tests")
-          result = unittest.TextTestRunner(verbosity=2).run(selected)
+          print(f"Running {discovered.countTestCases()} tooling tests")
+          result = unittest.TextTestRunner(verbosity=2).run(discovered)
           sys.exit(0 if result.wasSuccessful() and result.testsRun > 0 else 1)
 
       - name: Require SHA-pinned actions
@@ -207,11 +195,6 @@ jobs:
 
       - name: Run Swift tests
         run: Scripts/ci-swift-test.sh "$RUNNER_TEMP/swift-test.log"
-
-      - name: Run the macOS-only tooling test
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -m unittest discover -s Scripts/tests -p 'test_package_ffi_selection.py' -v
 
       - name: Preserve the Swift test log
         if: failure()
