@@ -4,8 +4,8 @@ name: CI
 # shared queue) does only what needs Xcode:
 #   python-scripts (ubuntu): all Python tooling tests (including Package.swift
 #     evaluation) and a check that every workflow action is pinned to a commit SHA.
-#   swift (xcode-27): Swift tests against the published FFI release and
-#     SwiftLint/SwiftFormat against baselines.
+#   lint (ubuntu): SwiftLint, SwiftFormat, and their baseline ratchets.
+#   swift (xcode-27): Swift tests against the published FFI release.
 
 on:
   pull_request:
@@ -69,6 +69,47 @@ jobs:
           fi
           echo "Every action is pinned to a commit SHA"
 
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure Linux SourceKit library path
+        run: |
+          set -euo pipefail
+          swift_lib_dir=""
+          if command -v swift >/dev/null 2>&1; then
+            candidate="$(cd "$(dirname "$(readlink -f "$(command -v swift)")")/../lib" && pwd)"
+            if [[ -f "$candidate/libsourcekitdInProc.so" ]]; then
+              swift_lib_dir="$candidate"
+            fi
+          fi
+          if [[ -z "$swift_lib_dir" && -f /usr/share/swift/usr/lib/libsourcekitdInProc.so ]]; then
+            swift_lib_dir=/usr/share/swift/usr/lib
+          fi
+          if [[ -n "$swift_lib_dir" ]]; then
+            echo "LINUX_SOURCEKIT_LIB_PATH=$swift_lib_dir" >> "$GITHUB_ENV"
+            echo "LD_LIBRARY_PATH=${swift_lib_dir}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Check SwiftLint baseline and SwiftFormat exclude ratchets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: Scripts/check-ratchets.sh
+
+      - name: SwiftLint (new violations fail; existing ones are in the baseline)
+        run: Scripts/run-swiftlint.sh
+
+      - name: SwiftFormat (files listed in .swiftformat --exclude are grandfathered)
+        run: Scripts/run-swiftformat.sh
+
   swift:
     name: Swift tests and lint
     runs-on: xcode-27
@@ -100,74 +141,6 @@ jobs:
 
       - name: Run Swift tests
         run: Scripts/ci-swift-test.sh "$RUNNER_TEMP/swift-test.log"
-
-      - name: Install checksum-pinned SwiftLint
-        run: |
-          set -euo pipefail
-          swiftlint_dir="$(Scripts/install-swiftlint.sh --print-dir)"
-          echo "$swiftlint_dir" >> "$GITHUB_PATH"
-
-      - name: Install checksum-pinned SwiftFormat 0.64.0
-        env:
-          SWIFTFORMAT_VERSION: "0.64.0"
-          SWIFTFORMAT_SHA256: "95ea62625d0b898a7af870293311ae6f09e4a3147ecd900593687e4b9ab2fd98"
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/swiftformat-$SWIFTFORMAT_VERSION"
-          mkdir -p "$dir"
-          curl -fsSL --proto '=https' --tlsv1.2 --retry 5 -o "$dir/swiftformat.zip" \
-            "https://github.com/nicklockwood/SwiftFormat/releases/download/$SWIFTFORMAT_VERSION/swiftformat.zip"
-          echo "$SWIFTFORMAT_SHA256  $dir/swiftformat.zip" | shasum -a 256 -c -
-          unzip -q -o "$dir/swiftformat.zip" -d "$dir"
-          chmod +x "$dir/swiftformat"
-          test "$("$dir/swiftformat" --version | tr -d '\r\n')" = "$SWIFTFORMAT_VERSION"
-          echo "$dir" >> "$GITHUB_PATH"
-
-      - name: Check SwiftLint baseline ratchet
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          ZERO_SHA="0000000000000000000000000000000000000000"
-          BASE_BASELINE="$(mktemp)"
-          trap 'rm -f "$BASE_BASELINE"' EXIT
-
-          BASE_REF=""
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            if git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
-              BASE_REF="$(git rev-parse 'HEAD^1')"
-            elif [[ -n "$EVENT_BASE_SHA" ]] && git cat-file -e "${EVENT_BASE_SHA}^{commit}" 2>/dev/null; then
-              BASE_REF="$(git merge-base "$EVENT_BASE_SHA" HEAD)"
-            else
-              echo "Could not resolve pull request base commit for baseline ratchet." >&2
-              exit 1
-            fi
-          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            BASE_REF="$BEFORE_SHA"
-          fi
-
-          if [[ -n "$BASE_REF" ]]; then
-            if git cat-file -e "${BASE_REF}:.swiftlint-baseline.json" 2>/dev/null; then
-              git show "${BASE_REF}:.swiftlint-baseline.json" > "$BASE_BASELINE"
-            else
-              echo "[]" > "$BASE_BASELINE"
-            fi
-            python3 Scripts/check-swiftlint-baseline.py \
-              --base "$BASE_BASELINE" \
-              --head .swiftlint-baseline.json
-          else
-            python3 Scripts/check-swiftlint-baseline.py \
-              --base .swiftlint-baseline.json \
-              --head .swiftlint-baseline.json
-          fi
-
-      - name: SwiftLint (new violations fail; existing ones are in the baseline)
-        run: swiftlint lint --quiet --strict --baseline .swiftlint-baseline.json
-
-      - name: SwiftFormat (files listed in .swiftformat --exclude are grandfathered)
-        run: swiftformat Sources Tests --lint
 
       - name: Preserve the Swift test log
         if: failure()

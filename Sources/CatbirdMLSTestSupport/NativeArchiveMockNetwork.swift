@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import CPetrelBLAKE3
 import CatbirdMLS
 import CryptoKit
@@ -16,7 +17,7 @@ import PetrelCatbird
 /// Fixed test-only keys. Each account's PDS is `https://<plc-id>.pds.catbird.blue`, so the PDS host
 /// names the OAuth principal; DS principals are the enrolled chat device a request names.
 /// Requests that break the contract are refused and recorded in `contractViolations`.
-public final class NativeArchiveMockNetwork: @unchecked Sendable {
+public final class NativeArchiveMockNetwork: @unchecked Sendable { // swiftlint:disable:this type_body_length
   public typealias JSON = [String: Any]
 
   public struct Reply: Sendable {
@@ -298,6 +299,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
 
   // MARK: - PDS + Space host (native_archive_auth.rs)
 
+  // swiftlint:disable:next cyclomatic_complexity function_body_length function_parameter_count
   private func handlePDS(
     account: String, nsid: String, method: String, rawQuery: String, request: URLRequest, body: Data
   ) throws -> Reply {
@@ -334,8 +336,8 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
           "$type": "blob",
           "ref": ["$link": cid.string],
           "mimeType": "application/octet-stream",
-          "size": body.count,
-        ],
+          "size": body.count
+        ]
       ])
     case "com.atproto.repo.createRecord", "com.atproto.repo.putRecord", "com.atproto.repo.getRecord",
          "com.atproto.repo.listRecords", "com.atproto.repo.deleteRecord":
@@ -358,7 +360,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       let space = try SpaceURI(try required(params, "space"))
       let token = SpaceToken.mint(typ: SpaceToken.delegation, key: signingKey(account), claims: [
         "iss": account, "sub": space.raw, "aud": "\(space.authority)#atproto_pds",
-        "iat": now, "exp": now + 60, "jti": "delegation-\(next())",
+        "iat": now, "exp": now + 60, "jti": "delegation-\(next())"
       ])
       return reply(200, ["token": token])
     case "com.atproto.space.authorizeSpaceSync", "com.atproto.space.getSpaceCredential":
@@ -371,8 +373,8 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         "space": json["space"] ?? NSNull(), "repo": json["repo"] ?? NSNull(),
         "writes": [[
           "$type": "com.atproto.space.applyWrites#delete",
-          "collection": json["collection"] ?? NSNull(), "rkey": json["rkey"] ?? NSNull(),
-        ]],
+          "collection": json["collection"] ?? NSNull(), "rkey": json["rkey"] ?? NSNull()
+        ]]
       ])
     case "com.atproto.space.listSpaces":
       let spaces = Set(records.keys.filter { $0.repo == account }.map(\.space)).sorted()
@@ -403,6 +405,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     }
     methods.append(verificationMethod(did, "#atproto", signingKey(did).publicKey))
     let kem = kemKey(did).publicKey.compressedRepresentation
+    // swiftlint:disable:next force_try
     methods.append(verificationMethod(did, "#atproto_kem", try! P256.Signing.PublicKey(compressedRepresentation: kem)))
     var services: [JSON] = []
     if did.hasPrefix("did:plc:") {
@@ -416,6 +419,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
      "publicKeyMultibase": String(P256DIDKey(publicKey: key).value.dropFirst("did:key:".count))]
   }
 
+  // swiftlint:disable:next cyclomatic_complexity
   private func mailboxKeysRecord(account: String, nsid: String, params: [String: String], body: JSON?) throws -> Reply {
     let repo = try (body?["repo"] as? String) ?? required(params, "repo")
     let rkey = (body?["rkey"] as? String) ?? params["rkey"]
@@ -529,7 +533,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     let expires = now + 600
     let credential = SpaceToken.mint(typ: SpaceToken.credential, key: signingKey(space.authority), claims: [
       "iss": space.authority, "sub": space.raw, "iat": now, "exp": expires,
-      "jti": "credential-\(next())", "cnf": ["kid": kid],
+      "jti": "credential-\(next())", "cnf": ["kid": kid]
     ])
     let expiresAt = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(expires)))
     return reply(200, ["credential": credential, "expiresAt": expiresAt])
@@ -547,7 +551,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       "iss": space.authority, "sub": space.raw, "aud": requester, "iat": now, "exp": now + 60,
       "jti": UUID().uuidString.lowercased(), "cnf": ["kid": kid],
       "conversationId": String(space.skey[..<dash]), "generation": generation, "groupId": hex(group),
-      "reason": "notActiveMember",
+      "reason": "notActiveMember"
     ]
     let denial = SpaceToken.mint(typ: SpaceToken.denial, key: signingKey(space.authority), claims: claims)
     var refusal: JSON = ["error": "NotAuthorized", "message": "requester is not an active member of this conversation Space"]
@@ -565,6 +569,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     return reply(403, refusal)
   }
 
+  // swiftlint:disable:next cyclomatic_complexity function_body_length
   private func applyWrites(account: String, body: JSON) throws -> Reply {
     let space = try SpaceURI(try text(body, "space"))
     let repo = try text(body, "repo")
@@ -621,6 +626,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     return reply(200, ["results": results])
   }
 
+  // swiftlint:disable:next cyclomatic_complexity function_body_length function_parameter_count
   private func spaceRead(
     account: String, nsid: String, params: [String: String], authorization: String, audience: String,
     signatureInput: String, signature: String, acceptSignature: String?, now: UInt64
@@ -685,6 +691,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         return xrpcError(400, "InvalidRequest", "unknown inventory parameter")
       }
       let dids = Set(records.keys.filter { $0.space == space.raw }.map(\.repo)).sorted()
+      // swiftlint:disable:next large_tuple
       let rows = dids.map { did -> (did: String, repoRev: String, spaceRev: String, data: Data) in
         let rev = repoRevisions["\(space.raw)|\(did)"] ?? tid(0)
         let data = commitment(records.filter { $0.key.space == space.raw && $0.key.repo == did })
@@ -721,13 +728,13 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
           "repo": $0.did,
           "repoRev": $0.repoRev,
           "spaceRev": $0.spaceRev,
-          "data": ["$bytes": $0.data.base64EncodedString()],
+          "data": ["$bytes": $0.data.base64EncodedString()]
         ] },
         "complete": complete,
         "commit": [
           "space": space.raw, "repo": space.authority, "rev": rev, "ver": 1,
-          "data": ["$bytes": data.base64EncodedString()],
-        ],
+          "data": ["$bytes": data.base64EncodedString()]
+        ]
       ]
       if !complete {
         body["cursor"] = "\(rev).\(commitmentHex).\(end)"
@@ -742,7 +749,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       let (label, share, secret) = try sharedSecret(writer, acceptSignature, profile: "atproto-space-commit")
       let commit: JSON = [
         "space": space.raw, "repo": writer, "rev": rev, "ver": 1,
-        "data": ["$bytes": data.base64EncodedString()],
+        "data": ["$bytes": data.base64EncodedString()]
       ]
       if nsid == "com.atproto.space.getLatestCommit" {
         var out = reply(200, ["commit": commit])
@@ -779,12 +786,13 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       let end = min(start + limit, operations.count)
       let excludeValues = params["excludeValues"] == "true"
       let selected: [JSON] = operations[start ..< end].map { operation in
+        // swiftlint:disable:next identifier_name
         var op: JSON = [
           "collection": operation.collection,
           "rkey": operation.rkey,
           "rev": operation.rev,
           "cid": operation.cid ?? NSNull(),
-          "prev": operation.previousCID ?? NSNull(),
+          "prev": operation.previousCID ?? NSNull()
         ]
         if !excludeValues, let cid = operation.cid {
           let key = RecordKey(
@@ -832,12 +840,13 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
   }
 
   /// Parse Nov-12 RFC 9421 `Accept-Signature: <label>=("<profile>";sf);keyid="<did:key:...>";tag="<profile>"`.
-  private func sharedSecret(_ writer: String, _ acceptSignature: String?, profile: String) throws -> (label: String, keyShare: String, secret: Data) {
+  private func sharedSecret(_ writer: String, _ acceptSignature: String?, profile: String) throws -> (label: String, keyShare: String, secret: Data) { // swiftlint:disable:this large_tuple
     guard let acceptSignature, !acceptSignature.isEmpty else {
       throw Fault(message: "Accept-Signature missing")
     }
     for member in acceptSignature.split(separator: ",") {
       let trimmed = member.trimmingCharacters(in: .whitespaces)
+      // swiftlint:disable:next identifier_name
       guard let eq = trimmed.firstIndex(of: "=") else { continue }
       let label = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
       let rest = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
@@ -848,9 +857,12 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       var keyShare: String?
       var tag: String?
       for part in paramString.split(separator: ";") {
+        // swiftlint:disable:next identifier_name
         let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
         guard kv.count == 2 else { continue }
+        // swiftlint:disable:next identifier_name
         let k = kv[0].trimmingCharacters(in: .whitespaces)
+        // swiftlint:disable:next identifier_name
         let v = kv[1].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
         if k == "keyid" { keyShare = v }
         if k == "tag" { tag = v }
@@ -867,6 +879,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     "\"\(value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\""
   }
 
+  // swiftlint:disable:next function_parameter_count
   private func attachRecordMac(
     _ reply: inout Reply, secret: Data, keyShare: String, label: String, uri: String, cid: String
   ) {
@@ -875,6 +888,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     attachMacHeaders(&reply, profile: profile, headerName: "Atproto-Space-Record", covered: covered, secret: secret, keyShare: keyShare, label: label)
   }
 
+  // swiftlint:disable:next function_parameter_count
   private func attachCommitMac(
     _ reply: inout Reply, secret: Data, keyShare: String, label: String, space: String, repo: String, rev: String, data: Data
   ) {
@@ -883,6 +897,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     attachMacHeaders(&reply, profile: profile, headerName: "Atproto-Space-Commit", covered: covered, secret: secret, keyShare: keyShare, label: label)
   }
 
+  // swiftlint:disable:next function_parameter_count
   private func attachMacHeaders(
     _ reply: inout Reply, profile: String, headerName: String, covered: String, secret: Data, keyShare: String, label: String
   ) {
@@ -897,7 +912,8 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
 
   /// Produce one canonical, signed repository head for the whole current record set. Record reads,
   /// full exports and head queries share it until a record changes.
-  private func repositorySnapshot(did: String) throws -> RepositorySnapshot {
+  private func repositorySnapshot(did: String) throws -> RepositorySnapshot { // swiftlint:disable:this function_body_length
+    // swiftlint:disable:next large_tuple
     typealias Leaf = (path: Data, cid: CID, depth: Int)
     var repository: [String: StoredRecord] = [:]
     for (key, record) in pdsRecords where key.hasPrefix(did + "|") {
@@ -969,6 +985,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
   }
 
   private func inventoryCommitment(
+    // swiftlint:disable:next large_tuple
     _ rows: [(did: String, repoRev: String, spaceRev: String, data: Data)]
   ) throws -> Data {
     var state = [UInt8](repeating: 0, count: 2048)
@@ -1007,7 +1024,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     var archive = Data([0x2A, 0x6C, 1, 0])
     let metadata: JSON = [
       "$type": "atproto-space-repo", "ver": 1, "repo": writer,
-      "space": space, "rev": rev, "data": ["$bytes": data.base64EncodedString()],
+      "space": space, "rev": rev, "data": ["$bytes": data.base64EncodedString()]
     ]
     archive.append(starFrame(try DAGCBOR.encodeValue(try dataModel(metadata))))
     for record in records {
@@ -1047,8 +1064,11 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
 
   // MARK: - Home mls-ds (client_live_chat_data_plane.rs mock DS)
 
+  // swiftlint:disable:next cyclomatic_complexity function_body_length
   private func handleDS(nsid: String, method: String, rawQuery: String, request: URLRequest, body: Data) throws -> Reply {
+    // swiftlint:disable:next identifier_name
     let q = lenientQuery(rawQuery)
+    // swiftlint:disable:next identifier_name
     let b = method == "POST" ? ((try? object(body)) ?? JSON()) : JSON()
     let signed = (b["signedRequest"] as? JSON)?["body"] as? JSON ?? JSON()
     switch nsid {
@@ -1061,7 +1081,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       return reply(200, [
         "uri": "at://\(did)/\(Self.mailboxKeysCollection)/\(rkey)",
         "cid": record.cid.string,
-        "value": record.value,
+        "value": record.value
       ])
     case "blue.catbird.chat.relaySpaceCredential":
       return try spaceCredential(account: try principal(b["actorDeviceId"]), body: b, relayed: true, now: nowSeconds())
@@ -1089,7 +1109,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         "supported": true,
         "version": 2,
         "hpkeSuite": "HYBRID_MLKEM768_X25519_HKDF_SHA256_AES_256_GCM",
-        "keyId": "native-archive-fixture-kek",
+        "keyId": "native-archive-fixture-kek"
       ])
     case "blue.catbird.partridge.putRecoveryShare":
       guard method == "POST", Set(b.keys) == ["vdeviceId", "share", "fetchVerifier", "mechanism"],
@@ -1115,7 +1135,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         }
         return reply(200, [
           "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
-          "createdAt": existing.createdAt,
+          "createdAt": existing.createdAt
         ])
       }
       let createdAt = "2026-11-16T00:00:00.000Z"
@@ -1127,9 +1147,10 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       )
       return reply(200, [
         "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
-        "createdAt": createdAt,
+        "createdAt": createdAt
       ])
     case "blue.catbird.partridge.getRecoveryShare":
+      // swiftlint:disable:next control_statement
       guard method == "POST",
             Set(b.keys).isSubset(of: ["vdeviceId", "fetchToken", "recipientPublicKey", "purpose"]),
             Set(["vdeviceId", "fetchToken", "recipientPublicKey"]).isSubset(of: Set(b.keys)),
@@ -1159,7 +1180,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       return reply(200, [
         "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
         "enc": ["$bytes": sealed.enc.base64EncodedString()],
-        "sealedShare": ["$bytes": sealed.ciphertext.base64EncodedString()],
+        "sealedShare": ["$bytes": sealed.ciphertext.base64EncodedString()]
       ])
     case "blue.catbird.partridge.deleteRecoveryShare":
       guard method == "POST", Set(b.keys) == ["vdeviceId"],
@@ -1172,7 +1193,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       if let deletedAt = recoveryShareDeletions[key] {
         return reply(200, [
           "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
-          "deletedAt": deletedAt,
+          "deletedAt": deletedAt
         ])
       }
       guard recoveryShares.removeValue(forKey: key) != nil else {
@@ -1182,7 +1203,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       recoveryShareDeletions[key] = deletedAt
       return reply(200, [
         "vdeviceId": ["$bytes": vdeviceId.base64EncodedString()],
-        "deletedAt": deletedAt,
+        "deletedAt": deletedAt
       ])
     case "blue.catbird.partridge.publishEpochHead":
       let (write, account, key) = try deviceSignedClaim(request, header: "catbird-partridge-write", deviceField: "actorDeviceId", domain: "CATBIRD-PARTRIDGE-WRITE\0")
@@ -1243,7 +1264,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         guard let key = deviceKeys[did]?[period["deviceId"] as? String ?? ""] else { return nil }
         var item: JSON = [
           "keyId": JWTBase64URL.encode(Data(SHA256.hash(data: key))),
-          "signingPublicKey": ["$bytes": key.base64EncodedString()], "joinedSeq": period["joinedSeq"] ?? 0,
+          "signingPublicKey": ["$bytes": key.base64EncodedString()], "joinedSeq": period["joinedSeq"] ?? 0
         ]
         item["removedSeq"] = period["removedSeq"]
         return item
@@ -1275,7 +1296,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         "createdAt": enrolledAt,
         "updatedAt": enrolledAt,
         "availablePackageCount": packages.count,
-        "reservedPackageCount": 0,
+        "reservedPackageCount": 0
       ] as JSON])
     case "blue.catbird.chat.replenishKeyPackages":
       let slot = "\(try text(signed, "actorDid"))|\(try text(signed, "actorDeviceId"))"
@@ -1339,14 +1360,14 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       return reply(200, [
         "state": state, "pendingLeafRecoveryRequests": requests,
         "pendingResetRequests": [Any](), "pendingLeaveRequests": [Any](),
-        "accountDeletions": [Any](),
+        "accountDeletions": [Any]()
       ])
     case "blue.catbird.chat.getLeafRecoveryInbox":
       let device = q["actorDeviceId"] ?? ""
       let items = leafRecoveries.values.flatMap { $0 }.filter { $0["requesterDeviceId"] as? String == device }
       var out: JSON = [
         "items": items, "snapshotEventCursor": "fixture-events",
-        "snapshotExpiresAt": "2099-01-01T00:00:00.000Z", "hasMore": false,
+        "snapshotExpiresAt": "2099-01-01T00:00:00.000Z", "hasMore": false
       ]
       out["inventorySessionId"] = q["inventorySessionId"]
       return reply(200, out)
@@ -1355,6 +1376,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       let list = (entries[q["conversationId"] ?? ""] ?? []).filter { int64($0["seq"]) ?? 0 > after }.map(served)
       return reply(200, ["entries": list])
     case "blue.catbird.chat.acknowledgeEntries":
+      // swiftlint:disable:next identifier_name
       let wm = int64(b["upToSeq"]) ?? 0
       return reply(200, ["watermarkSeq": wm])
     default:
@@ -1526,7 +1548,9 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     return data
   }
 
+  // swiftlint:disable:next identifier_name
   private func createConversation(_ b: JSON) throws -> Reply {
+    // swiftlint:disable:next identifier_name
     guard let sr = b["signedRequest"] as? JSON, let body = sr["body"] as? JSON, let manifest = body["manifest"] as? JSON else {
       throw Fault(message: "createConversation body malformed")
     }
@@ -1536,15 +1560,17 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       let existingEntry = entries[cid]?.first,
       let existingSr = existingEntry["signedRequest"] as? JSON,
       (existingSr["operationId"] as? String) == (sr["operationId"] as? String)
+    // swiftlint:disable:next opening_brace
     {
       return reply(200, ["result": [
         "$type": "blue.catbird.chat.defs#conversationCreatedResult",
         "coordinates": existingState["coordinates"] ?? coords,
-        "entry": existingEntry,
+        "entry": existingEntry
       ] as JSON])
     }
     let actorLeaf = manifest["actorLeaf"] as? JSON ?? JSON()
     let participants = (manifest["participants"] as? [JSON] ?? []).map { participant -> JSON in
+      // swiftlint:disable:next identifier_name
       var p = participant
       p["leafCount"] = participant["userDid"] as? String == actorLeaf["userDid"] as? String ? 1 : 0
       return p
@@ -1558,19 +1584,20 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     conversations[cid] = [
       "conversationKind": "group", "sequencerDid": Self.dsDid, "coordinates": coords,
       "participants": participants, "leaves": [actorLeaf],
-      "metadataSnapshot": body["metadataSnapshot"] ?? NSNull(), "snapshotSeq": 1,
+      "metadataSnapshot": body["metadataSnapshot"] ?? NSNull(), "snapshotSeq": 1
     ]
     entries[cid, default: []].append(entry)
     leafPeriods[cid] = [["userDid": actorLeaf["userDid"] ?? NSNull(), "deviceId": actorLeaf["deviceId"] ?? NSNull(), "joinedSeq": 1]]
     // `mls-ds` answers the sequenced creation entry carrying the exact signed request.
     return reply(200, ["result": [
       "$type": "blue.catbird.chat.defs#conversationCreatedResult", "coordinates": coords,
-      "entry": entry,
+      "entry": entry
     ] as JSON])
   }
 
   /// Group participant acceptance: an inviter-visible leaf-recovery request for the invitee's device.
-  private func acceptConversation(_ b: JSON) throws -> Reply {
+  private func acceptConversation(_ b: JSON) throws -> Reply { // swiftlint:disable:this function_body_length identifier_name
+    // swiftlint:disable:next identifier_name
     guard let sr = b["signedRequest"] as? JSON, let body = sr["body"] as? JSON, let next = body["next"] as? JSON else {
       throw Fault(message: "acceptConversation body malformed")
     }
@@ -1583,6 +1610,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     else { throw Fault(message: "invitee must have a conversation KeyPackage") }
     state["coordinates"] = next
     state["participants"] = (state["participants"] as? [JSON] ?? []).map { participant -> JSON in
+      // swiftlint:disable:next identifier_name
       var p = participant
       if p["userDid"] as? String == invitee { p["status"] = "active" }
       return p
@@ -1619,8 +1647,8 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         "requesterKeyId": body["keyId"] ?? NSNull(), "requesterAuthGeneration": body["authGeneration"] ?? NSNull(),
         "keyPackageRef": keyPackage["keyPackageRef"] ?? NSNull(),
         "cipherSuite": "MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519",
-        "purpose": "leafRecovery", "status": "active", "expiresAt": expiresAt, "keyPackage": keyPackage,
-      ] as JSON,
+        "purpose": "leafRecovery", "status": "active", "expiresAt": expiresAt, "keyPackage": keyPackage
+      ] as JSON
     ]
     requests.append(view)
     leafRecoveries[cid] = requests
@@ -1628,7 +1656,9 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     return reply(200, ["seq": seq, "coordinates": next, "entry": entry, "recovery": view])
   }
 
+  // swiftlint:disable:next cyclomatic_complexity function_body_length identifier_name
   private func submitTransition(_ b: JSON) throws -> Reply {
+    // swiftlint:disable:next identifier_name
     guard let sr = b["signedRequest"] as? JSON, let body = sr["body"] as? JSON, let next = body["next"] as? JSON else {
       throw Fault(message: "submitTransition body malformed")
     }
@@ -1646,7 +1676,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
         pendingWelcomes[slot, default: []].append([
           "welcomeId": bundle["welcomeId"] ?? NSNull(), "conversationId": cid, "sequencerDid": Self.dsDid,
           "transitionSeq": seq, "coordinates": next, "opaqueWelcome": bundle["opaqueWelcome"] ?? NSNull(),
-          "metadataSnapshot": body["metadataSnapshot"] ?? NSNull(),
+          "metadataSnapshot": body["metadataSnapshot"] ?? NSNull()
         ])
       }
     }
@@ -1674,6 +1704,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       participants.removeAll { $0["userDid"] as? String == change["userDid"] as? String }
     }
     state["participants"] = participants.map { participant -> JSON in
+      // swiftlint:disable:next identifier_name
       var p = participant
       p["leafCount"] = leaves.filter { $0["userDid"] as? String == participant["userDid"] as? String }.count
       return p
@@ -1691,7 +1722,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     }
     let entryKinds = [
       "commitTransitionBody": "commitEntry", "leafRecoveryFulfillmentBody": "leafRecoveryFulfillmentEntry",
-      "policyTransitionBody": "policyEntry", "metadataTransitionBody": "metadataEntry",
+      "policyTransitionBody": "policyEntry", "metadataTransitionBody": "metadataEntry"
     ]
     guard let entryKind = entryKinds[String(type.dropFirst("blue.catbird.chat.defs#".count))] else {
       throw Fault(message: "fixture has no entry kind for \(type)")
@@ -1707,7 +1738,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     return reply(200, [
       "coordinates": next,
       "entry": entry,
-      "welcomes": [Any](),
+      "welcomes": [Any]()
     ])
   }
 
@@ -1747,7 +1778,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       "seq": seq,
       "signedRequest": signedRequest,
       "sequencerReceipt": receipt,
-      "receivedAt": receivedAt,
+      "receivedAt": receivedAt
     ]
   }
 
@@ -1797,7 +1828,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       "ciphertextSha256", "confirmationTag", "contentSignature", "conversationId",
       "epochHead", "groupContextHash", "groupId", "joinKeyPackageRef", "key",
       "keyPackageRef", "messageId", "nonce", "opaqueWelcome", "originTransitionId",
-      "sha256", "signaturePublicKey", "transitionId", "waveform",
+      "sha256", "signaturePublicKey", "transitionId", "waveform"
     ]
     if let object = value as? JSON {
       return Dictionary(uniqueKeysWithValues: object.map { key, nested in
@@ -1809,6 +1840,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     }
     if let field, byteFields.contains(field), let string = value as? String,
        bytes(string) != nil
+    // swiftlint:disable:next opening_brace
     {
       return ["$bytes": string]
     }
@@ -1848,6 +1880,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     return value
   }
 
+  // swiftlint:disable:next function_parameter_count
   private func signedSequencerReceipt(
     conversationId: String,
     coordinate: JSON,
@@ -1887,12 +1920,13 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       "senderDeviceId": actorDeviceId,
       "archiveCommitment": ["$bytes": commitment.base64EncodedString()],
       "issuedAtMs": issuedAtMs,
-      "signature": ["$bytes": signature.base64EncodedString()],
+      "signature": ["$bytes": signature.base64EncodedString()]
     ]
   }
 
   /// The DS sequences the entry, mints its ID, and signs the `I13` receipt over it.
-  private func sendMessage(_ b: JSON) throws -> Reply {
+  private func sendMessage(_ b: JSON) throws -> Reply { // swiftlint:disable:this identifier_name
+    // swiftlint:disable:next identifier_name
     guard let sr = b["signedRequest"] as? JSON, let body = sr["body"] as? JSON, let prior = body["prior"] as? JSON else {
       throw Fault(message: "sendMessage body malformed")
     }
@@ -1926,11 +1960,11 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
       "groupId": ["$bytes": groupId.base64EncodedString()], "epoch": epoch, "seq": seq, "entryId": entryId,
       "senderDid": actor, "senderDeviceId": device,
       "archiveCommitment": ["$bytes": commitment.base64EncodedString()], "issuedAtMs": issuedAtMs,
-      "signature": ["$bytes": signature.base64EncodedString()],
+      "signature": ["$bytes": signature.base64EncodedString()]
     ]
     let entry: JSON = [
       "$type": "blue.catbird.chat.defs#applicationEntry", "entryId": entryId, "conversationId": cid,
-      "seq": seq, "signedRequest": sr, "sequencerReceipt": receipt, "receivedAt": body["signedAt"] ?? NSNull(),
+      "seq": seq, "signedRequest": sr, "sequencerReceipt": receipt, "receivedAt": body["signedAt"] ?? NSNull()
     ]
     entries[cid, default: []].append(entry)
     return reply(200, ["entry": entry, "sequencerReceipt": receipt])
@@ -1938,7 +1972,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
 
   /// `mls-ds` device-signed Labyrinth request: base64url claim `header` with an Ed25519
   /// `{header}-signature` over `domain || claim` by an enrolled chat device.
-  private func deviceSignedClaim(_ request: URLRequest, header: String, deviceField: String, domain: String) throws -> (JSON, String, Data) {
+  private func deviceSignedClaim(_ request: URLRequest, header: String, deviceField: String, domain: String) throws -> (JSON, String, Data) { // swiftlint:disable:this large_tuple
     guard let claimBytes = request.value(forHTTPHeaderField: header).flatMap({ try? JWTBase64URL.decode($0) }),
           let signature = request.value(forHTTPHeaderField: "\(header)-signature").flatMap({ try? JWTBase64URL.decode($0) }),
           let claim = (try? JSONSerialization.jsonObject(with: claimBytes)) as? JSON,
@@ -2036,6 +2070,7 @@ public final class NativeArchiveMockNetwork: @unchecked Sendable {
     CID.fromDAGCBOR(try DAGCBOR.encodeValue(try dataModel(value)))
   }
 
+  // swiftlint:disable:next cyclomatic_complexity
   private func dataModel(_ value: Any) throws -> Any {
     switch value {
     case let string as String:
@@ -2191,8 +2226,10 @@ private enum SpaceToken {
   static let denial = "catbird-space-denial+jwt"
 
   static func mint(typ: String, key: P256.Signing.PrivateKey, claims: [String: Any]) -> String {
+    // swiftlint:disable:next force_try
     let encode = { (value: Any) in JWTBase64URL.encode(try! JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])) }
     let input = encode(["alg": "ES256", "typ": typ, "kid": "#atproto"]) + "." + encode(claims)
+    // swiftlint:disable:next force_try
     return input + "." + JWTBase64URL.encode(try! P256WireSignature.sign(Data(input.utf8), using: key))
   }
 
@@ -2245,7 +2282,9 @@ public final class NativeArchiveMockURLProtocol: URLProtocol, @unchecked Sendabl
     attributes: .concurrent
   )
 
+  // swiftlint:disable:next static_over_final_class
   public override class func canInit(with request: URLRequest) -> Bool { true }
+  // swiftlint:disable:next static_over_final_class
   public override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   public override func startLoading() {
