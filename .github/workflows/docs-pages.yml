@@ -16,8 +16,8 @@ name: Publish DocC site
       - '.github/workflows/docs-pages.yml'
   pull_request:
     paths:
+      - 'Sources/**'
       - 'docs/**'
-      - 'Sources/**/*.docc/**'
       - 'Scripts/build-docs-site.sh'
       - '.github/workflows/docs-pages.yml'
   workflow_dispatch:
