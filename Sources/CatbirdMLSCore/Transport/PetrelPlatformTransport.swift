@@ -157,6 +157,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     let result: (UInt16, String, String)
     switch error {
     case is MLSOutboundHTTPValidator.ValidationError, CatbirdMLS.MlsError.InvalidInput,
+         CatbirdMLS.MlsFfiError.InvalidInput,
          NetworkError.invalidURL, NetworkError.invalidRequest, NetworkError.badRequest:
       result = (400, "InvalidRequest", "The requested operation is not allowed.")
     case NetworkError.authenticationRequired, NetworkError.authenticationFailed, NetworkError.unauthorized,
@@ -165,6 +166,7 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
          NetworkError.serverError(401, _):
       result = (401, "AuthenticationRequired", "This operation requires authentication.")
     case CatbirdMLS.MlsError.InsufficientPermissions, CatbirdMLS.MlsError.PendingDeviceAccess,
+         CatbirdMLS.MlsFfiError.InsufficientPermissions, CatbirdMLS.MlsFfiError.PendingDeviceAccess,
          NetworkError.securityViolation, NetworkError.responseError(403), NetworkError.serverError(403, _):
       result = (403, "Forbidden", "This account or device cannot perform the operation.")
     case MLSBoundedURLSession.BoundedFetchError.responseTooLarge, NetworkError.responseLimitExceeded:
