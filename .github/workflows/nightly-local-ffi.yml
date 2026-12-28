@@ -166,7 +166,6 @@ jobs:
         env:
           CARGO_AUDIT_VERSION: "0.23.0"
           CARGO_AUDIT_SHA256: "84101204e5b8013c9a8d7251766aebdef3e7fa1a3ef040cde44d65b48b8c4056"
-          PINNED_CATBIRD_MLS_REF: ${{ steps.pins.outputs.catbird_mls_ref }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/cargo-audit-$CARGO_AUDIT_VERSION"
@@ -180,25 +179,6 @@ jobs:
             --ignore RUSTSEC-2026-0387
             --ignore RUSTSEC-2026-0620
           )
-          # Already-shipped v1.5.61 pin predates catbird-mls #125 (quinn-proto/serde_json/url)
-          # and #136 (sqlcipher-src RUSTSEC-2026-0502). Scope these temporary waivers strictly
-          # to that exact pin so they drop automatically on the next FFI release.
-          if [[ "$PINNED_CATBIRD_MLS_REF" == "e46cf2059ee7e180d77f8b22dfe054e88df57f09" ]]; then
-            audit_args+=(
-              --ignore RUSTSEC-2026-0338
-              --ignore RUSTSEC-2026-0339
-              --ignore RUSTSEC-2026-0340
-              --ignore RUSTSEC-2026-0341
-              --ignore RUSTSEC-2026-0342
-              --ignore RUSTSEC-2026-0502
-              --ignore RUSTSEC-2026-0523
-              --ignore RUSTSEC-2026-0524
-              --ignore RUSTSEC-2026-0592
-              --ignore RUSTSEC-2026-0649
-              --ignore RUSTSEC-2026-0650
-              --ignore RUSTSEC-2026-0659
-            )
-          fi
           "$dir/cargo-audit" audit "${audit_args[@]}" -f native-inputs/catbird-mls/Cargo.lock
 
       - name: Enable fixture public reads in the pinned native source

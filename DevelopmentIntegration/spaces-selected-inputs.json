@@ -4,8 +4,8 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "776984784ee3dead2abd2e62be16b21af7a5e573",
-      "source_jj_commit": "776984784ee3dead2abd2e62be16b21af7a5e573"
+      "source_git_head": "e8097686d46ecd5ba4f9370904e19f10996eb1a7",
+      "source_jj_commit": "e8097686d46ecd5ba4f9370904e19f10996eb1a7"
     },
     "Petrel": {
       "path": "Petrel",
@@ -28,8 +28,8 @@
     "catbird-mls": {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "e46cf2059ee7e180d77f8b22dfe054e88df57f09",
-      "source_jj_commit": "e46cf2059ee7e180d77f8b22dfe054e88df57f09"
+      "source_git_head": "dfa06f0516cc64815e25463811d342f491c831d6",
+      "source_jj_commit": "dfa06f0516cc64815e25463811d342f491c831d6"
     },
     "labyrinth": {
       "path": "labyrinth",
@@ -39,6 +39,6 @@
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.61 Apple framework is built from catbird-mls e46cf205 and labyrinth b8c2ece0 on all seven architectures, with Petrel e3c7df15 (3.5.0) and PetrelCatbird 337334b5. The library code and the generated Swift bindings are those of v1.5.60. It is built with the default version 5 backup writer.",
+  "scope": "The v1.5.63 Apple framework is built from catbird-mls dfa06f05 and labyrinth b8c2ece0 on all seven architectures, with Petrel e3c7df15 (3.5.0) and PetrelCatbird 337334b5. The generated Swift bindings are unchanged from v1.5.60. It is built with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
