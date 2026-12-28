@@ -1,5 +1,8 @@
 import CatbirdNetGuard
 import Foundation
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 import Testing
 
 @Suite("CatbirdNetGuard DNS cache and bounded session", .serialized)
@@ -180,7 +183,7 @@ struct CatbirdNetGuardSessionTests {
     let request = try URLRequest(url: #require(URL(string: "https://invalidated.example/x")))
     session.invalidateAndCancel()
     // Invalidation lands on the session's own queue. Wait for it, so the request cannot win the race.
-    _ = await session.underlyingSession.allTasks
+    await waitForSessionQueue(session)
 
     do {
       _ = try await session.perform(request, policy: NetGuardHTTPRequestPolicy(maximumBytes: 1024))
@@ -196,7 +199,7 @@ struct CatbirdNetGuardSessionTests {
     let request = try URLRequest(url: #require(URL(string: "https://invalidated-sync.example/x")))
     session.invalidateAndCancel()
     // Same wait as above: without it an unguarded task could be created before invalidation lands.
-    _ = await session.underlyingSession.allTasks
+    await waitForSessionQueue(session)
 
     let outcome: Result<NetGuardHTTPResponse, any Error> = await withCheckedContinuation { continuation in
       DispatchQueue.global().async {
@@ -271,7 +274,23 @@ private actor ChunkSignal {
   }
 }
 
-private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
+private func waitForSessionQueue(_ session: NetGuardBoundedSession) async {
+  #if canImport(Darwin)
+    _ = await session.underlyingSession.allTasks
+  #else
+    await withCheckedContinuation { continuation in
+      session.underlyingSession.getAllTasks { _ in
+        continuation.resume()
+      }
+    }
+  #endif
+}
+
+private struct UncheckedSendableRef<Value>: @unchecked Sendable {
+  let value: Value
+}
+
+private final class NetGuardStubProtocol: URLProtocol {
   enum Route: Sendable {
     case body(mime: String, chunks: [Data])
     case redirect(destination: String)
@@ -333,11 +352,14 @@ private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
       client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
       // When the session declines the redirect (e.g. .stopAndReturnResponse), URLSession does not
       // call stopLoading() and instead waits for the protocol to deliver the 302 response and finish.
-      DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { [self] in
-        let isStopped = instanceLock.withLock { stopped }
+      let protoBox = UncheckedSendableRef(value: self)
+      let responseBox = UncheckedSendableRef(value: response)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) {
+        let proto = protoBox.value
+        let isStopped = proto.instanceLock.withLock { proto.stopped }
         guard !isStopped else { return }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocolDidFinishLoading(self)
+        proto.client?.urlProtocol(proto, didReceive: responseBox.value, cacheStoragePolicy: .notAllowed)
+        proto.client?.urlProtocolDidFinishLoading(proto)
       }
     case let .body(mime, chunks)?:
       guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime]) else {

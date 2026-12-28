@@ -45,7 +45,7 @@ if !forceRemote,
   sdkDependencies = [
     .package(
       url: "https://github.com/joshlacal/Petrel.git",
-      revision: "e3c7df15838a70c047e57b8998be92f7414e4a7b"
+      revision: "07afd7a7c0a6d1912cc168ccbb94bbdd90139684"
     ),
     .package(
       url: "https://github.com/joshlacal/PetrelCatbird.git",
@@ -334,7 +334,9 @@ let package = Package(
     ),
     .target(
       name: "CatbirdNetGuard",
-      dependencies: []
+      dependencies: [
+        .product(name: "PetrelNetGuard", package: "Petrel"),
+      ]
     ),
     .target(
       name: "CatbirdMLSCore",

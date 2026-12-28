@@ -67,6 +67,11 @@ struct CatbirdNetGuardAddressTests {
     #expect(!NetGuardAddressPolicy.isPublicAddressString(""))
   }
 
+  @Test(arguments: ["192.88.99.1", "3fff::1", "2001::1", "64:ff9b:1::1", "100::1", "::ffff:0:8.8.8.8"])
+  func newlyAlignedSpecialPurposeCIDRsAreBlocked(_ address: String) {
+    #expect(!NetGuardAddressPolicy.isPublicAddressString(address))
+  }
+
   @Test func peerVerdictNeedsAConnectionAndPublicPeers() {
     #expect(!NetGuardPeerObservation.allPublic([]))
     #expect(NetGuardPeerObservation.allPublic([.init(isProxyConnection: false, remoteAddress: "8.8.8.8")]))
