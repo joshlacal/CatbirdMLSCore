@@ -1976,24 +1976,43 @@ public final class MLSClientCoordinator {
     }
   }
 
+  /// Default concurrency cap for batched archive history restores. Kept lower than
+  /// `defaultBatchReadConcurrency` (6) to avoid SQLCipher write-lock contention (`SQLITE_BUSY`)
+  /// and avoid starving live `sync()` or background outbox drains.
+  nonisolated public static let defaultArchiveRestoreConcurrency: Int = 4
+
   public func restoreAllArchivedHistory() async throws -> RestoreAllHistoryReport {
     let activeConversationIds = try await listConversations(limit: 200).map(\.conversationId)
     let archivedThreads = try await listArchivedThreads()
+    let mlsClient = client
+    let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
     return await Self.aggregateArchivedHistoryRestore(
       activeConversationIds: activeConversationIds,
-      archivedThreads: archivedThreads
-    ) { cid in
-      try await self.restoreConversationFromOwnerMailbox(conversationId: cid)
-    }
+      archivedThreads: archivedThreads,
+      maxConcurrent: Self.defaultArchiveRestoreConcurrency,
+      onCompletedWithRestoredMessages: {
+        try? await Self.runOffMain {
+          try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+        }
+      },
+      restoreConversation: { cid in
+        try await Self.runOffMainCancellable {
+          try mlsClient.restoreConversationFromOwnerMailbox(conversationId: cid)
+        }
+      }
+    )
   }
 
-  internal static func aggregateArchivedHistoryRestore(
+  nonisolated internal static func aggregateArchivedHistoryRestore(
     activeConversationIds: [String],
     archivedThreads: ArchivedThreadList,
-    restoreConversation: (String) async throws -> UInt32
+    maxConcurrent: Int = defaultArchiveRestoreConcurrency,
+    onCompletedWithRestoredMessages: (@Sendable () async -> Void)? = nil,
+    restoreConversation: @escaping @Sendable (String) async throws -> UInt32
   ) async -> RestoreAllHistoryReport {
     var seen: Set<String> = []
     var orderedIds: [String] = []
+    orderedIds.reserveCapacity(activeConversationIds.count + archivedThreads.threads.count)
     for cid in activeConversationIds where seen.insert(cid).inserted {
       orderedIds.append(cid)
     }
@@ -2001,19 +2020,38 @@ public final class MLSClientCoordinator {
       orderedIds.append(thread.conversationId)
     }
 
+    let outcomes = await runBoundedBatch(
+      keys: orderedIds,
+      maxConcurrent: maxConcurrent
+    ) { cid -> ArchiveRestoreOutcome? in
+      guard !Task.isCancelled else { return nil }
+      do {
+        return .restored(try await restoreConversation(cid))
+      } catch is CancellationError {
+        return nil
+      } catch {
+        return .failed(String(describing: error))
+      }
+    }
+
     var restoredConversations = 0
     var restoredMessages = 0
     var failedConversations: [String: String] = [:]
     for cid in orderedIds {
-      do {
-        let count = try await restoreConversation(cid)
+      guard let outcome = outcomes[cid] else { continue }
+      switch outcome {
+      case let .restored(count):
         if count > 0 {
           restoredConversations += 1
           restoredMessages += Int(count)
         }
-      } catch {
-        failedConversations[cid] = String(describing: error)
+      case let .failed(message):
+        failedConversations[cid] = message
       }
+    }
+
+    if restoredMessages > 0 {
+      await onCompletedWithRestoredMessages?()
     }
 
     return RestoreAllHistoryReport(
@@ -2197,7 +2235,7 @@ public final class MLSClientCoordinator {
     return try await runOffMain {
       let restored = try c.restoreConversationFromOwnerMailbox(conversationId: conversationId)
       if restored > 0 {
-        try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
+        try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
       }
       return restored
     }
@@ -2872,8 +2910,14 @@ public final class MLSClientCoordinator {
   private func runOffMain<T: Sendable>(
     _ operation: @escaping @Sendable () throws -> T
   ) async throws -> T {
+    try await Self.runOffMain(operation)
+  }
+
+  nonisolated private static func runOffMain<T: Sendable>(
+    _ operation: @escaping @Sendable () throws -> T
+  ) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in
-      Self.ffiDispatchQueue.async {
+      ffiDispatchQueue.async {
         continuation.resume(with: Result { try operation() })
       }
     }
@@ -2898,6 +2942,11 @@ public final class MLSClientCoordinator {
       flag.cancel()
     }
   }
+}
+
+private enum ArchiveRestoreOutcome: Sendable {
+  case restored(UInt32)
+  case failed(String)
 }
 
 private final class BatchCancellationFlag: @unchecked Sendable {

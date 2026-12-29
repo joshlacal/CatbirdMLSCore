@@ -36,6 +36,12 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
       lock.unlock()
     }
 
+    func activeCount() -> Int {
+      lock.lock()
+      defer { lock.unlock() }
+      return currentActive
+    }
+
     func snapshot() -> ConcurrencySnapshot {
       lock.lock()
       defer { lock.unlock() }
@@ -44,6 +50,36 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
         startedCount: startedCount,
         ranOffMainThreadCount: ranOffMainThreadCount
       )
+    }
+  }
+
+  private final class ProtectionPassTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var passCount = 0
+    private var activeAtPass: [Int] = []
+
+    func record(activeWorkers: Int) {
+      lock.lock()
+      passCount += 1
+      activeAtPass.append(activeWorkers)
+      lock.unlock()
+    }
+
+    func snapshot() -> (passCount: Int, activeAtPass: [Int]) {
+      lock.lock()
+      defer { lock.unlock() }
+      return (passCount, activeAtPass)
+    }
+  }
+
+  private enum StubArchiveRestoreError: Error, CustomStringConvertible, Sendable {
+    case failed(String)
+
+    var description: String {
+      switch self {
+      case let .failed(reason):
+        reason
+      }
     }
   }
 
@@ -231,5 +267,149 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
     let stats = tracker.snapshot()
     XCTAssertLessThan(stats.startedCount, keys.count)
     XCTAssertLessThan(results.count, keys.count)
+  }
+
+  func testArchiveRestoreEnforcesWorkerCapAndRunsOffMainActor() async {
+    XCTAssertGreaterThan(MLSClientCoordinator.defaultArchiveRestoreConcurrency, 1)
+    XCTAssertLessThan(
+      MLSClientCoordinator.defaultArchiveRestoreConcurrency,
+      MLSClientCoordinator.defaultBatchReadConcurrency
+    )
+
+    let activeIds = (0 ..< 16).map { "convo-\($0)" } + ["convo-0", "convo-1"]
+    let archivedThreads = ArchivedThreadList(
+      threads: (12 ..< 24).map {
+        ArchivedThreadSummary(conversationId: "convo-\($0)", senderHistory: false, ownerArchive: true)
+      },
+      incompleteSequencerDids: ["did:web:seq.example"]
+    )
+    let tracker = ConcurrencyTracker()
+    let cap = MLSClientCoordinator.defaultArchiveRestoreConcurrency
+
+    let report = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+      activeConversationIds: activeIds,
+      archivedThreads: archivedThreads,
+      maxConcurrent: cap
+    ) { cid in
+      tracker.enter(isMainThread: Self.isCurrentlyOnMainThread())
+      defer { tracker.exit() }
+      try? await Task.sleep(nanoseconds: 5_000_000)
+      if cid == "convo-5" || cid == "convo-19" {
+        throw StubArchiveRestoreError.failed("unavailable-\(cid)")
+      }
+      return cid == "convo-0" ? 0 : 2
+    }
+
+    let stats = tracker.snapshot()
+    XCTAssertEqual(stats.startedCount, 24)
+    XCTAssertGreaterThan(stats.maxActive, 1)
+    XCTAssertLessThanOrEqual(stats.maxActive, cap)
+    XCTAssertEqual(stats.ranOffMainThreadCount, 24)
+    XCTAssertEqual(report.restoredConversations, 21)
+    XCTAssertEqual(report.restoredMessages, 42)
+    XCTAssertEqual(
+      report.failedConversations,
+      ["convo-5": "unavailable-convo-5", "convo-19": "unavailable-convo-19"]
+    )
+    XCTAssertEqual(report.incompleteSequencerDids, ["did:web:seq.example"])
+  }
+
+  func testArchiveRestoreRespectsTaskCancellationAndProtectsPartialWork() async {
+    let activeIds = (0 ..< 40).map { "convo-\($0)" }
+    let tracker = ConcurrencyTracker()
+    let protection = ProtectionPassTracker()
+
+    let task = Task {
+      let archived = ArchivedThreadList(threads: [], incompleteSequencerDids: [])
+      return await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+        activeConversationIds: activeIds,
+        archivedThreads: archived,
+        maxConcurrent: 4,
+        onCompletedWithRestoredMessages: {
+          protection.record(activeWorkers: tracker.activeCount())
+        },
+        restoreConversation: { cid in
+          tracker.enter(isMainThread: Self.isCurrentlyOnMainThread())
+          defer { tracker.exit() }
+          if cid == "convo-0" {
+            return 2
+          }
+          try await Task.sleep(nanoseconds: 30_000_000)
+          try Task.checkCancellation()
+          return 1
+        }
+      )
+    }
+
+    try? await Task.sleep(nanoseconds: 15_000_000)
+    task.cancel()
+    let report = await task.value
+
+    let stats = tracker.snapshot()
+    let protectionStats = protection.snapshot()
+    XCTAssertLessThan(stats.startedCount, activeIds.count)
+    XCTAssertGreaterThanOrEqual(report.restoredMessages, 2)
+    XCTAssertTrue(report.failedConversations.isEmpty)
+    XCTAssertEqual(protectionStats.passCount, 1)
+    XCTAssertEqual(protectionStats.activeAtPass, [0])
+  }
+
+  func testArchiveRestoreRunsSingleProtectionPassOnlyWhenMessagesRestored() async {
+    let tracker = ConcurrencyTracker()
+    let restoredProtection = ProtectionPassTracker()
+    let archived = ArchivedThreadList(
+      threads: ["convo-2", "convo-3"].map {
+        ArchivedThreadSummary(conversationId: $0, senderHistory: false, ownerArchive: true)
+      },
+      incompleteSequencerDids: []
+    )
+
+    let report = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+      activeConversationIds: ["convo-0", "convo-1"],
+      archivedThreads: archived,
+      maxConcurrent: 4,
+      onCompletedWithRestoredMessages: {
+        restoredProtection.record(activeWorkers: tracker.activeCount())
+      },
+      restoreConversation: { cid in
+        tracker.enter(isMainThread: Self.isCurrentlyOnMainThread())
+        defer { tracker.exit() }
+        try? await Task.sleep(nanoseconds: 5_000_000)
+        switch cid {
+        case "convo-0": return 3
+        case "convo-1": return 0
+        case "convo-2": return 4
+        default: throw StubArchiveRestoreError.failed("missing")
+        }
+      }
+    )
+
+    XCTAssertEqual(report.restoredConversations, 2)
+    XCTAssertEqual(report.restoredMessages, 7)
+    XCTAssertEqual(report.failedConversations, ["convo-3": "missing"])
+    let restoredProtectionStats = restoredProtection.snapshot()
+    XCTAssertEqual(restoredProtectionStats.passCount, 1)
+    XCTAssertEqual(restoredProtectionStats.activeAtPass, [0])
+  }
+
+  func testArchiveRestoreSkipsProtectionPassWhenNoMessagesRestored() async {
+    let emptyProtection = ProtectionPassTracker()
+    let emptyReport = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+      activeConversationIds: ["convo-zero", "convo-err"],
+      archivedThreads: ArchivedThreadList(threads: [], incompleteSequencerDids: []),
+      maxConcurrent: 4,
+      onCompletedWithRestoredMessages: {
+        emptyProtection.record(activeWorkers: 0)
+      },
+      restoreConversation: { cid in
+        if cid == "convo-err" {
+          throw StubArchiveRestoreError.failed("error")
+        }
+        return 0
+      }
+    )
+
+    XCTAssertEqual(emptyReport.restoredMessages, 0)
+    XCTAssertEqual(emptyProtection.snapshot().passCount, 0)
   }
 }
