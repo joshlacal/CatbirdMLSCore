@@ -51,6 +51,7 @@ enum MLSOutboundHTTPValidator {
     "blue.catbird.partridge.",
     "blue.catbird.push.",
     "com.atproto.space.",
+    "org.atgrp.",
   ]
 
   /// Exact `com.atproto.*` procedures/queries the native core sends: ATProto Space attachment
@@ -77,6 +78,7 @@ enum MLSOutboundHTTPValidator {
   /// prepared-request channel cannot be used to probe arbitrary hosts.
   static let ownPDSOnlyExactNSIDs: Set<String> = [
     "com.atproto.identity.resolveDid",
+    "com.atproto.server.getServiceAuth",
   ]
 
   /// Validates a prepared request's NSID against its route. Own-PDS-only NSIDs
@@ -374,7 +376,8 @@ enum MLSOutboundHTTPValidator {
     }
 
     let segments = nsid.split(separator: ".", omittingEmptySubsequences: false)
-    guard segments.count >= 4, let nameSegment = segments.last, !nameSegment.isEmpty else {
+    let minSegments = nsid.hasPrefix("org.atgrp.") ? 3 : 4
+    guard segments.count >= minSegments, let nameSegment = segments.last, !nameSegment.isEmpty else {
       throw ValidationError.disallowedNSID(nsid)
     }
 

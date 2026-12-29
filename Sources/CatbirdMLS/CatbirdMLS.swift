@@ -592,6 +592,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func addGroupMembers(conversationId: String, memberDids: [String]) throws -> ConversationRow
 
+    func advanceChannelD1VerificationBacklog(conversationId: String, maxDids: UInt32?) throws -> ChannelVerificationProgress
+
     func advanceReadState(conversationId: String, candidateSeq: UInt64) throws -> MailboxReadStateRecord
 
     func applyRealtimeEventFrame(frameBytes: Data) throws -> UInt32
@@ -607,6 +609,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func approveDeviceWithKey(targetDeviceId: String, targetSignaturePublicKey: Data, targetAuthGeneration: Int64) throws
 
     func approvingMemberDid() -> String?
+
+    func autoRotateChannelInviteLinksIfNeeded(conversationId: String) throws -> [InviteLinkInfo]
 
     /**
      * This device's unused key-package count, read with a signed own-device inventory request.
@@ -661,7 +665,11 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func circleStorySeal(req: CircleStorySealRequest) throws -> CircleStorySealResult
 
+    func cleanupDormantChannelLeaves(conversationId: String, maxRemovals: UInt32) throws -> UInt32
+
     func closeConversation(conversationId: String) throws
+
+    func committerFulfillmentDelayMs(conversationId: String) throws -> UInt64
 
     func completeOtcPairing(sixDigitCode: String) throws -> OtcPairingCompletion
 
@@ -693,11 +701,21 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func exportConversationIntegrityEvidenceJson(conversationId: String) throws -> String
 
+    func fetchChannelNotificationMode(conversationId: String) throws -> ChannelNotificationMode
+
+    func fetchCompleteConversationRoster(conversationId: String) throws -> PaginatedRosterPage
+
     func flushLabyrinthQueue() throws -> UInt32
 
     func flushLabyrinthQueueReport() throws -> LabyrinthFlushReport
 
     func fulfillPendingGroupLeaves() throws -> UInt32
+
+    func getChannelNotificationMode(conversationId: String) throws -> ChannelNotificationMode
+
+    func getChannelVerificationProgress(conversationId: String) throws -> ChannelVerificationProgress
+
+    func getConversationRosterPage(conversationId: String, cursor: String?, limit: UInt32?, rosterVersion: Int64?) throws -> PaginatedRosterPage
 
     func getGroupMetadata(conversationId: String) throws -> GroupMetadataRow?
 
@@ -731,11 +749,15 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
 
     func listArchivedThreads() throws -> ArchivedThreadList
 
+    func listChannelD1QuarantinedEntries(conversationId: String) throws -> [ChannelD1QuarantineRecord]
+
     func listChannelMessagesWithBlockFlags(conversationId: String, beforeSeq: Int64?, limit: UInt32) throws -> [ChannelMessageRow]
 
     func listConversations(beforeUpdatedMs: Int64?, limit: UInt32) throws -> [ConversationRow]
 
     func listDevices() throws -> [RegisteredDeviceInfo]
+
+    func listDormantChannelLeaves(conversationId: String) throws -> [ChannelRosterLeaf]
 
     func listInviteLinks(conversationId: String, includeRevoked: Bool) throws -> [InviteLinkInfo]
 
@@ -863,6 +885,8 @@ public protocol CatbirdMlsClientProtocol: AnyObject {
     func sendVoiceMessage(conversationId: String, messageId: String, caption: String?, voice: OutgoingVoiceAttachment, replyTo: OutgoingReplyReference?) throws -> MessageRow
 
     func sessionMlsRouting() throws -> MlsSessionRouting
+
+    func setChannelNotificationMode(conversationId: String, mode: ChannelNotificationMode) throws -> ChannelNotificationMode
 
     /**
      * Set whether accounts added from now on see earlier posts.
@@ -1038,6 +1062,14 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func advanceChannelD1VerificationBacklog(conversationId: String, maxDids: UInt32?) throws -> ChannelVerificationProgress {
+        return try FfiConverterTypeChannelVerificationProgress.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_advance_channel_d1_verification_backlog(self.uniffiClonePointer(),
+                                                                                                  FfiConverterString.lower(conversationId),
+                                                                                                  FfiConverterOptionUInt32.lower(maxDids), $0)
+        })
+    }
+
     open func advanceReadState(conversationId: String, candidateSeq: UInt64) throws -> MailboxReadStateRecord {
         return try FfiConverterTypeMailboxReadStateRecord.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_advance_read_state(self.uniffiClonePointer(),
@@ -1083,6 +1115,13 @@ open class CatbirdMlsClient:
     open func approvingMemberDid() -> String? {
         return try! FfiConverterOptionString.lift(try! rustCall {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_approving_member_did(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func autoRotateChannelInviteLinksIfNeeded(conversationId: String) throws -> [InviteLinkInfo] {
+        return try FfiConverterSequenceTypeInviteLinkInfo.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_auto_rotate_channel_invite_links_if_needed(self.uniffiClonePointer(),
+                                                                                                     FfiConverterString.lower(conversationId), $0)
         })
     }
 
@@ -1235,10 +1274,25 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func cleanupDormantChannelLeaves(conversationId: String, maxRemovals: UInt32) throws -> UInt32 {
+        return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_cleanup_dormant_channel_leaves(self.uniffiClonePointer(),
+                                                                                         FfiConverterString.lower(conversationId),
+                                                                                         FfiConverterUInt32.lower(maxRemovals), $0)
+        })
+    }
+
     open func closeConversation(conversationId: String) throws { try rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
         uniffi_catbird_mls_fn_method_catbirdmlsclient_close_conversation(self.uniffiClonePointer(),
                                                                          FfiConverterString.lower(conversationId), $0)
     }
+    }
+
+    open func committerFulfillmentDelayMs(conversationId: String) throws -> UInt64 {
+        return try FfiConverterUInt64.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_committer_fulfillment_delay_ms(self.uniffiClonePointer(),
+                                                                                         FfiConverterString.lower(conversationId), $0)
+        })
     }
 
     open func completeOtcPairing(sixDigitCode: String) throws -> OtcPairingCompletion {
@@ -1330,6 +1384,20 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func fetchChannelNotificationMode(conversationId: String) throws -> ChannelNotificationMode {
+        return try FfiConverterTypeChannelNotificationMode.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_fetch_channel_notification_mode(self.uniffiClonePointer(),
+                                                                                          FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
+    open func fetchCompleteConversationRoster(conversationId: String) throws -> PaginatedRosterPage {
+        return try FfiConverterTypePaginatedRosterPage.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_fetch_complete_conversation_roster(self.uniffiClonePointer(),
+                                                                                             FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
     open func flushLabyrinthQueue() throws -> UInt32 {
         return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_flush_labyrinth_queue(self.uniffiClonePointer(), $0)
@@ -1345,6 +1413,30 @@ open class CatbirdMlsClient:
     open func fulfillPendingGroupLeaves() throws -> UInt32 {
         return try FfiConverterUInt32.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_fulfill_pending_group_leaves(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func getChannelNotificationMode(conversationId: String) throws -> ChannelNotificationMode {
+        return try FfiConverterTypeChannelNotificationMode.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_get_channel_notification_mode(self.uniffiClonePointer(),
+                                                                                        FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
+    open func getChannelVerificationProgress(conversationId: String) throws -> ChannelVerificationProgress {
+        return try FfiConverterTypeChannelVerificationProgress.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_get_channel_verification_progress(self.uniffiClonePointer(),
+                                                                                            FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
+    open func getConversationRosterPage(conversationId: String, cursor: String?, limit: UInt32?, rosterVersion: Int64?) throws -> PaginatedRosterPage {
+        return try FfiConverterTypePaginatedRosterPage.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_get_conversation_roster_page(self.uniffiClonePointer(),
+                                                                                       FfiConverterString.lower(conversationId),
+                                                                                       FfiConverterOptionString.lower(cursor),
+                                                                                       FfiConverterOptionUInt32.lower(limit),
+                                                                                       FfiConverterOptionInt64.lower(rosterVersion), $0)
         })
     }
 
@@ -1452,6 +1544,13 @@ open class CatbirdMlsClient:
         })
     }
 
+    open func listChannelD1QuarantinedEntries(conversationId: String) throws -> [ChannelD1QuarantineRecord] {
+        return try FfiConverterSequenceTypeChannelD1QuarantineRecord.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_channel_d1_quarantined_entries(self.uniffiClonePointer(),
+                                                                                              FfiConverterString.lower(conversationId), $0)
+        })
+    }
+
     open func listChannelMessagesWithBlockFlags(conversationId: String, beforeSeq: Int64?, limit: UInt32) throws -> [ChannelMessageRow] {
         return try FfiConverterSequenceTypeChannelMessageRow.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_list_channel_messages_with_block_flags(self.uniffiClonePointer(),
@@ -1472,6 +1571,13 @@ open class CatbirdMlsClient:
     open func listDevices() throws -> [RegisteredDeviceInfo] {
         return try FfiConverterSequenceTypeRegisteredDeviceInfo.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_list_devices(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func listDormantChannelLeaves(conversationId: String) throws -> [ChannelRosterLeaf] {
+        return try FfiConverterSequenceTypeChannelRosterLeaf.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_list_dormant_channel_leaves(self.uniffiClonePointer(),
+                                                                                      FfiConverterString.lower(conversationId), $0)
         })
     }
 
@@ -1889,6 +1995,14 @@ open class CatbirdMlsClient:
     open func sessionMlsRouting() throws -> MlsSessionRouting {
         return try FfiConverterTypeMlsSessionRouting.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
             uniffi_catbird_mls_fn_method_catbirdmlsclient_session_mls_routing(self.uniffiClonePointer(), $0)
+        })
+    }
+
+    open func setChannelNotificationMode(conversationId: String, mode: ChannelNotificationMode) throws -> ChannelNotificationMode {
+        return try FfiConverterTypeChannelNotificationMode.lift(rustCallWithError(FfiConverterTypeMlsFfiError.lift) {
+            uniffi_catbird_mls_fn_method_catbirdmlsclient_set_channel_notification_mode(self.uniffiClonePointer(),
+                                                                                        FfiConverterString.lower(conversationId),
+                                                                                        FfiConverterTypeChannelNotificationMode.lower(mode), $0)
         })
     }
 
@@ -4606,6 +4720,111 @@ public func FfiConverterTypeCategoryRecordDto_lower(_ value: CategoryRecordDto) 
 }
 
 /**
+ * Deterministic `O12` quarantine record for an inbound channel message whose sender leaf failed
+ * or conflicted with its PDS `blue.catbird.chat.device` proof (`Spec §6.4 #4`).
+ */
+public struct ChannelD1QuarantineRecord {
+    public var conversationId: String
+    public var seq: Int64
+    public var entryId: String
+    public var claimedSenderDid: String
+    public var claimedDeviceId: String
+    public var reason: String
+    public var recordedAtMs: Int64
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(conversationId: String, seq: Int64, entryId: String, claimedSenderDid: String, claimedDeviceId: String, reason: String, recordedAtMs: Int64) {
+        self.conversationId = conversationId
+        self.seq = seq
+        self.entryId = entryId
+        self.claimedSenderDid = claimedSenderDid
+        self.claimedDeviceId = claimedDeviceId
+        self.reason = reason
+        self.recordedAtMs = recordedAtMs
+    }
+}
+
+extension ChannelD1QuarantineRecord: Equatable, Hashable {
+    public static func == (lhs: ChannelD1QuarantineRecord, rhs: ChannelD1QuarantineRecord) -> Bool {
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.seq != rhs.seq {
+            return false
+        }
+        if lhs.entryId != rhs.entryId {
+            return false
+        }
+        if lhs.claimedSenderDid != rhs.claimedSenderDid {
+            return false
+        }
+        if lhs.claimedDeviceId != rhs.claimedDeviceId {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        if lhs.recordedAtMs != rhs.recordedAtMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(conversationId)
+        hasher.combine(seq)
+        hasher.combine(entryId)
+        hasher.combine(claimedSenderDid)
+        hasher.combine(claimedDeviceId)
+        hasher.combine(reason)
+        hasher.combine(recordedAtMs)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChannelD1QuarantineRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChannelD1QuarantineRecord {
+        return
+            try ChannelD1QuarantineRecord(
+                conversationId: FfiConverterString.read(from: &buf),
+                seq: FfiConverterInt64.read(from: &buf),
+                entryId: FfiConverterString.read(from: &buf),
+                claimedSenderDid: FfiConverterString.read(from: &buf),
+                claimedDeviceId: FfiConverterString.read(from: &buf),
+                reason: FfiConverterString.read(from: &buf),
+                recordedAtMs: FfiConverterInt64.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ChannelD1QuarantineRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterInt64.write(value.seq, into: &buf)
+        FfiConverterString.write(value.entryId, into: &buf)
+        FfiConverterString.write(value.claimedSenderDid, into: &buf)
+        FfiConverterString.write(value.claimedDeviceId, into: &buf)
+        FfiConverterString.write(value.reason, into: &buf)
+        FfiConverterInt64.write(value.recordedAtMs, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelD1QuarantineRecord_lift(_ buf: RustBuffer) throws -> ChannelD1QuarantineRecord {
+    return try FfiConverterTypeChannelD1QuarantineRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelD1QuarantineRecord_lower(_ value: ChannelD1QuarantineRecord) -> RustBuffer {
+    return FfiConverterTypeChannelD1QuarantineRecord.lower(value)
+}
+
+/**
  * Channel message row annotated with local Bluesky block collapsing state (`Spec §6.1`).
  */
 public struct ChannelMessageRow {
@@ -4975,6 +5194,314 @@ public func FfiConverterTypeChannelRecordDto_lift(_ buf: RustBuffer) throws -> C
 #endif
 public func FfiConverterTypeChannelRecordDto_lower(_ value: ChannelRecordDto) -> RustBuffer {
     return FfiConverterTypeChannelRecordDto.lower(value)
+}
+
+/**
+ * One MLS device leaf returned by `blue.catbird.chat.getConversationRoster`.
+ */
+public struct ChannelRosterLeaf {
+    public var userDid: String
+    public var deviceId: String
+    public var leafOrigin: String
+    public var keyId: String
+    public var deviceStatus: String
+    public var isDormant: Bool
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(userDid: String, deviceId: String, leafOrigin: String, keyId: String, deviceStatus: String, isDormant: Bool) {
+        self.userDid = userDid
+        self.deviceId = deviceId
+        self.leafOrigin = leafOrigin
+        self.keyId = keyId
+        self.deviceStatus = deviceStatus
+        self.isDormant = isDormant
+    }
+}
+
+extension ChannelRosterLeaf: Equatable, Hashable {
+    public static func == (lhs: ChannelRosterLeaf, rhs: ChannelRosterLeaf) -> Bool {
+        if lhs.userDid != rhs.userDid {
+            return false
+        }
+        if lhs.deviceId != rhs.deviceId {
+            return false
+        }
+        if lhs.leafOrigin != rhs.leafOrigin {
+            return false
+        }
+        if lhs.keyId != rhs.keyId {
+            return false
+        }
+        if lhs.deviceStatus != rhs.deviceStatus {
+            return false
+        }
+        if lhs.isDormant != rhs.isDormant {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(userDid)
+        hasher.combine(deviceId)
+        hasher.combine(leafOrigin)
+        hasher.combine(keyId)
+        hasher.combine(deviceStatus)
+        hasher.combine(isDormant)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChannelRosterLeaf: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChannelRosterLeaf {
+        return
+            try ChannelRosterLeaf(
+                userDid: FfiConverterString.read(from: &buf),
+                deviceId: FfiConverterString.read(from: &buf),
+                leafOrigin: FfiConverterString.read(from: &buf),
+                keyId: FfiConverterString.read(from: &buf),
+                deviceStatus: FfiConverterString.read(from: &buf),
+                isDormant: FfiConverterBool.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ChannelRosterLeaf, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.userDid, into: &buf)
+        FfiConverterString.write(value.deviceId, into: &buf)
+        FfiConverterString.write(value.leafOrigin, into: &buf)
+        FfiConverterString.write(value.keyId, into: &buf)
+        FfiConverterString.write(value.deviceStatus, into: &buf)
+        FfiConverterBool.write(value.isDormant, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelRosterLeaf_lift(_ buf: RustBuffer) throws -> ChannelRosterLeaf {
+    return try FfiConverterTypeChannelRosterLeaf.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelRosterLeaf_lower(_ value: ChannelRosterLeaf) -> RustBuffer {
+    return FfiConverterTypeChannelRosterLeaf.lower(value)
+}
+
+/**
+ * One logical participant returned by `blue.catbird.chat.getConversationRoster`.
+ */
+public struct ChannelRosterParticipant {
+    public var userDid: String
+    public var role: String
+    public var status: String
+    public var leafCount: UInt32
+    public var invitationTransitionId: String?
+    public var invitedByDid: String?
+    public var invitedByDeviceId: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(userDid: String, role: String, status: String, leafCount: UInt32, invitationTransitionId: String?, invitedByDid: String?, invitedByDeviceId: String?) {
+        self.userDid = userDid
+        self.role = role
+        self.status = status
+        self.leafCount = leafCount
+        self.invitationTransitionId = invitationTransitionId
+        self.invitedByDid = invitedByDid
+        self.invitedByDeviceId = invitedByDeviceId
+    }
+}
+
+extension ChannelRosterParticipant: Equatable, Hashable {
+    public static func == (lhs: ChannelRosterParticipant, rhs: ChannelRosterParticipant) -> Bool {
+        if lhs.userDid != rhs.userDid {
+            return false
+        }
+        if lhs.role != rhs.role {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        if lhs.leafCount != rhs.leafCount {
+            return false
+        }
+        if lhs.invitationTransitionId != rhs.invitationTransitionId {
+            return false
+        }
+        if lhs.invitedByDid != rhs.invitedByDid {
+            return false
+        }
+        if lhs.invitedByDeviceId != rhs.invitedByDeviceId {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(userDid)
+        hasher.combine(role)
+        hasher.combine(status)
+        hasher.combine(leafCount)
+        hasher.combine(invitationTransitionId)
+        hasher.combine(invitedByDid)
+        hasher.combine(invitedByDeviceId)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChannelRosterParticipant: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChannelRosterParticipant {
+        return
+            try ChannelRosterParticipant(
+                userDid: FfiConverterString.read(from: &buf),
+                role: FfiConverterString.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                leafCount: FfiConverterUInt32.read(from: &buf),
+                invitationTransitionId: FfiConverterOptionString.read(from: &buf),
+                invitedByDid: FfiConverterOptionString.read(from: &buf),
+                invitedByDeviceId: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ChannelRosterParticipant, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.userDid, into: &buf)
+        FfiConverterString.write(value.role, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterUInt32.write(value.leafCount, into: &buf)
+        FfiConverterOptionString.write(value.invitationTransitionId, into: &buf)
+        FfiConverterOptionString.write(value.invitedByDid, into: &buf)
+        FfiConverterOptionString.write(value.invitedByDeviceId, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelRosterParticipant_lift(_ buf: RustBuffer) throws -> ChannelRosterParticipant {
+    return try FfiConverterTypeChannelRosterParticipant.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelRosterParticipant_lower(_ value: ChannelRosterParticipant) -> RustBuffer {
+    return FfiConverterTypeChannelRosterParticipant.lower(value)
+}
+
+/**
+ * Live `D-1` background verification progress for a channel (`Spec §6.4 #4`).
+ *
+ * A channel is marked `fully_verified == true` ONLY once every leaf in the MLS tree (including
+ * silent pre-join leaves) has passed PDS `blue.catbird.chat.device` verification with zero
+ * pending and zero failed/conflicting proofs.
+ */
+public struct ChannelVerificationProgress {
+    public var conversationId: String
+    public var totalLeaves: UInt32
+    public var verifiedLeaves: UInt32
+    public var pendingLeaves: UInt32
+    public var failedLeaves: UInt32
+    public var fullyVerified: Bool
+    public var quarantinedLeafIdentities: [String]
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(conversationId: String, totalLeaves: UInt32, verifiedLeaves: UInt32, pendingLeaves: UInt32, failedLeaves: UInt32, fullyVerified: Bool, quarantinedLeafIdentities: [String]) {
+        self.conversationId = conversationId
+        self.totalLeaves = totalLeaves
+        self.verifiedLeaves = verifiedLeaves
+        self.pendingLeaves = pendingLeaves
+        self.failedLeaves = failedLeaves
+        self.fullyVerified = fullyVerified
+        self.quarantinedLeafIdentities = quarantinedLeafIdentities
+    }
+}
+
+extension ChannelVerificationProgress: Equatable, Hashable {
+    public static func == (lhs: ChannelVerificationProgress, rhs: ChannelVerificationProgress) -> Bool {
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.totalLeaves != rhs.totalLeaves {
+            return false
+        }
+        if lhs.verifiedLeaves != rhs.verifiedLeaves {
+            return false
+        }
+        if lhs.pendingLeaves != rhs.pendingLeaves {
+            return false
+        }
+        if lhs.failedLeaves != rhs.failedLeaves {
+            return false
+        }
+        if lhs.fullyVerified != rhs.fullyVerified {
+            return false
+        }
+        if lhs.quarantinedLeafIdentities != rhs.quarantinedLeafIdentities {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(conversationId)
+        hasher.combine(totalLeaves)
+        hasher.combine(verifiedLeaves)
+        hasher.combine(pendingLeaves)
+        hasher.combine(failedLeaves)
+        hasher.combine(fullyVerified)
+        hasher.combine(quarantinedLeafIdentities)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChannelVerificationProgress: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChannelVerificationProgress {
+        return
+            try ChannelVerificationProgress(
+                conversationId: FfiConverterString.read(from: &buf),
+                totalLeaves: FfiConverterUInt32.read(from: &buf),
+                verifiedLeaves: FfiConverterUInt32.read(from: &buf),
+                pendingLeaves: FfiConverterUInt32.read(from: &buf),
+                failedLeaves: FfiConverterUInt32.read(from: &buf),
+                fullyVerified: FfiConverterBool.read(from: &buf),
+                quarantinedLeafIdentities: FfiConverterSequenceString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: ChannelVerificationProgress, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterUInt32.write(value.totalLeaves, into: &buf)
+        FfiConverterUInt32.write(value.verifiedLeaves, into: &buf)
+        FfiConverterUInt32.write(value.pendingLeaves, into: &buf)
+        FfiConverterUInt32.write(value.failedLeaves, into: &buf)
+        FfiConverterBool.write(value.fullyVerified, into: &buf)
+        FfiConverterSequenceString.write(value.quarantinedLeafIdentities, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelVerificationProgress_lift(_ buf: RustBuffer) throws -> ChannelVerificationProgress {
+    return try FfiConverterTypeChannelVerificationProgress.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelVerificationProgress_lower(_ value: ChannelVerificationProgress) -> RustBuffer {
+    return FfiConverterTypeChannelVerificationProgress.lower(value)
 }
 
 /**
@@ -13817,6 +14344,118 @@ public func FfiConverterTypeOwnJoinRequestInfo_lower(_ value: OwnJoinRequestInfo
 }
 
 /**
+ * Snapshot-committed page returned by `blue.catbird.chat.getConversationRoster` (`Spec §6.4 #1`).
+ */
+public struct PaginatedRosterPage {
+    public var conversationId: String
+    public var rosterVersion: Int64
+    public var rosterHash: Data
+    public var memberCount: UInt32
+    public var leafCount: UInt32
+    public var participants: [ChannelRosterParticipant]
+    public var leaves: [ChannelRosterLeaf]
+    public var nextCursor: String?
+
+    /// Default memberwise initializers are never public by default, so we
+    /// declare one manually.
+    public init(conversationId: String, rosterVersion: Int64, rosterHash: Data, memberCount: UInt32, leafCount: UInt32, participants: [ChannelRosterParticipant], leaves: [ChannelRosterLeaf], nextCursor: String?) {
+        self.conversationId = conversationId
+        self.rosterVersion = rosterVersion
+        self.rosterHash = rosterHash
+        self.memberCount = memberCount
+        self.leafCount = leafCount
+        self.participants = participants
+        self.leaves = leaves
+        self.nextCursor = nextCursor
+    }
+}
+
+extension PaginatedRosterPage: Equatable, Hashable {
+    public static func == (lhs: PaginatedRosterPage, rhs: PaginatedRosterPage) -> Bool {
+        if lhs.conversationId != rhs.conversationId {
+            return false
+        }
+        if lhs.rosterVersion != rhs.rosterVersion {
+            return false
+        }
+        if lhs.rosterHash != rhs.rosterHash {
+            return false
+        }
+        if lhs.memberCount != rhs.memberCount {
+            return false
+        }
+        if lhs.leafCount != rhs.leafCount {
+            return false
+        }
+        if lhs.participants != rhs.participants {
+            return false
+        }
+        if lhs.leaves != rhs.leaves {
+            return false
+        }
+        if lhs.nextCursor != rhs.nextCursor {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(conversationId)
+        hasher.combine(rosterVersion)
+        hasher.combine(rosterHash)
+        hasher.combine(memberCount)
+        hasher.combine(leafCount)
+        hasher.combine(participants)
+        hasher.combine(leaves)
+        hasher.combine(nextCursor)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePaginatedRosterPage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaginatedRosterPage {
+        return
+            try PaginatedRosterPage(
+                conversationId: FfiConverterString.read(from: &buf),
+                rosterVersion: FfiConverterInt64.read(from: &buf),
+                rosterHash: FfiConverterData.read(from: &buf),
+                memberCount: FfiConverterUInt32.read(from: &buf),
+                leafCount: FfiConverterUInt32.read(from: &buf),
+                participants: FfiConverterSequenceTypeChannelRosterParticipant.read(from: &buf),
+                leaves: FfiConverterSequenceTypeChannelRosterLeaf.read(from: &buf),
+                nextCursor: FfiConverterOptionString.read(from: &buf)
+            )
+    }
+
+    public static func write(_ value: PaginatedRosterPage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.conversationId, into: &buf)
+        FfiConverterInt64.write(value.rosterVersion, into: &buf)
+        FfiConverterData.write(value.rosterHash, into: &buf)
+        FfiConverterUInt32.write(value.memberCount, into: &buf)
+        FfiConverterUInt32.write(value.leafCount, into: &buf)
+        FfiConverterSequenceTypeChannelRosterParticipant.write(value.participants, into: &buf)
+        FfiConverterSequenceTypeChannelRosterLeaf.write(value.leaves, into: &buf)
+        FfiConverterOptionString.write(value.nextCursor, into: &buf)
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaginatedRosterPage_lift(_ buf: RustBuffer) throws -> PaginatedRosterPage {
+    return try FfiConverterTypePaginatedRosterPage.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaginatedRosterPage_lower(_ value: PaginatedRosterPage) -> RustBuffer {
+    return FfiConverterTypePaginatedRosterPage.lower(value)
+}
+
+/**
  * Validated metadata extracted from a `#fragment` invite link URL without exposing `inviteSecret`.
  */
 public struct ParsedInviteLinkDto {
@@ -19019,6 +19658,71 @@ public func FfiConverterTypeChannelHistoryPolicy_lower(_ value: ChannelHistoryPo
 }
 
 extension ChannelHistoryPolicy: Equatable, Hashable {}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/*
+ * Per-channel push notification subscription mode (`Spec §6.5`, `OQ-7`).
+ *
+ * Under `7A`, `All` receives normal blind background push wakes, while `Mentions` and `Muted`
+ * suppress background application wakes (relying on live or foreground sync, with zero mention
+ * hints sent to `mls-ds`). Default on channels with `> 50` members is `Mentions`.
+ */
+
+public enum ChannelNotificationMode {
+    case all
+    case mentions
+    case muted
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChannelNotificationMode: FfiConverterRustBuffer {
+    typealias SwiftType = ChannelNotificationMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChannelNotificationMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        case 1: return .all
+
+        case 2: return .mentions
+
+        case 3: return .muted
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ChannelNotificationMode, into buf: inout [UInt8]) {
+        switch value {
+        case .all:
+            writeInt(&buf, Int32(1))
+
+        case .mentions:
+            writeInt(&buf, Int32(2))
+
+        case .muted:
+            writeInt(&buf, Int32(3))
+        }
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelNotificationMode_lift(_ buf: RustBuffer) throws -> ChannelNotificationMode {
+    return try FfiConverterTypeChannelNotificationMode.lift(buf)
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChannelNotificationMode_lower(_ value: ChannelNotificationMode) -> RustBuffer {
+    return FfiConverterTypeChannelNotificationMode.lower(value)
+}
+
+extension ChannelNotificationMode: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
@@ -24735,6 +25439,31 @@ private struct FfiConverterSequenceTypeCategoryRecordDto: FfiConverterRustBuffer
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
+private struct FfiConverterSequenceTypeChannelD1QuarantineRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [ChannelD1QuarantineRecord]
+
+    static func write(_ value: [ChannelD1QuarantineRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChannelD1QuarantineRecord.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChannelD1QuarantineRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChannelD1QuarantineRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeChannelD1QuarantineRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
 private struct FfiConverterSequenceTypeChannelMessageRow: FfiConverterRustBuffer {
     typealias SwiftType = [ChannelMessageRow]
 
@@ -24802,6 +25531,56 @@ private struct FfiConverterSequenceTypeChannelRecordDto: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             try seq.append(FfiConverterTypeChannelRecordDto.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypeChannelRosterLeaf: FfiConverterRustBuffer {
+    typealias SwiftType = [ChannelRosterLeaf]
+
+    static func write(_ value: [ChannelRosterLeaf], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChannelRosterLeaf.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChannelRosterLeaf] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChannelRosterLeaf]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeChannelRosterLeaf.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypeChannelRosterParticipant: FfiConverterRustBuffer {
+    typealias SwiftType = [ChannelRosterParticipant]
+
+    static func write(_ value: [ChannelRosterParticipant], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChannelRosterParticipant.write(item, into: &buf)
+        }
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChannelRosterParticipant] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChannelRosterParticipant]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            try seq.append(FfiConverterTypeChannelRosterParticipant.read(from: &buf))
         }
         return seq
     }
@@ -26080,6 +26859,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_add_group_members() != 23784 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_advance_channel_d1_verification_backlog() != 20701 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_advance_read_state() != 20127 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26096,6 +26878,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_approving_member_did() != 18412 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_auto_rotate_channel_invite_links_if_needed() != 34659 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_available_key_package_count() != 8031 {
@@ -26152,7 +26937,13 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_circle_story_seal() != 61825 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_cleanup_dormant_channel_leaves() != 63089 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_close_conversation() != 41268 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_committer_fulfillment_delay_ms() != 23451 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_complete_otc_pairing() != 48145 {
@@ -26188,6 +26979,12 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_export_conversation_integrity_evidence_json() != 65483 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_fetch_channel_notification_mode() != 61334 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_fetch_complete_conversation_roster() != 22990 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_flush_labyrinth_queue() != 33030 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26195,6 +26992,15 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_fulfill_pending_group_leaves() != 41285 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_get_channel_notification_mode() != 17263 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_get_channel_verification_progress() != 28417 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_get_conversation_roster_page() != 57286 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_get_group_metadata() != 40077 {
@@ -26245,6 +27051,9 @@ private var initializationResult: InitializationResult = {
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_archived_threads() != 36545 {
         return InitializationResult.apiChecksumMismatch
     }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_channel_d1_quarantined_entries() != 7158 {
+        return InitializationResult.apiChecksumMismatch
+    }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_channel_messages_with_block_flags() != 28721 {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26252,6 +27061,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_devices() != 54823 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_dormant_channel_leaves() != 24986 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_list_invite_links() != 9735 {
@@ -26414,6 +27226,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_session_mls_routing() != 45899 {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if uniffi_catbird_mls_checksum_method_catbirdmlsclient_set_channel_notification_mode() != 19986 {
         return InitializationResult.apiChecksumMismatch
     }
     if uniffi_catbird_mls_checksum_method_catbirdmlsclient_set_circle_history_policy() != 23246 {

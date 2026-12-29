@@ -30,56 +30,56 @@
         "size_bytes": 2251
       },
       "ios-arm64/Headers/CatbirdMLSFFI.h": {
-        "sha256": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
-        "size_bytes": 178146
+        "sha256": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
+        "size_bytes": 186841
       },
       "ios-arm64/Headers/module.modulemap": {
         "sha256": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f",
         "size_bytes": 66
       },
       "ios-arm64/libCatbirdMLSFFI.a": {
-        "sha256": "487147110b43bc9707633a2f9d25184833d1840651b332a3a356a443714c1841",
-        "size_bytes": 1650257968
+        "sha256": "7268235fe46739beb1ad9a814075095174c304f05dfd3df9be05990d465cd814",
+        "size_bytes": 1669876256
       },
       "ios-arm64_x86_64-maccatalyst/Headers/CatbirdMLSFFI.h": {
-        "sha256": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
-        "size_bytes": 178146
+        "sha256": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
+        "size_bytes": 186841
       },
       "ios-arm64_x86_64-maccatalyst/Headers/module.modulemap": {
         "sha256": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f",
         "size_bytes": 66
       },
       "ios-arm64_x86_64-maccatalyst/libCatbirdMLSFFI.a": {
-        "sha256": "bfab3573f5dddb2a9b726752feba0251144a15ec2d7f6817096b5bd4df8b212e",
-        "size_bytes": 3305333000
+        "sha256": "6586a1c8cf45c515bb551b9bfc5c3f8f7e454f5d340f52429a094bd6da8a2610",
+        "size_bytes": 3345698888
       },
       "ios-arm64_x86_64-simulator/Headers/CatbirdMLSFFI.h": {
-        "sha256": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
-        "size_bytes": 178146
+        "sha256": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
+        "size_bytes": 186841
       },
       "ios-arm64_x86_64-simulator/Headers/module.modulemap": {
         "sha256": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f",
         "size_bytes": 66
       },
       "ios-arm64_x86_64-simulator/libCatbirdMLSFFI.a": {
-        "sha256": "fd2e095ede95d7da16e10e4dde0f6aa9bb39e11d0212e188764dc033b09848d2",
-        "size_bytes": 3303194432
+        "sha256": "5a7730bcdcac85bafd8786c6ed842910cf1bbb42ba984cfffe141f798757bb90",
+        "size_bytes": 3342407568
       },
       "labyrinth-space-protocol.json": {
-        "sha256": "a6ee8e943b7a13fd229909e73af08f5edef8a5279a26f6a43bc7279030e9bf9e",
+        "sha256": "73ad16e60ee561a4851f8d139ccb567007abe37f5086d7bee4902998a5532e6c",
         "size_bytes": 740
       },
       "macos-arm64_x86_64/Headers/CatbirdMLSFFI.h": {
-        "sha256": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
-        "size_bytes": 178146
+        "sha256": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
+        "size_bytes": 186841
       },
       "macos-arm64_x86_64/Headers/module.modulemap": {
         "sha256": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f",
         "size_bytes": 66
       },
       "macos-arm64_x86_64/libCatbirdMLSFFI.a": {
-        "sha256": "ff2007591d32130108f379968abcdbf3c1f6bd4dc4b2e8fb49c8904f2e772708",
-        "size_bytes": 3303529608
+        "sha256": "8f1103f8552942bc1d922afe9fa192899fd5f78e26ad444a6e43fed9a8be5573",
+        "size_bytes": 3343149736
       }
     },
     "libraries": [
@@ -128,29 +128,29 @@
       }
     ],
     "path": "../Sources/CatbirdMLSFFI.xcframework",
-    "sha256": "51a8f887747e38d6345c3a09e229741ea1f83250f0dd4e190b41e9a77d5ac2f9"
+    "sha256": "522e08a21335cd8f229a86f8d73f9c02b1d69c9a4195ab2c2b55d47625cb89d4"
   },
   "identity": {
     "algorithm": "sha256",
-    "canonical_sha256": "6aceb9e62e80393aafc0a409d886daa64f5d76a437e51bf44f305078381505a8"
+    "canonical_sha256": "789fef24a022c13e6d97c76ff3032c79a44b8c95e8300e56facd50c0f9502b0f"
   },
   "interface": {
     "generated_swift": {
       "path": "../Sources/CatbirdMLS/CatbirdMLS.swift",
-      "sha256": "ada142eaeddbf34ebcb77edf3b0f09437327088e24266d98b9ea834dc2a747eb",
-      "size_bytes": 1005699
+      "sha256": "d7e462d55425c985c05634a85d6193996b3a35218c14a0aca22934fe9e7184f7",
+      "size_bytes": 1040017
     },
     "native_headers": {
-      "ios-arm64/Headers/CatbirdMLSFFI.h": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
+      "ios-arm64/Headers/CatbirdMLSFFI.h": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
       "ios-arm64/Headers/module.modulemap": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f",
-      "ios-arm64_x86_64-maccatalyst/Headers/CatbirdMLSFFI.h": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
+      "ios-arm64_x86_64-maccatalyst/Headers/CatbirdMLSFFI.h": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
       "ios-arm64_x86_64-maccatalyst/Headers/module.modulemap": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f",
-      "ios-arm64_x86_64-simulator/Headers/CatbirdMLSFFI.h": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
+      "ios-arm64_x86_64-simulator/Headers/CatbirdMLSFFI.h": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
       "ios-arm64_x86_64-simulator/Headers/module.modulemap": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f",
-      "macos-arm64_x86_64/Headers/CatbirdMLSFFI.h": "16281533b155d578b9e35d16dbc4fb8401452f81d1e649df90f9ff35b04c7911",
+      "macos-arm64_x86_64/Headers/CatbirdMLSFFI.h": "0f8b5a06207597dbc62f5d58574327bc854cc9d2254d69edb2f95be13d6fea5f",
       "macos-arm64_x86_64/Headers/module.modulemap": "339445ee976275ad686f78ed940dd5d78c19e69c2711e47f0bcbb6e1bd86029f"
     },
-    "sha256": "e4a159d704b66780e675ebcfe62f5482f34a5e442b1624276b2b29f7680849ec"
+    "sha256": "4f0e0333f034598af1eeea92214189cb800ffe70b729abb121a64222c8eb391e"
   },
   "package": {
     "local_dependencies": {
@@ -169,7 +169,7 @@
     "sha256": "7753c5d1d9d75c506fa8e3e5f14617b3f313e720eb40b0a613d813f40acb3803"
   },
   "source": {
-    "bundle_sha256": "3900b514b3afd708c3b24c44d177fbc0a5072e6b6ce51a556d71dd6958018c26",
+    "bundle_sha256": "c2ae8938f542998a166f7d1a1bcaea3d5a7c4a04faf27263d005057941fedf96",
     "cargo_lock_sha256": "4febeb67607b3c6379eb081538655df3b504824c4b25b4ab12119bc0aa52b397",
     "local_path_dependencies": {
       "Petrel-rust": {
@@ -9775,8 +9775,8 @@
         "size_bytes": 74783
       },
       "src/chat_v2/transcript/domain_vector_tests.rs": {
-        "sha256": "81b602f25962b4b9e4255d0486a572c38bc6d84e7783222bfad6e94561707a47",
-        "size_bytes": 12609
+        "sha256": "dea5eac5e1819e4946a804482701fb99df945eeeaf17c9e9422884feb2a322e4",
+        "size_bytes": 12747
       },
       "src/chat_v2/transcript/entry.rs": {
         "sha256": "42467bc3ec3aaba5246fcad9bb756f4f52348455968159fc5e0cae626f486680",
@@ -9787,20 +9787,20 @@
         "size_bytes": 18850
       },
       "src/chat_v2/transcript/fingerprint.rs": {
-        "sha256": "75c4d3aa15859434e182d0171b3e30cda6fb31d2a6eff6690697fbb884639746",
-        "size_bytes": 15472
+        "sha256": "013297c9db0e5eab1733f272c7a4b6c2d2f5c6bbaff109049a838b198df8b917",
+        "size_bytes": 15604
       },
       "src/chat_v2/transcript/fingerprint_tests.rs": {
-        "sha256": "3749beb611f2536f5191670f91dcd9a3e419d3de0e676e8ea9d35dd4f82936ac",
-        "size_bytes": 22681
+        "sha256": "d26dcf25a7bfa3630de66714e6db99f78459268d87453a1f1022e1265fdd48e2",
+        "size_bytes": 22861
       },
       "src/chat_v2/transcript/invite_link_vector_tests.rs": {
-        "sha256": "206898faaaf45f3b6c452d7472cfdc01cf98b3f36914185817ddb90c4a72223a",
-        "size_bytes": 5882
+        "sha256": "467230f9900262b198c9fd7095d5bc7d9a084d8b0fcc674f82c7e970ba134280",
+        "size_bytes": 6095
       },
       "src/chat_v2/transcript/mod.rs": {
-        "sha256": "ca6894d42399dd6d557587a5b15b831c2947a24d133750371968b61a2a44f148",
-        "size_bytes": 12592
+        "sha256": "3786f19c303dc0310f5e089a57e17b69bd5310fff27572c9908b82e9dee7e4a1",
+        "size_bytes": 12733
       },
       "src/chat_v2/transcript/signed.rs": {
         "sha256": "c64538847fb7c30898ea6a2c594f4775b70f9731b6834533d99481e412f89bb8",
@@ -9815,7 +9815,7 @@
         "size_bytes": 7690
       },
       "src/chat_v2/transcript/tests.rs": {
-        "sha256": "c5c06a4a643d2f5a80f3200df1f83718878f259def4d2c14945ffca52f0104ab",
+        "sha256": "55734506c194bd7cb4088241d6fc7142d5a73c31f84011833865fea40a57ec69",
         "size_bytes": 16930
       },
       "src/chat_v2/transcript/value.rs": {
@@ -9851,8 +9851,8 @@
         "size_bytes": 8040
       },
       "src/chat_v2/wire.rs": {
-        "sha256": "59e39926e94ed280a34c675a548fbe7aba8a20c423e675fa57f679b7b6edbe09",
-        "size_bytes": 15032
+        "sha256": "dd0aebb560303bc276b0b2d6b22bde5c75a567bddab42afe933676f2914d4867",
+        "size_bytes": 15076
       },
       "src/circles/error.rs": {
         "sha256": "cd37a2014bca3c9eed915b9f43815c66c92b6aa124ee18ed4a692742cffb635f",
@@ -9894,9 +9894,13 @@
         "sha256": "8a79a58246542e2bbee459d4880757b625841fa7c34e1e867fffc3ad01395b5d",
         "size_bytes": 16191
       },
+      "src/client/channel_scaling.rs": {
+        "sha256": "276f387d064768dc521489714c03500a912e16239fd73d2e96b4e7caa9c632e4",
+        "size_bytes": 74412
+      },
       "src/client/chat_wire.rs": {
-        "sha256": "92f2e831719bb9ff1a3c60d180856c11bd4ae94eabf7f6798faabfeec787ef5d",
-        "size_bytes": 246365
+        "sha256": "3f6b96415021060eeca4550a8c58e8bbc68014ea7cdc462488418b9e0dc17319",
+        "size_bytes": 252533
       },
       "src/client/chat_wire_unit_tests.rs": {
         "sha256": "083abc926288fedeaf540e13a47f21bf91a75f7e4b9f5b9a64289a1b69f06523",
@@ -9939,8 +9943,8 @@
         "size_bytes": 18017
       },
       "src/client/invite_link.rs": {
-        "sha256": "c51580a31a3ab7dfa626b26d45b7a0217a6c5cbc1e90dcc3d246796e9fcdd89e",
-        "size_bytes": 95577
+        "sha256": "81e4fd47d990e82b9dc368d3ccfc3902d866ff75d91d65e80f8d1f13351dc412",
+        "size_bytes": 96134
       },
       "src/client/live_integrity.rs": {
         "sha256": "a95c93b9dcdfbbfdc3f155cc789c334bad55e49688818e25f990d9c5e897a51b",
@@ -9955,16 +9959,16 @@
         "size_bytes": 73792
       },
       "src/client/live_plane.rs": {
-        "sha256": "6b29fa2bf067b4dde708d20a6476eb25c82eb56fff21023a4d146c61e42e20ac",
-        "size_bytes": 519151
+        "sha256": "e583035561493cfb0019149f80c1a183c47915d145a9dfbf9fa17af38bbc51f9",
+        "size_bytes": 564116
       },
       "src/client/live_plane_unit_tests.rs": {
         "sha256": "8de323cecd29afc7caad6264f009ab191441b018f581bbd60dba04fe6ef3a7ac",
         "size_bytes": 354196
       },
       "src/client/live_sync.rs": {
-        "sha256": "5cda364bd57469086a7505cf35b4f24fa42ad62fa7f86f86c6506b1ee7b65fe5",
-        "size_bytes": 570883
+        "sha256": "3c8a43fbb267a58f9e7db6558f155afd198e7ce6f7cd71210145b0b2e8b9b529",
+        "size_bytes": 666661
       },
       "src/client/live_sync_directories.rs": {
         "sha256": "0eadac7a45242596370d5ef9c50ef67d6c2deee60d5929a17b3710658f13f6ae",
@@ -10003,8 +10007,8 @@
         "size_bytes": 11789
       },
       "src/client/mod.rs": {
-        "sha256": "c8e32a897f0591f50bba302a3ce879d52cb95e0d58e08a3f697ea94813e5859f",
-        "size_bytes": 241052
+        "sha256": "e68577264e48be39e62b388c9559cf7dccb1f7db7e4e5ac0c768f6da0ec97227",
+        "size_bytes": 242812
       },
       "src/client/native_archive.rs": {
         "sha256": "96a0fb785814c1a6bdd45d7e2c4dd5af9d19dc464ab0c5ae5bb3ea26779fc822",
@@ -10031,8 +10035,8 @@
         "size_bytes": 41440
       },
       "src/client/peer_membership.rs": {
-        "sha256": "9ee2cd5a8d37b86caeab8ce15e6d06ea97a055f4ae12aa7470bb1e49da85261b",
-        "size_bytes": 22120
+        "sha256": "5367207ce43dbe5f5ecd1ac79a3a9ce1c01cd45d7d6ddaded38a663b7779a27a",
+        "size_bytes": 38197
       },
       "src/client/public_read.rs": {
         "sha256": "c33fcc2765029d8102b6e4127b6e94b53b5216fb7913c1220c9b9249b40e8fd9",
@@ -10107,8 +10111,8 @@
         "size_bytes": 47300
       },
       "src/ffi/workspaces_ffi.rs": {
-        "sha256": "885b0f3e1a46a15d233c24d44fb395a35a836503e637bcb30195fe7b35e1fe08",
-        "size_bytes": 21739
+        "sha256": "e50cea12c08a7308eb48826445f3f2209fba332898aedd25e003a863d95d2698",
+        "size_bytes": 26124
       },
       "src/field_encryption.rs": {
         "sha256": "7262cb6c84d936bffeedf3436599e22e2d5212575d688e963e11db155364e978",
@@ -10227,8 +10231,8 @@
         "size_bytes": 5379
       },
       "src/lib.rs": {
-        "sha256": "360cef537e1bb02919101378d7f81d2e9f6094d53400fbbef54420a9a889fa07",
-        "size_bytes": 10322
+        "sha256": "e226918323853d3d30e8c1cfe76c4ec355f6a9fa6aa022283349d4bdbf8861e0",
+        "size_bytes": 11165
       },
       "src/logging.rs": {
         "sha256": "817a1510c356e8ab066d28aec9fa2164b437925ab25602f5e3e986d9e8234039",
@@ -10259,12 +10263,12 @@
         "size_bytes": 59959
       },
       "src/mls_context.rs": {
-        "sha256": "2d96fcfcfdfc7ff3a5673f0908c101686fdbd12a6297b087b581a5f036a060c3",
-        "size_bytes": 182055
+        "sha256": "1ba79bc14ce9d8e6dd921006c1a212ddd51f1c0697108ff234596d1974840b49",
+        "size_bytes": 184229
       },
       "src/mls_engine_context.rs": {
-        "sha256": "98ea1f6f26bef9f404f07c220c4def00dc38e78b53ab488f2c89490f746626a1",
-        "size_bytes": 434599
+        "sha256": "ba6c80a18d7df359388122f7a2adb91132a5dd4813464a6dd00340a0462bbe73",
+        "size_bytes": 435361
       },
       "src/orchestrator/account_exit.rs": {
         "sha256": "b2e88eee0abab16f1c5b5bfdfcc4a005b977067bccbabf9f9352bcbd9d372532",
@@ -10287,8 +10291,8 @@
         "size_bytes": 16058
       },
       "src/orchestrator/canonical_transport.rs": {
-        "sha256": "c8bf44f4d9ff20e9b8f0cb93642a414aff635fddb5bbad6bb732045c006dd896",
-        "size_bytes": 230843
+        "sha256": "f5e465f2a3ce7b18de8b5d69006e4836e580369f4c267b1c2a82459044a4b00c",
+        "size_bytes": 231458
       },
       "src/orchestrator/canonical_transport_tests.rs": {
         "sha256": "06c61e4de6b57d22d1a48a82e3ec9eec05cb30a3ad8bec3424896169d8696ba4",
@@ -10511,8 +10515,8 @@
         "size_bytes": 1737
       },
       "src/push/processor.rs": {
-        "sha256": "48f95e43ef67ee4fc46649db8ca84abd687480c67e24d9d9452154043b4bd3f3",
-        "size_bytes": 107491
+        "sha256": "fa780c3887bf8b3abff0790a946d5f35823837d6a82fc36828ccc98b22e3bfe1",
+        "size_bytes": 110923
       },
       "src/requests/c33.rs": {
         "sha256": "437b85e3bb3aceb1d8bd7e00aa594377a2032f585a25e794c22fe492e25daa29",
@@ -10527,8 +10531,8 @@
         "size_bytes": 198
       },
       "src/sim_hooks.rs": {
-        "sha256": "d1d3210032ecb1d6fa73f6230bd4da47d065ef09b9069c6fb3efaadecea6800f",
-        "size_bytes": 34787
+        "sha256": "6a0d721fe1416737616db611772da34ff2b42be750ed57a1767afdc1e514f917",
+        "size_bytes": 38168
       },
       "src/storage/driver_native.rs": {
         "sha256": "ac9413dcbb1a4a5c38e9ed3789a6c4f8d3d2d11d1a7ba201d58f547555477e20",
@@ -10543,8 +10547,8 @@
         "size_bytes": 2127
       },
       "src/storage/openmls_kv.rs": {
-        "sha256": "96ad4bf65268fc030141fe496ed1667ca5a7015d5b2ab3756fc73c7968ee6379",
-        "size_bytes": 64930
+        "sha256": "7c4e2b7f7e797d241ce45c6fa09dcc6d59bde51047a4546715ea4be6e208fab6",
+        "size_bytes": 65990
       },
       "src/storage/orchestrator_backend.rs": {
         "sha256": "67e069de3fedd2a4c2861ba4fa6cd35d28c6e76c8b7081e8316407f45d21dcb4",
@@ -10759,8 +10763,8 @@
         "size_bytes": 87564
       },
       "tests/client_live_chat_data_plane.rs": {
-        "sha256": "38cae1db7104cb0a3314959c6950d4d3ecf78a7cb5bc3b9c2076b1ab4ccf0dff",
-        "size_bytes": 669303
+        "sha256": "663d1b0060399a0a44008ba59ad17f4c21d15fe178ba1fc61acda7f0a4f89938",
+        "size_bytes": 680875
       },
       "tests/client_live_chat_data_plane/archive_established.rs": {
         "sha256": "9477c6916a8f0bf1bbcf491834672c45427404f3dc0c5cab64592fb18eb50da5",
@@ -11250,6 +11254,10 @@
         "sha256": "cac7c548232e7ea735e54d81f2c69f1fda75451f04937e9ded6720d968911f31",
         "size_bytes": 73407
       },
+      "tests/workspaces_phase2.rs": {
+        "sha256": "755d5eb9200ef5514e144b123573f6bf3d9350ab0e0d95e02b665bbf42245f95",
+        "size_bytes": 150855
+      },
       "tests/workstream_d_vault_hardening.rs": {
         "sha256": "5f98fca6efa5f98a64233a234055cc104d985a05f0e532324c639201b121ba21",
         "size_bytes": 57062
@@ -11271,7 +11279,7 @@
         "size_bytes": 186
       }
     },
-    "native_source_sha256": "45552352d8fb72f5c85756c9b73e78b2d1b80751cd0ad195cae57f218cb58d04",
+    "native_source_sha256": "8f8d1a6349765716a5d7ae12b8d19f38d2e1a1688c5380f5a2c766de9c6386aa",
     "repositories": {
       "Petrel": {
         "commit": "e3c7df15838a70c047e57b8998be92f7414e4a7b",
@@ -11294,7 +11302,7 @@
         "path": "../../catbird-atproto"
       },
       "catbird-mls": {
-        "commit": "d21a6c5460f4ad8d06c350149d4483a1a975ee6c",
+        "commit": "bb50d6c6300da3aca35b4a0f0c0d226b03a27a04",
         "path": "../../catbird-mls"
       },
       "labyrinth": {

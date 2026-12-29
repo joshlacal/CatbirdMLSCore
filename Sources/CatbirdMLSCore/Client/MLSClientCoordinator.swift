@@ -124,6 +124,12 @@ extension InitializedWorkspaceSpaces: @unchecked Sendable {}
 extension WorkspaceMemberEntryDto: @unchecked Sendable {}
 extension WorkspaceChannelSpaceDto: @unchecked Sendable {}
 extension WorkspaceSnapshotDto: @unchecked Sendable {}
+extension ChannelNotificationMode: @unchecked Sendable {}
+extension ChannelRosterParticipant: @unchecked Sendable {}
+extension ChannelRosterLeaf: @unchecked Sendable {}
+extension PaginatedRosterPage: @unchecked Sendable {}
+extension ChannelVerificationProgress: @unchecked Sendable {}
+extension ChannelD1QuarantineRecord: @unchecked Sendable {}
 
 /// Sequenced security-relevant `PlatformChangeEvent` delivered by the Rust SDK (`P0 S4`).
 /// Preserved in a bounded ring buffer on `MLSClientCoordinator` so burst batches never drop
@@ -419,6 +425,27 @@ public enum MLSAppGroupStorage {
 
 public enum MLSPushExtensionProcessor {
   public static let genericFallbackBody = "New encrypted message"
+  /// Static fallback body emitted by `catbird-mls` for content-free wakes on `channel`
+  /// conversations with `> 100` active leaves (`Spec §6.2 #7`, `7A`).
+  public static let contentFreeChannelFallbackBody = "New channel message"
+
+  /// Returns `true` when the wake carries no inline ciphertext (e.g., `channel` `> 100` leaves
+  /// content-free wakes where `ciphertext` is omitted and the NSE must skip inline decryption).
+  public static func isContentFreeWake(_ wake: PushWakePayload) -> Bool {
+    wake.inlineCiphertext == nil
+  }
+
+  /// Returns `true` when `preview` is a Rust-produced content-free fallback for a large channel
+  /// (`> 100` leaves) that skipped inline decrypt and entry fetching inside the NSE.
+  public static func isContentFreeChannelFallback(
+    _ preview: NotificationPreview,
+    wake: PushWakePayload
+  ) -> Bool {
+    preview.fallbackGeneric
+      && preview.isDisplayable
+      && isContentFreeWake(wake)
+      && preview.body == contentFreeChannelFallbackBody
+  }
 
   /// Normalized check matching Rust `PushWakeKind::parse` (`P0 S4`) so iOS NSE and Rust
   /// `catbird-mls` push processor classify `DeviceAdded` security wakes identically.

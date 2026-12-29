@@ -177,4 +177,115 @@ struct MLSWorkspaceFFITests {
       throw error
     }
   }
+
+  @Test @MainActor func wave2ChannelNotificationModesAndQuarantineRoundTrip() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("catbird-ws-w2-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let config = CatbirdMlsClientConfig(
+      storageRoot: tempDir.path,
+      accountDid: "did:plc:alice",
+      deviceId: "11111111-2222-4333-8444-555555555555",
+      homeDsDid: "did:web:chat.catbird.blue",
+      homeDsEndpoint: "https://chat.catbird.blue",
+      pdsEndpoint: "https://pds.example.com"
+    )
+    let coordinator = try await MLSClientCoordinator.openForSession(
+      config: config,
+      approvingMemberDid: nil,
+      keystore: WorkspaceFFIMockKeyStore(),
+      transport: WorkspaceFFIMockTransport()
+    )
+
+    do {
+      let convoId = "11111111-2222-4333-8444-555555555555"
+      #expect(ChannelNotificationMode.defaultForChannelMemberCount(50) == .all)
+      #expect(ChannelNotificationMode.defaultForChannelMemberCount(51) == .mentions)
+      #expect(ChannelNotificationMode.all.allowsBackgroundApplicationWake)
+      #expect(!ChannelNotificationMode.mentions.allowsBackgroundApplicationWake)
+      #expect(!ChannelNotificationMode.muted.allowsBackgroundApplicationWake)
+
+      #expect(try await coordinator.getChannelNotificationMode(conversationId: convoId) == .all)
+      #expect(try await coordinator.setChannelNotificationMode(conversationId: convoId, mode: .mentions) == .mentions)
+      #expect(try await coordinator.getChannelNotificationMode(conversationId: convoId) == .mentions)
+      #expect(try await coordinator.setChannelNotificationMode(conversationId: convoId, mode: .muted) == .muted)
+      #expect(try await coordinator.getChannelNotificationMode(conversationId: convoId) == .muted)
+      #expect(try await coordinator.listChannelD1QuarantinedEntries(conversationId: convoId).isEmpty)
+
+      await coordinator.close()
+    } catch {
+      await coordinator.close()
+      throw error
+    }
+  }
+
+  @Test func wave2SnapshotChangedErrorAndContentFreeWakeDetection() throws {
+    #expect(MLSClientCoordinator.isSnapshotChangedError(MlsFfiError.Internal(message: "SnapshotChanged")))
+    #expect(MLSClientCoordinator.isSnapshotChangedError(MlsFfiError.Transport(status: 409, retryable: true, message: "SnapshotChanged")))
+    #expect(MLSClientCoordinator.isSnapshotChangedError(MlsError.InvalidState(message: "SnapshotChanged: retry")))
+    #expect(!MLSClientCoordinator.isSnapshotChangedError(MlsFfiError.InvalidInput(message: "other")))
+
+    let accountHash = try MLSAppGroupStorage.accountDidHash(for: "did:plc:alice")
+    let convoId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    let contentFreePayload: [AnyHashable: Any] = [
+      "catbird": [
+        "wakeKind": "applicationMessage",
+        "conversationId": convoId,
+        "generation": 1,
+        "seq": 42,
+        "epoch": 9,
+        "recipientAccountHash": accountHash
+      ]
+    ]
+    let wake = try #require(MLSPushExtensionProcessor.decodePushWakePayload(from: contentFreePayload))
+    #expect(wake.inlineCiphertext == nil && wake.fetchRequired && MLSPushExtensionProcessor.isContentFreeWake(wake))
+
+    let channelFallback = NotificationPreview(
+      messageId: wake.messageId,
+      conversationId: convoId,
+      senderDid: "",
+      senderDisplayName: nil,
+      groupTitle: "#general",
+      body: MLSPushExtensionProcessor.contentFreeChannelFallbackBody,
+      epoch: 9,
+      seq: 42,
+      fromCache: false,
+      fallbackGeneric: true,
+      darwinNotificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification,
+      receiptVerified: false,
+      isOwnSiblingSender: false,
+      isDisplayable: true
+    )
+    #expect(MLSPushExtensionProcessor.isContentFreeChannelFallback(channelFallback, wake: wake))
+
+    var suppressed = channelFallback
+    suppressed.isDisplayable = false
+    #expect(!MLSPushExtensionProcessor.isContentFreeChannelFallback(suppressed, wake: wake))
+  }
+
+  @Test func wave2OutboundValidatorAdmitsOwnPDSGetServiceAuthAndAtgrpNSIDs() throws {
+    let ownPDS = URL(string: "https://pds.catbird.blue")!
+    try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
+      "com.atproto.server.getServiceAuth",
+      method: "GET",
+      requestURL: URL(string: "https://pds.catbird.blue/xrpc/com.atproto.server.getServiceAuth?aud=did%3Aweb%3Achat.catbird.blue&lxm=blue.catbird.chat.setConversationPushLevel")!,
+      ownPDSOrigin: ownPDS
+    )
+    #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedNSID("com.atproto.server.getServiceAuth")) {
+      try MLSOutboundHTTPValidator.validatePreparedRequestNSID("com.atproto.server.getServiceAuth")
+    }
+    #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedNSID("com.atproto.server.getServiceAuth")) {
+      try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
+        "com.atproto.server.getServiceAuth",
+        method: "GET",
+        requestURL: URL(string: "https://evil.example.com/xrpc/com.atproto.server.getServiceAuth")!,
+        ownPDSOrigin: ownPDS
+      )
+    }
+    try MLSOutboundHTTPValidator.validatePreparedRequestNSID("org.atgrp.createGroup")
+    try MLSOutboundHTTPValidator.validatePreparedRequestNSID("org.atgrp.getGroupAuth")
+    try MLSOutboundHTTPValidator.validatePreparedRequestNSID("org.atgrp.internal.redeemAdmission")
+  }
 }
