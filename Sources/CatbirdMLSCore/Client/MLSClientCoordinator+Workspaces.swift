@@ -462,6 +462,442 @@ public extension MLSClientCoordinator {
       try mlsClient.committerFulfillmentDelayMs(conversationId: conversationId)
     }
   }
+
+  // MARK: - Wave 3 Partridge v2 O(1) Channel Archives & Scrollback
+
+  nonisolated static func verifyPartridgeV2GoldenVectors(
+    vectorsJson: String
+  ) throws -> PartridgeV2GoldenVectorReport {
+    try CatbirdMLS.verifyPartridgeV2GoldenVectors(vectorsJson: vectorsJson)
+  }
+
+  func getChannelEraState(
+    conversationId: String
+  ) async throws -> ChannelEraStateDto {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.getChannelEraState(conversationId: conversationId)
+    }
+  }
+
+  func setChannelHistoryVisibility(
+    conversationId: String,
+    visibility: ChannelHistoryVisibilityDto
+  ) async throws -> ChannelEraStateDto {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.setChannelHistoryVisibility(
+        conversationId: conversationId,
+        visibility: visibility
+      )
+    }
+  }
+
+  func getChannelHistoryVisibility(
+    conversationId: String
+  ) async throws -> ChannelHistoryVisibilityDto {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.getChannelHistoryVisibility(conversationId: conversationId)
+    }
+  }
+
+  func setChannelArchiveIndexerConfig(
+    conversationId: String,
+    archiveIndexerDid: String?,
+    archiveIndexerEndpoint: String? = nil
+  ) async throws {
+    let mlsClient = client
+    try await runOffMain {
+      try mlsClient.setChannelArchiveIndexerConfig(
+        conversationId: conversationId,
+        archiveIndexerDid: archiveIndexerDid,
+        archiveIndexerEndpoint: archiveIndexerEndpoint
+      )
+    }
+  }
+
+  func getChannelArchiveIndexerConfig(
+    conversationId: String
+  ) async throws -> ChannelArchiveIndexerConfig {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.getChannelArchiveIndexerConfig(conversationId: conversationId)
+    }
+  }
+
+  func requestChannelEraRoll(
+    conversationId: String
+  ) async throws -> ChannelEraStateDto {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.requestChannelEraRoll(conversationId: conversationId)
+    }
+  }
+
+  func getChannelArchiveToken(
+    conversationId: String,
+    generation: UInt64,
+    archiveIndexerDid: String? = nil
+  ) async throws -> CachedChannelArchiveToken {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.getChannelArchiveToken(
+        conversationId: conversationId,
+        generation: generation,
+        archiveIndexerDid: archiveIndexerDid
+      )
+    }
+  }
+
+  func flushChannelArchiveV2(
+    conversationId: String
+  ) async throws -> ChannelArchiveFlushReport {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.flushChannelArchiveV2(conversationId: conversationId)
+    }
+  }
+
+  func flushChannelKeyringToMailbox(
+    conversationId: String,
+    force: Bool = false
+  ) async throws -> UInt32 {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.flushChannelKeyringToMailbox(conversationId: conversationId, force: force)
+    }
+  }
+
+  func restoreChannelKeyringFromMailbox(
+    conversationId: String
+  ) async throws -> UInt32 {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.restoreChannelKeyringFromMailbox(conversationId: conversationId)
+    }
+  }
+
+  func fetchChannelScrollbackPage(
+    conversationId: String,
+    beforeSeq: UInt64? = nil,
+    afterSeq: UInt64? = nil,
+    eraId: UInt64? = nil,
+    limit: UInt32? = nil
+  ) async throws -> ChannelScrollbackPage {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.fetchChannelScrollbackPage(
+        conversationId: conversationId,
+        beforeSeq: beforeSeq,
+        afterSeq: afterSeq,
+        eraId: eraId,
+        limit: limit
+      )
+    }
+  }
+
+  // MARK: - Wave 4 OD-1C Delegation Tokens, Outages & Multi-Process Coordination
+
+  nonisolated static func delegationTokenAudience(groupDid: String) throws -> String {
+    try CatbirdMLS.delegationTokenAudience(groupDid: groupDid)
+  }
+
+  nonisolated static func channelSpaceGroupDid(channelSpaceUri: String) throws -> String {
+    try CatbirdMLS.channelSpaceGroupDid(channelSpaceUri: channelSpaceUri)
+  }
+
+  nonisolated static func isLegacyPdsSpacesUnsupported(status: UInt16, body: Data) -> Bool {
+    CatbirdMLS.isLegacyPdsSpacesUnsupported(status: status, body: body)
+  }
+
+  nonisolated static func computeChannelAuthOutageState(
+    lease: ChannelDelegationLeaseRecord?,
+    nowMs: Int64
+  ) -> ChannelAuthOutageState {
+    CatbirdMLS.computeChannelAuthOutageState(lease: lease, nowMs: nowMs)
+  }
+
+  nonisolated static func evaluateDelegationRefreshSlot(
+    existing: ChannelDelegationLeaseRecord?,
+    holderId: String,
+    nowMs: Int64,
+    slotTtlMs: Int64
+  ) -> DelegationRefreshSlotAcquisition {
+    CatbirdMLS.evaluateDelegationRefreshSlot(
+      existing: existing,
+      holderId: holderId,
+      nowMs: nowMs,
+      slotTtlMs: slotTtlMs
+    )
+  }
+
+  nonisolated static func classifyChannelDelegationError(_ error: Error) -> ChannelDelegationErrorKind? {
+    switch error {
+    case CatbirdMLS.MlsFfiError.SpacesUnsupportedByPds:
+      return .spacesUnsupportedByPds
+    case CatbirdMLS.MlsFfiError.ChannelAuthorizationRequired:
+      return .channelAuthorizationRequired
+    case CatbirdMLS.MlsFfiError.DelegationTokenRejected:
+      return .delegationTokenRejected
+    case CatbirdMLS.MlsFfiError.ChannelAccessDenied:
+      return .channelAccessDenied
+    case CatbirdMLS.MlsFfiError.PublicReadSpaceForbidden:
+      return .publicReadSpaceForbidden
+    case CatbirdMLS.MlsFfiError.ChannelAuthRateLimited(_, let retryAfterSeconds, _):
+      return .rateLimitExceeded(retryAfterSeconds: retryAfterSeconds)
+    default:
+      let description = String(describing: error)
+      if description.contains("SpacesUnsupportedByPds") {
+        return .spacesUnsupportedByPds
+      }
+      if description.contains("PublicReadSpaceForbidden") {
+        return .publicReadSpaceForbidden
+      }
+      if description.contains("ChannelAccessDenied") {
+        return .channelAccessDenied
+      }
+      if description.contains("DelegationTokenRejected") {
+        return .delegationTokenRejected
+      }
+      if description.contains("ChannelAuthorizationRequired") {
+        return .channelAuthorizationRequired
+      }
+      if description.contains("ChannelAuthRateLimited") {
+        return .rateLimitExceeded(retryAfterSeconds: 60)
+      }
+      return nil
+    }
+  }
+
+  func setOd1cEnforcementEnabled(_ enabled: Bool) async throws {
+    let mlsClient = client
+    try await runOffMain {
+      try mlsClient.setOd1cEnforcementEnabled(enabled: enabled)
+    }
+  }
+
+  func isOd1cEnforcementEnabled() async throws -> Bool {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.isOd1cEnforcementEnabled()
+    }
+  }
+
+  func setChannelOd1cEnabled(conversationId: String, enabled: Bool) async throws {
+    let mlsClient = client
+    try await runOffMain {
+      try mlsClient.setChannelOd1cEnabled(conversationId: conversationId, enabled: enabled)
+    }
+  }
+
+  func isChannelOd1cEnabled(conversationId: String) async throws -> Bool {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.isChannelOd1cEnabled(conversationId: conversationId)
+    }
+  }
+
+  func setWorkspaceBinding(
+    conversationId: String,
+    binding: WorkspaceBinding
+  ) async throws -> SetWorkspaceBindingResult {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.setWorkspaceBinding(conversationId: conversationId, binding: binding)
+    }
+  }
+
+  func joinChannelWithDelegation(
+    _ input: JoinChannelOd1cInput
+  ) async throws -> RedeemInviteLinkResult {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.joinChannelWithDelegation(input: input)
+    }
+  }
+
+  func mintChannelDelegationToken(
+    channelSpaceUri: String,
+    groupDid: String
+  ) async throws -> String {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.mintChannelDelegationToken(
+        channelSpaceUri: channelSpaceUri,
+        groupDid: groupDid
+      )
+    }
+  }
+
+  func tryAcquireDelegationRefreshSlot(
+    channelSpaceUri: String,
+    groupDid: String,
+    holderId: String,
+    slotTtlMs: Int64? = nil
+  ) async throws -> DelegationRefreshSlotAcquisition {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.tryAcquireDelegationRefreshSlot(
+        channelSpaceUri: channelSpaceUri,
+        groupDid: groupDid,
+        holderId: holderId,
+        slotTtlMs: slotTtlMs
+      )
+    }
+  }
+
+  func releaseDelegationRefreshSlot(
+    channelSpaceUri: String,
+    holderId: String
+  ) async throws {
+    let mlsClient = client
+    try await runOffMain {
+      try mlsClient.releaseDelegationRefreshSlot(
+        channelSpaceUri: channelSpaceUri,
+        holderId: holderId
+      )
+    }
+  }
+
+  func recordDelegationLease(
+    channelSpaceUri: String,
+    groupDid: String,
+    leaseTtlMs: Int64? = nil
+  ) async throws -> ChannelDelegationLeaseRecord {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.recordDelegationLease(
+        channelSpaceUri: channelSpaceUri,
+        groupDid: groupDid,
+        leaseTtlMs: leaseTtlMs
+      )
+    }
+  }
+
+  func getChannelDelegationLease(
+    channelSpaceUri: String
+  ) async throws -> ChannelDelegationLeaseRecord? {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.getChannelDelegationLease(channelSpaceUri: channelSpaceUri)
+    }
+  }
+
+  func getSpaceAuthOutageState(
+    channelSpaceUri: String
+  ) async throws -> ChannelAuthOutageState {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.getSpaceAuthOutageState(channelSpaceUri: channelSpaceUri)
+    }
+  }
+
+  func getChannelAuthOutageState(
+    conversationId: String
+  ) async throws -> ChannelAuthOutageState {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.getChannelAuthOutageState(conversationId: conversationId)
+    }
+  }
+
+  func listActiveChannelAuthOutages() async throws -> [ChannelAuthOutageState] {
+    let mlsClient = client
+    return try await runOffMain {
+      try mlsClient.listActiveChannelAuthOutages()
+    }
+  }
+
+  // MARK: - Wave 4 WorkspaceClient Async Helpers
+
+  func setWorkspaceOd1cEnforcement(_ enabled: Bool) async throws {
+    let ws = client.workspaceClient()
+    try await runOffMain {
+      ws.setOd1cEnforcement(enabled: enabled)
+    }
+  }
+
+  func isWorkspaceOd1cEnforcementEnabled() async throws -> Bool {
+    let ws = client.workspaceClient()
+    return try await runOffMain {
+      ws.isOd1cEnforcementEnabled()
+    }
+  }
+
+  func stripChannelInviteSecret(
+    groupDid: String,
+    hostOrigin: String,
+    hostDid: String,
+    channelSpaceUri: String,
+    channelRkey: String
+  ) async throws -> ChannelRecordDto {
+    let ws = client.workspaceClient()
+    return try await runOffMain {
+      try ws.stripChannelInviteSecret(
+        groupDid: groupDid,
+        hostOrigin: hostOrigin,
+        hostDid: hostDid,
+        channelSpaceUri: channelSpaceUri,
+        channelRkey: channelRkey
+      )
+    }
+  }
+
+  func setChannelWorkspaceBinding(
+    conversationId: String,
+    binding: WorkspaceBinding
+  ) async throws -> SetWorkspaceBindingResult {
+    let ws = client.workspaceClient()
+    return try await runOffMain {
+      try ws.setChannelWorkspaceBinding(conversationId: conversationId, binding: binding)
+    }
+  }
+
+  func joinChannelOd1c(
+    _ input: JoinChannelOd1cInput
+  ) async throws -> RedeemInviteLinkResult {
+    let ws = client.workspaceClient()
+    return try await runOffMain {
+      try ws.joinChannelOd1c(input: input)
+    }
+  }
+}
+
+public extension ChannelHistoryVisibilityDto {
+  /// Maps a `ChannelRecordDto` (`historyPolicy` + optional `rollingDays`) into its
+  /// three-mode Partridge v2 `ChannelHistoryVisibilityDto`.
+  static func from(historyPolicy: ChannelHistoryPolicy, rollingDays: UInt32?) -> ChannelHistoryVisibilityDto {
+    switch historyPolicy {
+    case .fromJoin:
+      return .fromJoin
+    case .shared:
+      if let days = rollingDays, days > 0 {
+        return .rollingDays(rollingDays: days)
+      }
+      return .shared
+    }
+  }
+
+  /// Underlying `ChannelHistoryPolicy` value for `CreateChannelInput` / `WorkspaceBinding`.
+  var channelHistoryPolicy: ChannelHistoryPolicy {
+    switch self {
+    case .shared, .rollingDays:
+      return .shared
+    case .fromJoin:
+      return .fromJoin
+    }
+  }
+
+  /// Optional positive rolling window in days (non-nil only for `.rollingDays`).
+  var rollingDaysCount: UInt32? {
+    switch self {
+    case .rollingDays(let days):
+      return max(1, days)
+    case .shared, .fromJoin:
+      return nil
+    }
+  }
 }
 
 public extension ChannelNotificationMode {

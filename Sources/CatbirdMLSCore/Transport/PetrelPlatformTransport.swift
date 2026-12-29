@@ -167,8 +167,11 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
       result = (401, "AuthenticationRequired", "This operation requires authentication.")
     case CatbirdMLS.MlsError.InsufficientPermissions, CatbirdMLS.MlsError.PendingDeviceAccess,
          CatbirdMLS.MlsFfiError.InsufficientPermissions, CatbirdMLS.MlsFfiError.PendingDeviceAccess,
+         CatbirdMLS.MlsFfiError.ChannelAccessDenied, CatbirdMLS.MlsFfiError.PublicReadSpaceForbidden,
          NetworkError.securityViolation, NetworkError.responseError(403), NetworkError.serverError(403, _):
       result = (403, "Forbidden", "This account or device cannot perform the operation.")
+    case CatbirdMLS.MlsFfiError.ChannelAuthRateLimited:
+      result = (429, "RateLimitExceeded", "Channel authorization is temporarily rate-limited.")
     case MLSBoundedURLSession.BoundedFetchError.responseTooLarge, NetworkError.responseLimitExceeded:
       result = (413, "ResponseTooLarge", "The response exceeds the permitted size.")
     case let error as URLError where [.badURL, .unsupportedURL].contains(error.code):
@@ -468,11 +471,20 @@ public final class PetrelPlatformTransport: PlatformTransport, PushFetchTranspor
     urlRequest.httpBody = request.body
     urlRequest.timeoutInterval = 20.0
     var hasAuthorizationHeader = false
+    var disableLocalCache = extractedNsid == "com.atproto.space.getDelegationToken"
     for header in request.headers {
       if header.name.caseInsensitiveCompare("Authorization") == .orderedSame {
         hasAuthorizationHeader = true
       }
+      if header.name.caseInsensitiveCompare("x-catbird-no-dedup") == .orderedSame {
+        disableLocalCache = true
+      }
       urlRequest.setValue(header.value, forHTTPHeaderField: header.name)
+    }
+    if disableLocalCache {
+      // Single-use OD-1C delegation tokens (`jti` spent on first redemption) must never be
+      // served from URLCache or coalesced across retries/concurrent callers.
+      urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
     }
 
     // Account-session XRPCs use Petrel's gateway. A personal Space read carries native

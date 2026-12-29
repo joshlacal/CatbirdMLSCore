@@ -130,6 +130,21 @@ extension ChannelRosterLeaf: @unchecked Sendable {}
 extension PaginatedRosterPage: @unchecked Sendable {}
 extension ChannelVerificationProgress: @unchecked Sendable {}
 extension ChannelD1QuarantineRecord: @unchecked Sendable {}
+extension ChannelHistoryVisibilityDto: @unchecked Sendable {}
+extension ChannelEraStateDto: @unchecked Sendable {}
+extension ChannelScrollbackSource: @unchecked Sendable {}
+extension VerifiedChannelArchiveMessage: @unchecked Sendable {}
+extension ChannelScrollbackPage: @unchecked Sendable {}
+extension ChannelArchiveFlushReport: @unchecked Sendable {}
+extension ChannelArchiveIndexerConfig: @unchecked Sendable {}
+extension CachedChannelArchiveToken: @unchecked Sendable {}
+extension PartridgeV2GoldenVectorReport: @unchecked Sendable {}
+extension ChannelAuthOutageState: @unchecked Sendable {}
+extension ChannelDelegationLeaseRecord: @unchecked Sendable {}
+extension DelegationRefreshSlotAcquisition: @unchecked Sendable {}
+extension ChannelDelegationErrorKind: @unchecked Sendable {}
+extension JoinChannelOd1cInput: @unchecked Sendable {}
+extension SetWorkspaceBindingResult: @unchecked Sendable {}
 
 /// Sequenced security-relevant `PlatformChangeEvent` delivered by the Rust SDK (`P0 S4`).
 /// Preserved in a bounded ring buffer on `MLSClientCoordinator` so burst batches never drop
