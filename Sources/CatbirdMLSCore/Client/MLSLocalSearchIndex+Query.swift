@@ -2,6 +2,30 @@ import CatbirdMLS
 import Foundation
 import SQLite3
 
+struct MLSFTSRowInput {
+  let messageId: String
+  let conversationId: String
+  let senderDid: String
+  let seq: Int64
+  let createdAtMs: Int64
+  let body: String
+}
+
+struct MLSEmbedRowInput {
+  let row: MessageRow
+  let kind: MLSEmbedFilterKind
+  let title: String?
+  let subtitle: String?
+  let url: String?
+  let embed: MLSEmbedData
+}
+
+struct MLSEmbedMetadata {
+  let title: String?
+  let subtitle: String?
+  let url: String?
+}
+
 extension MLSLocalSearchIndex {
   func executeSearch(
     _ handle: OpaquePointer,
@@ -10,29 +34,7 @@ extension MLSLocalSearchIndex {
     conversationId: String?,
     limit: Int
   ) throws -> [MLSMessageSearchResult] {
-    let sql: String
-    if conversationId != nil {
-      sql = """
-      SELECT f.message_id, f.conversation_id, f.sender_did, f.seq, f.created_at_ms, f.body,
-        (SELECT group_concat(e.embed_kind, ',') FROM mls_message_embeds e
-         WHERE e.message_id = f.message_id AND e.conversation_id = f.conversation_id)
-      FROM mls_messages_fts f
-      WHERE f.body MATCH ? AND f.conversation_id = ?
-      ORDER BY f.seq DESC
-      LIMIT ?;
-      """
-    } else {
-      sql = """
-      SELECT f.message_id, f.conversation_id, f.sender_did, f.seq, f.created_at_ms, f.body,
-        (SELECT group_concat(e.embed_kind, ',') FROM mls_message_embeds e
-         WHERE e.message_id = f.message_id AND e.conversation_id = f.conversation_id)
-      FROM mls_messages_fts f
-      WHERE f.body MATCH ?
-      ORDER BY f.created_at_ms DESC, f.seq DESC
-      LIMIT ?;
-      """
-    }
-
+    let sql = searchSQL(scopedToConversation: conversationId != nil)
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
       throw MLSLocalSearchIndexError.statementFailed(lastError(handle))
@@ -49,29 +51,7 @@ extension MLSLocalSearchIndex {
 
     var results: [MLSMessageSearchResult] = []
     while sqlite3_step(stmt) == SQLITE_ROW {
-      let messageId = columnText(stmt, index: 0) ?? ""
-      let convoId = columnText(stmt, index: 1) ?? ""
-      let senderDid = columnText(stmt, index: 2) ?? ""
-      let seq = sqlite3_column_int64(stmt, 3)
-      let createdAtMs = sqlite3_column_int64(stmt, 4)
-      let body = columnText(stmt, index: 5) ?? ""
-      let kindsRaw = columnText(stmt, index: 6) ?? ""
-      let kinds = kindsRaw
-        .split(separator: ",")
-        .compactMap { MLSEmbedFilterKind(rawValue: String($0)) }
-      let snippet = Self.makeSnippet(body: body, query: rawQuery)
-      results.append(
-        MLSMessageSearchResult(
-          messageId: messageId,
-          conversationId: convoId,
-          senderDid: senderDid,
-          seq: seq,
-          createdAtMs: createdAtMs,
-          body: body,
-          snippet: snippet,
-          matchedEmbedKinds: kinds
-        )
-      )
+      results.append(decodeSearchResult(stmt, rawQuery: rawQuery))
     }
     return results
   }
@@ -115,30 +95,79 @@ extension MLSLocalSearchIndex {
 
     var items: [MLSMediaMessageItem] = []
     while sqlite3_step(stmt) == SQLITE_ROW {
-      guard let kindRaw = columnText(stmt, index: 5),
-            let kind = MLSEmbedFilterKind(rawValue: kindRaw),
-            let jsonString = columnText(stmt, index: 9),
-            let jsonData = jsonString.data(using: .utf8),
-            let embed = try? MLSEmbedData.fromJSONData(jsonData)
-      else {
-        continue
+      if let item = decodeMediaItem(stmt) {
+        items.append(item)
       }
-      items.append(
-        MLSMediaMessageItem(
-          messageId: columnText(stmt, index: 0) ?? "",
-          conversationId: columnText(stmt, index: 1) ?? "",
-          senderDid: columnText(stmt, index: 2) ?? "",
-          seq: sqlite3_column_int64(stmt, 3),
-          createdAtMs: sqlite3_column_int64(stmt, 4),
-          embedKind: kind,
-          title: columnText(stmt, index: 6),
-          subtitle: columnText(stmt, index: 7),
-          url: columnText(stmt, index: 8),
-          embed: embed
-        )
-      )
     }
     return items
+  }
+
+  private func searchSQL(scopedToConversation: Bool) -> String {
+    if scopedToConversation {
+      """
+      SELECT f.message_id, f.conversation_id, f.sender_did, f.seq, f.created_at_ms, f.body,
+        (SELECT group_concat(e.embed_kind, ',') FROM mls_message_embeds e
+         WHERE e.message_id = f.message_id AND e.conversation_id = f.conversation_id)
+      FROM mls_messages_fts f
+      WHERE f.body MATCH ? AND f.conversation_id = ?
+      ORDER BY f.seq DESC
+      LIMIT ?;
+      """
+    } else {
+      """
+      SELECT f.message_id, f.conversation_id, f.sender_did, f.seq, f.created_at_ms, f.body,
+        (SELECT group_concat(e.embed_kind, ',') FROM mls_message_embeds e
+         WHERE e.message_id = f.message_id AND e.conversation_id = f.conversation_id)
+      FROM mls_messages_fts f
+      WHERE f.body MATCH ?
+      ORDER BY f.created_at_ms DESC, f.seq DESC
+      LIMIT ?;
+      """
+    }
+  }
+
+  private func decodeSearchResult(
+    _ stmt: OpaquePointer,
+    rawQuery: String
+  ) -> MLSMessageSearchResult {
+    let body = columnText(stmt, index: 5) ?? ""
+    let kindsRaw = columnText(stmt, index: 6) ?? ""
+    let kinds = kindsRaw
+      .split(separator: ",")
+      .compactMap { MLSEmbedFilterKind(rawValue: String($0)) }
+    return MLSMessageSearchResult(
+      messageId: columnText(stmt, index: 0) ?? "",
+      conversationId: columnText(stmt, index: 1) ?? "",
+      senderDid: columnText(stmt, index: 2) ?? "",
+      seq: sqlite3_column_int64(stmt, 3),
+      createdAtMs: sqlite3_column_int64(stmt, 4),
+      body: body,
+      snippet: Self.makeSnippet(body: body, query: rawQuery),
+      matchedEmbedKinds: kinds
+    )
+  }
+
+  private func decodeMediaItem(_ stmt: OpaquePointer) -> MLSMediaMessageItem? {
+    guard let kindRaw = columnText(stmt, index: 5),
+          let kind = MLSEmbedFilterKind(rawValue: kindRaw),
+          let jsonString = columnText(stmt, index: 9),
+          let jsonData = jsonString.data(using: .utf8),
+          let embed = try? MLSEmbedData.fromJSONData(jsonData)
+    else {
+      return nil
+    }
+    return MLSMediaMessageItem(
+      messageId: columnText(stmt, index: 0) ?? "",
+      conversationId: columnText(stmt, index: 1) ?? "",
+      senderDid: columnText(stmt, index: 2) ?? "",
+      seq: sqlite3_column_int64(stmt, 3),
+      createdAtMs: sqlite3_column_int64(stmt, 4),
+      embedKind: kind,
+      title: columnText(stmt, index: 6),
+      subtitle: columnText(stmt, index: 7),
+      url: columnText(stmt, index: 8),
+      embed: embed
+    )
   }
 
   func bindText(_ stmt: OpaquePointer, index: Int32, value: String) {
@@ -163,5 +192,50 @@ extension MLSLocalSearchIndex {
       return String(cString: pointer)
     }
     return "Unknown SQLite error"
+  }
+
+  func embedMetadata(for embed: MLSEmbedData) -> MLSEmbedMetadata {
+    switch embed {
+    case let .link(link):
+      MLSEmbedMetadata(
+        title: link.title ?? link.domain,
+        subtitle: link.domain ?? link.description,
+        url: link.url
+      )
+    case let .gif(gif):
+      MLSEmbedMetadata(title: gif.title, subtitle: nil, url: gif.mp4URL)
+    case let .post(post):
+      MLSEmbedMetadata(
+        title: post.authorHandle ?? post.authorDisplayName,
+        subtitle: post.text,
+        url: post.uri
+      )
+    case let .image(image):
+      MLSEmbedMetadata(title: image.altText, subtitle: image.contentType, url: nil)
+    case let .audio(audio):
+      MLSEmbedMetadata(title: audio.transcript, subtitle: "\(audio.durationMs)", url: nil)
+    case .groupInvitation, .unknown:
+      MLSEmbedMetadata(title: nil, subtitle: nil, url: nil)
+    }
+  }
+
+  static func firstWebURL(in text: String) -> URL? {
+    guard text.contains("http://") || text.contains("https://"),
+          let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    else {
+      return nil
+    }
+    let range = NSRange(text.startIndex ..< text.endIndex, in: text)
+    for match in detector.matches(in: text, options: [], range: range) {
+      guard let url = match.url,
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            url.host?.isEmpty == false
+      else {
+        continue
+      }
+      return url
+    }
+    return nil
   }
 }

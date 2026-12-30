@@ -23,7 +23,7 @@ private final class MLSLocalSearchIndexRegistry {
   }
 }
 
-extension MLSClientCoordinator {
+public extension MLSClientCoordinator {
   private static let searchHydrationPageSize: UInt32 = 500
   private static let maxHydrationPagesPerConversation = 40
 
@@ -33,7 +33,7 @@ extension MLSClientCoordinator {
 
   /// Searches decrypted MLS message history off the main thread using the local SQLite FTS5 index.
   /// Pass `conversationId` to scope to a single chat, or `nil` for unified inbox search.
-  public func searchMessages(
+  func searchMessages(
     query: String,
     conversationId: String? = nil,
     limit: Int = 50
@@ -54,7 +54,7 @@ extension MLSClientCoordinator {
   }
 
   /// Lists indexed media, link, and shared Bluesky post attachments for a conversation off the main thread.
-  public func listMediaMessages(
+  func listMediaMessages(
     conversationId: String,
     kinds: [MLSEmbedFilterKind] = MLSEmbedFilterKind.allCases,
     limit: Int = 100,
@@ -76,23 +76,23 @@ extension MLSClientCoordinator {
   }
 
   /// Atomically indexes a newly decrypted or sent message into the local FTS5 index.
-  public func indexMessageForSearch(_ row: MessageRow) async {
+  func indexMessageForSearch(_ row: MessageRow) async {
     guard !isHandleClosed else { return }
     try? await localSearchIndex.indexMessage(row)
   }
 
   /// Atomically removes a deleted or unsent message from the local FTS5 and embed index.
-  public func removeMessageFromSearchIndex(conversationId: String, messageId: String) async {
+  func removeMessageFromSearchIndex(conversationId: String, messageId: String) async {
     try? await localSearchIndex.removeMessage(conversationId: conversationId, messageId: messageId)
   }
 
   /// Purges all indexed FTS5 and embed rows for a conversation when the user leaves or closes it.
-  public func purgeConversationFromSearchIndex(conversationId: String) async {
+  func purgeConversationFromSearchIndex(conversationId: String) async {
     await localSearchIndex.purgeConversation(conversationId: conversationId)
   }
 
   /// Purges the entire in-memory FTS5 index for this account (e.g. on sign-out or close).
-  public func purgeLocalSearchIndex() async {
+  func purgeLocalSearchIndex() async {
     await MLSLocalSearchIndexRegistry.shared.purge(accountDidHash: accountDidHash)
   }
 
@@ -120,7 +120,9 @@ extension MLSClientCoordinator {
     let activeIds = Set(conversations.map(\.conversationId))
     await localSearchIndex.retainOnlyConversations(activeIds)
     for conversation in conversations {
-      if Task.isCancelled { return }
+      if Task.isCancelled {
+        return
+      }
       let rows = try await loadAllLocalRows(for: conversation.conversationId)
       try await localSearchIndex.replaceConversation(
         conversationId: conversation.conversationId,
@@ -133,16 +135,17 @@ extension MLSClientCoordinator {
   private func loadAllLocalRows(for conversationId: String) async throws -> [MessageRow] {
     var collected: [MessageRow] = []
     var cursor: Int64?
-    for _ in 0..<Self.maxHydrationPagesPerConversation {
+    for _ in 0 ..< Self.maxHydrationPagesPerConversation {
       let page = try await listMessages(
         conversationId: conversationId,
         beforeSeq: cursor,
         limit: Self.searchHydrationPageSize
       )
-      if page.isEmpty { break }
+      if page.isEmpty {
+        break
+      }
       collected.append(contentsOf: page)
-      guard page.count >= Int(Self.searchHydrationPageSize) else { break }
-      guard let minSeq = page.map(\.seq).min(), minSeq > 0 else { break }
+      guard page.count >= Int(Self.searchHydrationPageSize), let minSeq = page.map(\.seq).min(), minSeq > 0 else { break }
       cursor = minSeq
     }
     return collected

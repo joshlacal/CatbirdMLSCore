@@ -2,32 +2,18 @@ import CatbirdMLS
 import Foundation
 import SQLite3
 
-struct MLSFTSRowInput {
-  let messageId: String
-  let conversationId: String
-  let senderDid: String
-  let seq: Int64
-  let createdAtMs: Int64
-  let body: String
-}
-
-struct MLSEmbedRowInput {
-  let row: MessageRow
-  let kind: MLSEmbedFilterKind
-  let title: String?
-  let subtitle: String?
-  let url: String?
-  let embed: MLSEmbedData
-}
-
 extension MLSLocalSearchIndex {
   func ensureOpenHandle() throws -> OpaquePointer {
-    if let existing = db { return existing }
+    if let existing = databaseHandle {
+      return existing
+    }
     var handle: OpaquePointer?
     let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
     let status = sqlite3_open_v2(":memory:", &handle, flags, nil)
     guard status == SQLITE_OK, let opened = handle else {
-      if let handle { sqlite3_close(handle) }
+      if let handle {
+        sqlite3_close(handle)
+      }
       throw MLSLocalSearchIndexError.openFailed(status)
     }
     do {
@@ -36,7 +22,7 @@ extension MLSLocalSearchIndex {
       sqlite3_close(opened)
       throw error
     }
-    db = opened
+    databaseHandle = opened
     return opened
   }
 
@@ -68,9 +54,9 @@ extension MLSLocalSearchIndex {
       ON mls_message_embeds (conversation_id, embed_kind, seq DESC);
     """
     var errorPointer: UnsafeMutablePointer<CChar>?
-    let rc = sqlite3_exec(handle, ddl, nil, nil, &errorPointer)
-    if rc != SQLITE_OK {
-      let message = errorPointer.map { String(cString: $0) } ?? "SQLite error \(rc)"
+    let resultCode = sqlite3_exec(handle, ddl, nil, nil, &errorPointer)
+    if resultCode != SQLITE_OK {
+      let message = errorPointer.map { String(cString: $0) } ?? "SQLite error \(resultCode)"
       sqlite3_free(errorPointer)
       throw MLSLocalSearchIndexError.schemaFailed(message)
     }
@@ -89,9 +75,9 @@ extension MLSLocalSearchIndex {
 
   func execSimple(_ handle: OpaquePointer, sql: String) throws {
     var errorPointer: UnsafeMutablePointer<CChar>?
-    let rc = sqlite3_exec(handle, sql, nil, nil, &errorPointer)
-    if rc != SQLITE_OK {
-      let message = errorPointer.map { String(cString: $0) } ?? "SQLite error \(rc)"
+    let resultCode = sqlite3_exec(handle, sql, nil, nil, &errorPointer)
+    if resultCode != SQLITE_OK {
+      let message = errorPointer.map { String(cString: $0) } ?? "SQLite error \(resultCode)"
       sqlite3_free(errorPointer)
       throw MLSLocalSearchIndexError.statementFailed(message)
     }
@@ -186,17 +172,17 @@ extension MLSLocalSearchIndex {
   private func searchableEmbedText(_ embed: MLSEmbedData) -> [String] {
     switch embed {
     case let .link(link):
-      return [link.title, link.description, link.domain, link.url].compactMap { $0 }
+      [link.title, link.description, link.domain, link.url].compactMap(\.self)
     case let .gif(gif):
-      return [gif.title].compactMap { $0 }
+      [gif.title].compactMap(\.self)
     case let .post(post):
-      return [post.authorHandle, post.authorDisplayName, post.text].compactMap { $0 }
+      [post.authorHandle, post.authorDisplayName, post.text].compactMap(\.self)
     case let .image(image):
-      return [image.altText].compactMap { $0 }
+      [image.altText].compactMap(\.self)
     case let .audio(audio):
-      return [audio.transcript].compactMap { $0 }
+      [audio.transcript].compactMap(\.self)
     case .groupInvitation, .unknown:
-      return []
+      []
     }
   }
 
@@ -283,43 +269,6 @@ extension MLSLocalSearchIndex {
         )
       )
     }
-  }
-
-  private func embedMetadata(
-    for embed: MLSEmbedData
-  ) -> (title: String?, subtitle: String?, url: String?) {
-    switch embed {
-    case let .link(link):
-      return (link.title ?? link.domain, link.domain ?? link.description, link.url)
-    case let .gif(gif):
-      return (gif.title, nil, gif.mp4URL)
-    case let .post(post):
-      return (post.authorHandle ?? post.authorDisplayName, post.text, post.uri)
-    case let .image(image):
-      return (image.altText, image.contentType, nil)
-    case let .audio(audio):
-      return (audio.transcript, "\(audio.durationMs)", nil)
-    case .groupInvitation, .unknown:
-      return (nil, nil, nil)
-    }
-  }
-
-  private static func firstWebURL(in text: String) -> URL? {
-    guard text.contains("http://") || text.contains("https://"),
-          let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-    else {
-      return nil
-    }
-    let range = NSRange(text.startIndex..<text.endIndex, in: text)
-    for match in detector.matches(in: text, options: [], range: range) {
-      if let url = match.url,
-         let scheme = url.scheme?.lowercased(),
-         scheme == "http" || scheme == "https",
-         url.host?.isEmpty == false {
-        return url
-      }
-    }
-    return nil
   }
 
   private func insertFTSRow(_ handle: OpaquePointer, input: MLSFTSRowInput) throws {

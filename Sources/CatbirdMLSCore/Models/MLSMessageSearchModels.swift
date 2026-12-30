@@ -35,18 +35,20 @@ public enum MLSMediaGalleryCategory: String, CaseIterable, Codable, Hashable, Se
   public var embedKinds: [MLSEmbedFilterKind] {
     switch self {
     case .media:
-      return [.image, .gif, .audio]
+      [.image, .gif, .audio]
     case .links:
-      return [.link]
+      [.link]
     case .posts:
-      return [.post]
+      [.post]
     }
   }
 }
 
 /// A decrypted MLS message match returned by local SQLite FTS5 search.
 public struct MLSMessageSearchResult: Identifiable, Equatable, Hashable, Sendable {
-  public var id: String { messageId }
+  public var id: String {
+    messageId
+  }
 
   public let messageId: String
   public let conversationId: String
@@ -80,7 +82,9 @@ public struct MLSMessageSearchResult: Identifiable, Equatable, Hashable, Sendabl
 
 /// A structured media, link, or shared Bluesky post item indexed from a decrypted MLS message.
 public struct MLSMediaMessageItem: Identifiable, Equatable, Hashable, Sendable {
-  public var id: String { "\(messageId):\(embedKind.rawValue)" }
+  public var id: String {
+    "\(messageId):\(embedKind.rawValue)"
+  }
 
   public let messageId: String
   public let conversationId: String

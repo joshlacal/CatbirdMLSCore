@@ -14,7 +14,7 @@ struct MLSLocalSearchIndexTests {
     payload: MLSMessagePayload
   ) throws -> MessageRow {
     let data = try payload.toJSONData()
-    let json = String(decoding: data, as: UTF8.self)
+    let json = try #require(String(bytes: data, encoding: .utf8))
     return MessageRow(
       messageId: id,
       conversationId: conversationId,
@@ -32,32 +32,31 @@ struct MLSLocalSearchIndexTests {
   @Test("FTS5 search matches text, applies edits, excludes deletes, and filters by conversation")
   func searchEditsDeletesAndConversationFilter() async throws {
     let index = MLSLocalSearchIndex()
-    let rows = try [
-      makeRow(
-        id: "m1",
-        conversationId: "convo-1",
-        seq: 1,
-        payload: .text("Let us meet at the rooftop terrace tomorrow.")
-      ),
-      makeRow(
-        id: "m2",
-        conversationId: "convo-1",
-        seq: 2,
-        payload: .text("Original venue name was Harbor.")
-      ),
-      makeRow(
-        id: "m3",
-        conversationId: "convo-1",
-        seq: 3,
-        payload: .edit(targetMessageId: "m2", newText: "Updated venue name is Mercer Rooftop.")
-      ),
-      makeRow(
-        id: "m4",
-        conversationId: "convo-1",
-        seq: 4,
-        payload: .text("Temporary rooftop note to delete.")
-      )
-    ]
+    let firstRow = try makeRow(
+      id: "m1",
+      conversationId: "convo-1",
+      seq: 1,
+      payload: .text("Let us meet at the rooftop terrace tomorrow.")
+    )
+    let secondRow = try makeRow(
+      id: "m2",
+      conversationId: "convo-1",
+      seq: 2,
+      payload: .text("Original venue name was Harbor.")
+    )
+    let editRow = try makeRow(
+      id: "m3",
+      conversationId: "convo-1",
+      seq: 3,
+      payload: .edit(targetMessageId: "m2", newText: "Updated venue name is Mercer Rooftop.")
+    )
+    let deletedRow = try makeRow(
+      id: "m4",
+      conversationId: "convo-1",
+      seq: 4,
+      payload: .text("Temporary rooftop note to delete.")
+    )
+    let rows = [firstRow, secondRow, editRow, deletedRow]
     let otherRow = try makeRow(
       id: "m5",
       conversationId: "convo-2",
@@ -79,9 +78,7 @@ struct MLSLocalSearchIndexTests {
     #expect(globalMatches.count == 3)
   }
 
-  @Test("Embed listing returns image, gif, audio, link, and post items with pagination")
-  func listMediaMessagesAndCategories() async throws {
-    let index = MLSLocalSearchIndex()
+  private func makeSampleEmbedRows() throws -> [MessageRow] {
     let imageEmbed = MLSEmbedData.image(
       MLSImageEmbed(
         blobId: "blob-img",
@@ -113,12 +110,16 @@ struct MLSLocalSearchIndexTests {
       )
     )
 
-    let rows = try [
-      makeRow(id: "e1", seq: 10, payload: .text("Photo", embed: imageEmbed)),
-      makeRow(id: "e2", seq: 20, payload: .text("Spec link", embed: linkEmbed)),
-      makeRow(id: "e3", seq: 30, payload: .text("Post", embed: postEmbed))
-    ]
-    try await index.replaceConversation(conversationId: "convo-1", rows: rows)
+    let imageRow = try makeRow(id: "e1", seq: 10, payload: .text("Photo", embed: imageEmbed))
+    let linkRow = try makeRow(id: "e2", seq: 20, payload: .text("Spec link", embed: linkEmbed))
+    let postRow = try makeRow(id: "e3", seq: 30, payload: .text("Post", embed: postEmbed))
+    return [imageRow, linkRow, postRow]
+  }
+
+  @Test("Embed listing returns image, gif, audio, link, and post items with pagination")
+  func listMediaMessagesAndCategories() async throws {
+    let index = MLSLocalSearchIndex()
+    try await index.replaceConversation(conversationId: "convo-1", rows: makeSampleEmbedRows())
 
     let media = try await index.listMediaMessages(
       conversationId: "convo-1",
@@ -164,12 +165,12 @@ struct MLSLocalSearchIndexTests {
   func tenThousandMessageSearchLatency() async throws {
     let index = MLSLocalSearchIndex()
     var rows: [MessageRow] = []
-    rows.reserveCapacity(10_000)
-    for seq in Int64(1)...Int64(10_000) {
-      let text = seq == 4_242
+    rows.reserveCapacity(10000)
+    for seq in Int64(1) ... Int64(10000) {
+      let text = seq == 4242
         ? "Confirmed rooftop venue on Mercer Street for Friday."
         : "Routine encrypted sync message number \(seq) in group thread."
-      rows.append(try makeRow(id: "m-\(seq)", seq: seq, payload: .text(text)))
+      try rows.append(makeRow(id: "m-\(seq)", seq: seq, payload: .text(text)))
     }
     try await index.replaceConversation(conversationId: "convo-1", rows: rows)
 

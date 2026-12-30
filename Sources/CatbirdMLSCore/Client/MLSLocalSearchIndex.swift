@@ -11,11 +11,11 @@ public enum MLSLocalSearchIndexError: Error, LocalizedError, Equatable, Sendable
   public var errorDescription: String? {
     switch self {
     case let .openFailed(code):
-      return "Unable to open local MLS search index (SQLite code \(code))."
+      "Unable to open local MLS search index (SQLite code \(code))."
     case let .schemaFailed(message):
-      return "Unable to initialize local MLS search schema: \(message)"
+      "Unable to initialize local MLS search schema: \(message)"
     case let .statementFailed(message):
-      return "Local MLS search query failed: \(message)"
+      "Local MLS search query failed: \(message)"
     }
   }
 }
@@ -32,14 +32,14 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
     label: "blue.catbird.mls.localSearchIndex",
     qos: .userInitiated
   )
-  var db: OpaquePointer?
+  var databaseHandle: OpaquePointer?
   var conversationWatermarks: [String: Int64] = [:]
   var lastSyncedChangeRevision: UInt64 = 0
 
   public init() {}
 
   deinit {
-    if let handle = db {
+    if let handle = databaseHandle {
       sqlite3_close(handle)
     }
   }
@@ -80,7 +80,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   /// Atomically removes a deleted or unsent message from both the FTS5 and embed tables.
   public func removeMessage(conversationId: String, messageId: String) async throws {
     try await performOffMain {
-      guard let handle = self.db else { return }
+      guard let handle = self.databaseHandle else { return }
       try self.withTransaction(handle) {
         try self.deleteSingleMessage(handle, conversationId: conversationId, messageId: messageId)
       }
@@ -90,7 +90,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   /// Purges all indexed messages and embeds for a conversation (e.g. after leaving or closing).
   public func purgeConversation(conversationId: String) async {
     await performOffMainNoThrow {
-      guard let handle = self.db else { return }
+      guard let handle = self.databaseHandle else { return }
       try? self.withTransaction(handle) {
         try self.deleteConversationRows(handle, conversationId: conversationId)
       }
@@ -101,7 +101,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   /// Purges any previously indexed conversations that are no longer active.
   public func retainOnlyConversations(_ activeIds: Set<String>) async {
     await performOffMainNoThrow {
-      guard let handle = self.db else { return }
+      guard let handle = self.databaseHandle else { return }
       let staleIds = Set(self.conversationWatermarks.keys).subtracting(activeIds)
       guard !staleIds.isEmpty else { return }
       try? self.withTransaction(handle) {
@@ -116,9 +116,9 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   /// Completely destroys all in-memory FTS5 and embed state (e.g. on sign-out or device retirement).
   public func purgeAll() async {
     await performOffMainNoThrow {
-      if let handle = self.db {
+      if let handle = self.databaseHandle {
         sqlite3_close(handle)
-        self.db = nil
+        self.databaseHandle = nil
       }
       self.conversationWatermarks.removeAll()
       self.lastSyncedChangeRevision = 0
@@ -128,7 +128,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   /// Returns whether a conversation needs hydration for the given coordinator `changeRevision`.
   public func needsSync(conversationId: String?, changeRevision: UInt64) async -> Bool {
     await performOffMainNoThrow {
-      guard self.db != nil else { return true }
+      guard self.databaseHandle != nil else { return true }
       if let conversationId {
         if self.conversationWatermarks[conversationId] == nil {
           return true
@@ -147,11 +147,10 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
     limit: Int = 50
   ) async throws -> [MLSMessageSearchResult] {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, limit > 0 else { return [] }
-    guard let ftsQuery = Self.buildFTSMatchQuery(from: trimmed) else { return [] }
+    guard !trimmed.isEmpty, limit > 0, let ftsQuery = Self.buildFTSMatchQuery(from: trimmed) else { return [] }
 
     return try await performOffMain {
-      guard let handle = self.db else { return [] }
+      guard let handle = self.databaseHandle else { return [] }
       return try self.executeSearch(
         handle,
         ftsQuery: ftsQuery,
@@ -171,7 +170,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   ) async throws -> [MLSMediaMessageItem] {
     guard !kinds.isEmpty, limit > 0 else { return [] }
     return try await performOffMain {
-      guard let handle = self.db else { return [] }
+      guard let handle = self.databaseHandle else { return [] }
       return try self.executeListMedia(
         handle,
         conversationId: conversationId,
@@ -218,7 +217,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
       ) ?? collapsed.endIndex
       let prefix = start > collapsed.startIndex ? "…" : ""
       let suffix = end < collapsed.endIndex ? "…" : ""
-      return "\(prefix)\(collapsed[start..<end])\(suffix)"
+      return "\(prefix)\(collapsed[start ..< end])\(suffix)"
     }
     let end = collapsed.index(collapsed.startIndex, offsetBy: maxLength)
     return "\(collapsed[..<end])…"
@@ -230,7 +229,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
     try await withCheckedThrowingContinuation { continuation in
       self.queue.async {
         do {
-          continuation.resume(returning: try work())
+          try continuation.resume(returning: work())
         } catch {
           continuation.resume(throwing: error)
         }
