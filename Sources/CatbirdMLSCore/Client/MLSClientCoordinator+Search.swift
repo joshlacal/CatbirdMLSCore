@@ -27,8 +27,20 @@ final class MLSLocalSearchIndexRegistry {
   }
 }
 
+/// Result of paginating through conversations with a timestamp-only cursor.
+struct MLSConversationIdCollection: Equatable, Sendable {
+  let conversationIds: [String]
+  let hasCompleteCoverage: Bool
+}
+
+private enum ConversationPaginationStep {
+  case advance(cursor: Int64?, limit: UInt32, completeCoverage: Bool)
+  case stop(completeCoverage: Bool)
+}
+
 public extension MLSClientCoordinator {
   private static let conversationHydrationPageSize: UInt32 = 200
+  internal nonisolated static let nativeConversationPageCap: UInt32 = 500
   private static let searchHydrationPageSize: UInt32 = 500
   private static let maxHydrationPagesPerConversation = 40
 
@@ -122,46 +134,104 @@ public extension MLSClientCoordinator {
       return
     }
 
-    let conversationIds = try await loadAllConversationIds()
+    let collection = try await loadAllConversationIds()
     try await localSearchIndex.synchronizeGlobal(
-      conversationIds: conversationIds,
-      changeRevision: revision
+      conversationIds: collection.conversationIds,
+      changeRevision: revision,
+      hasCompleteCoverage: collection.hasCompleteCoverage
     ) { id in
       try await self.loadAllLocalRows(for: id)
     }
   }
 
   /// Pages through all conversations using `beforeUpdatedMs` until the full account list is collected.
+  ///
+  /// Because the native SQLite query filters with strict `updated_at_ms < beforeUpdatedMs` and caps
+  /// each page at 500 rows, this collector steps inclusively via `oldestUpdatedAtMs + 1`, deduplicates
+  /// overlapping rows, escalates the page limit up to `nativeConversationPageCap` for timestamp ties,
+  /// and reports `hasCompleteCoverage = false` whenever a tie group saturates the native cap.
   internal nonisolated static func collectAllConversationIds(
     pageSize: UInt32,
     fetchPage: (_ beforeUpdatedMs: Int64?, _ limit: UInt32) async throws -> [ConversationRow]
-  ) async throws -> [String] {
+  ) async throws -> MLSConversationIdCollection {
+    let nativeCap = nativeConversationPageCap
+    let baseLimit = min(max(pageSize, 1), nativeCap)
     var orderedIds: [String] = []
     var seenIds: Set<String> = []
     var cursor: Int64?
+    var currentLimit = baseLimit
+    var hasCompleteCoverage = true
 
     while true {
       try Task.checkCancellation()
-      let page = try await fetchPage(cursor, pageSize)
+      let page = try await fetchPage(cursor, currentLimit)
       if page.isEmpty {
         break
       }
       for conversation in page where seenIds.insert(conversation.conversationId).inserted {
         orderedIds.append(conversation.conversationId)
       }
-      guard page.count >= Int(pageSize), let oldestUpdatedAtMs = page.map(\.updatedAtMs).min() else {
-        break
+      let step = nextConversationPaginationStep(
+        page: page,
+        cursor: cursor,
+        currentLimit: currentLimit,
+        baseLimit: baseLimit,
+        nativeCap: nativeCap
+      )
+      switch step {
+      case let .advance(nextCursor, nextLimit, completeCoverage):
+        hasCompleteCoverage = hasCompleteCoverage && completeCoverage
+        cursor = nextCursor
+        currentLimit = nextLimit
+      case let .stop(completeCoverage):
+        hasCompleteCoverage = hasCompleteCoverage && completeCoverage
+        return MLSConversationIdCollection(
+          conversationIds: orderedIds,
+          hasCompleteCoverage: hasCompleteCoverage
+        )
       }
-      if let previousCursor = cursor, oldestUpdatedAtMs >= previousCursor {
-        break
-      }
-      cursor = oldestUpdatedAtMs
     }
 
-    return orderedIds
+    return MLSConversationIdCollection(
+      conversationIds: orderedIds,
+      hasCompleteCoverage: hasCompleteCoverage
+    )
   }
 
-  private func loadAllConversationIds() async throws -> [String] {
+  private nonisolated static func nextConversationPaginationStep(
+    page: [ConversationRow],
+    cursor: Int64?,
+    currentLimit: UInt32,
+    baseLimit: UInt32,
+    nativeCap: UInt32
+  ) -> ConversationPaginationStep {
+    guard page.count >= Int(currentLimit),
+          let oldest = page.map(\.updatedAtMs).min(),
+          let newest = page.map(\.updatedAtMs).max()
+    else {
+      return .stop(completeCoverage: true)
+    }
+
+    let (inclusiveCursor, overflow) = oldest.addingReportingOverflow(1)
+    if newest > oldest, !overflow {
+      if let previousCursor = cursor, inclusiveCursor >= previousCursor {
+        return .stop(completeCoverage: false)
+      }
+      return .advance(cursor: inclusiveCursor, limit: baseLimit, completeCoverage: true)
+    }
+
+    if currentLimit < nativeCap {
+      let escalatedCursor: Int64? = overflow ? cursor : inclusiveCursor
+      return .advance(cursor: escalatedCursor, limit: nativeCap, completeCoverage: true)
+    }
+
+    if let previousCursor = cursor, oldest >= previousCursor {
+      return .stop(completeCoverage: false)
+    }
+    return .advance(cursor: oldest, limit: baseLimit, completeCoverage: false)
+  }
+
+  private func loadAllConversationIds() async throws -> MLSConversationIdCollection {
     try await Self.collectAllConversationIds(pageSize: Self.conversationHydrationPageSize) { beforeUpdatedMs, limit in
       try await self.listConversations(beforeUpdatedMs: beforeUpdatedMs, limit: limit)
     }

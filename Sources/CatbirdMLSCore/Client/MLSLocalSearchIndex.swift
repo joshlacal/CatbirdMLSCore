@@ -66,11 +66,14 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
     }
   }
 
-  /// Hydrates all provided conversations at `changeRevision`, prunes stale conversations,
-  /// and records global sync coverage only after the entire pass completes without cancellation.
+  /// Hydrates all provided conversations at `changeRevision`. When `hasCompleteCoverage` is `true`,
+  /// prunes stale conversations and records global sync coverage only after the entire pass completes
+  /// without cancellation. When `hasCompleteCoverage` is `false`, skips pruning and leaves global
+  /// coverage incomplete so uncollected conversations are never dropped.
   public func synchronizeGlobal(
     conversationIds: [String],
     changeRevision: UInt64,
+    hasCompleteCoverage: Bool = true,
     loadRows: (String) async throws -> [MessageRow]
   ) async throws {
     for conversationId in conversationIds {
@@ -87,6 +90,7 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
       )
     }
     try Task.checkCancellation()
+    guard hasCompleteCoverage else { return }
     await retainOnlyConversations(Set(conversationIds))
     await markGlobalSyncCompleted(changeRevision: changeRevision)
   }

@@ -144,35 +144,126 @@ struct MLSLocalSearchSyncTests {
     #expect(staleMatches.isEmpty)
   }
 
+  private func makeConversationRow(id: String, updatedAtMs: Int64) -> ConversationRow {
+    ConversationRow(
+      conversationId: id,
+      groupId: Data(id.utf8),
+      generation: 1,
+      epoch: 1,
+      lastSeq: 1,
+      sequencerDid: "did:plc:seq",
+      spaceUri: nil,
+      title: nil,
+      unreadCount: 0,
+      updatedAtMs: updatedAtMs
+    )
+  }
+
+  private func queryNativeConversationPage(
+    from rows: [ConversationRow],
+    beforeUpdatedMs: Int64?,
+    limit: UInt32
+  ) -> [ConversationRow] {
+    let effectiveLimit = Int(min(limit, MLSClientCoordinator.nativeConversationPageCap))
+    let sorted = rows.sorted { lhs, rhs in
+      if lhs.updatedAtMs != rhs.updatedAtMs {
+        return lhs.updatedAtMs > rhs.updatedAtMs
+      }
+      return lhs.conversationId < rhs.conversationId
+    }
+    let filtered = sorted.filter { row in
+      guard let beforeUpdatedMs else { return true }
+      return row.updatedAtMs < beforeUpdatedMs
+    }
+    return Array(filtered.prefix(effectiveLimit))
+  }
+
   @Test("Global hydration pages through all conversations before pruning")
   func collectAllConversationIdsPaginatesBeyondFirstPage() async throws {
     let allRows = (0 ..< 5).map { offset in
-      ConversationRow(
-        conversationId: "convo-\(offset)",
-        groupId: Data([UInt8(offset)]),
-        generation: 1,
-        epoch: 1,
-        lastSeq: 1,
-        sequencerDid: "did:plc:seq",
-        spaceUri: nil,
-        title: nil,
-        unreadCount: 0,
-        updatedAtMs: Int64(5000 - offset * 100)
-      )
+      makeConversationRow(id: "convo-\(offset)", updatedAtMs: Int64(5000 - offset * 100))
     }
 
     var fetchedCursors: [Int64?] = []
     let collected = try await MLSClientCoordinator.collectAllConversationIds(pageSize: 2) { beforeUpdatedMs, limit in
       fetchedCursors.append(beforeUpdatedMs)
-      let filtered = allRows.filter { row in
-        guard let beforeUpdatedMs else { return true }
-        return row.updatedAtMs < beforeUpdatedMs
-      }
-      return Array(filtered.prefix(Int(limit)))
+      return queryNativeConversationPage(from: allRows, beforeUpdatedMs: beforeUpdatedMs, limit: limit)
     }
 
-    #expect(collected == ["convo-0", "convo-1", "convo-2", "convo-3", "convo-4"])
-    #expect(fetchedCursors == [nil, 4900, 4700])
+    #expect(collected.conversationIds == ["convo-0", "convo-1", "convo-2", "convo-3", "convo-4"])
+    #expect(collected.hasCompleteCoverage == true)
+    #expect(fetchedCursors == [nil, 4901, 4801, 4701, 4601])
+  }
+
+  @Test("Page-boundary timestamp tie collects all 202 conversations and preserves search hit")
+  func pageBoundaryTimestampTiePreservesSearchHitAndGlobalCoverage() async throws {
+    let rows = (0 ..< 202).map { index -> ConversationRow in
+      let id = String(format: "c%03d", index)
+      let updatedAtMs: Int64 = index == 200 ? 4801 : Int64(5000 - index)
+      return makeConversationRow(id: id, updatedAtMs: updatedAtMs)
+    }
+
+    let collected = try await MLSClientCoordinator.collectAllConversationIds(pageSize: 200) { beforeUpdatedMs, limit in
+      queryNativeConversationPage(from: rows, beforeUpdatedMs: beforeUpdatedMs, limit: limit)
+    }
+
+    #expect(collected.hasCompleteCoverage == true)
+    #expect(collected.conversationIds.count == 202)
+    #expect(Set(collected.conversationIds).count == 202)
+    #expect(collected.conversationIds.contains("c200"))
+
+    let index = MLSLocalSearchIndex()
+    let hitRow = try makeRow(id: "m-200", conversationId: "c200", seq: 1, payload: .text("boundary-tie-needle"))
+    try await index.replaceConversation(conversationId: "c200", rows: [hitRow], changeRevision: 1)
+
+    try await index.synchronizeGlobal(
+      conversationIds: collected.conversationIds,
+      changeRevision: 2,
+      hasCompleteCoverage: collected.hasCompleteCoverage
+    ) { conversationId in
+      conversationId == "c200" ? [hitRow] : []
+    }
+
+    let matches = try await index.searchMessages(query: "boundary-tie-needle")
+    #expect(matches.count == 1)
+    #expect(matches.first?.conversationId == "c200")
+    #expect(await index.needsSync(conversationId: nil, changeRevision: 2) == false)
+  }
+
+  @Test("Tie group saturating native 500-row cap skips pruning and leaves global coverage incomplete")
+  func tieGroupSaturatingNativeCapAvoidsPruningAndIncompleteGlobalMark() async throws {
+    let cap = Int(MLSClientCoordinator.nativeConversationPageCap)
+    var rows: [ConversationRow] = [makeConversationRow(id: "c_newer", updatedAtMs: 5000)]
+    for index in 0 ..< (cap + 5) {
+      let id = String(format: "t%04d", index)
+      rows.append(makeConversationRow(id: id, updatedAtMs: 4801))
+    }
+    rows.append(makeConversationRow(id: "c_older", updatedAtMs: 4700))
+
+    let collected = try await MLSClientCoordinator.collectAllConversationIds(pageSize: 200) { beforeUpdatedMs, limit in
+      queryNativeConversationPage(from: rows, beforeUpdatedMs: beforeUpdatedMs, limit: limit)
+    }
+
+    #expect(collected.hasCompleteCoverage == false)
+    #expect(Set(collected.conversationIds).count == collected.conversationIds.count)
+    #expect(collected.conversationIds.contains("c_newer"))
+    #expect(collected.conversationIds.contains("c_older"))
+    #expect(!collected.conversationIds.contains("t0500"))
+
+    let index = MLSLocalSearchIndex()
+    let hiddenRow = try makeRow(id: "m-hidden", conversationId: "t0500", seq: 1, payload: .text("capped-tie-needle"))
+    try await index.replaceConversation(conversationId: "t0500", rows: [hiddenRow], changeRevision: 1)
+
+    try await index.synchronizeGlobal(
+      conversationIds: collected.conversationIds,
+      changeRevision: 2,
+      hasCompleteCoverage: collected.hasCompleteCoverage
+    ) { _ in [] }
+
+    let matches = try await index.searchMessages(query: "capped-tie-needle")
+    #expect(matches.count == 1)
+    #expect(matches.first?.conversationId == "t0500")
+    #expect(await index.needsSync(conversationId: nil, changeRevision: 2) == true)
   }
 
   @Test("Coordinator close and signOutAndWipe clear the account search index")
