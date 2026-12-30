@@ -34,7 +34,8 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   )
   var databaseHandle: OpaquePointer?
   var conversationWatermarks: [String: Int64] = [:]
-  var lastSyncedChangeRevision: UInt64 = 0
+  var conversationSyncedRevisions: [String: UInt64] = [:]
+  var globalSyncedRevision: UInt64?
 
   public init() {}
 
@@ -61,7 +62,39 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
         }
       }
       self.conversationWatermarks[conversationId] = orderedRows.last?.seq ?? 0
-      self.lastSyncedChangeRevision = max(self.lastSyncedChangeRevision, changeRevision)
+      self.conversationSyncedRevisions[conversationId] = changeRevision
+    }
+  }
+
+  /// Hydrates all provided conversations at `changeRevision`, prunes stale conversations,
+  /// and records global sync coverage only after the entire pass completes without cancellation.
+  public func synchronizeGlobal(
+    conversationIds: [String],
+    changeRevision: UInt64,
+    loadRows: (String) async throws -> [MessageRow]
+  ) async throws {
+    for conversationId in conversationIds {
+      try Task.checkCancellation()
+      guard await needsSync(conversationId: conversationId, changeRevision: changeRevision) else {
+        continue
+      }
+      let rows = try await loadRows(conversationId)
+      try Task.checkCancellation()
+      try await replaceConversation(
+        conversationId: conversationId,
+        rows: rows,
+        changeRevision: changeRevision
+      )
+    }
+    try Task.checkCancellation()
+    await retainOnlyConversations(Set(conversationIds))
+    await markGlobalSyncCompleted(changeRevision: changeRevision)
+  }
+
+  /// Records that a complete, uncancelled global hydration pass finished for `changeRevision`.
+  public func markGlobalSyncCompleted(changeRevision: UInt64) async {
+    await performOffMainNoThrow {
+      self.globalSyncedRevision = changeRevision
     }
   }
 
@@ -90,25 +123,33 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
   /// Purges all indexed messages and embeds for a conversation (e.g. after leaving or closing).
   public func purgeConversation(conversationId: String) async {
     await performOffMainNoThrow {
-      guard let handle = self.databaseHandle else { return }
-      try? self.withTransaction(handle) {
-        try self.deleteConversationRows(handle, conversationId: conversationId)
+      if let handle = self.databaseHandle {
+        try? self.withTransaction(handle) {
+          try self.deleteConversationRows(handle, conversationId: conversationId)
+        }
       }
       self.conversationWatermarks.removeValue(forKey: conversationId)
+      self.conversationSyncedRevisions.removeValue(forKey: conversationId)
+      self.globalSyncedRevision = nil
     }
   }
 
   /// Purges any previously indexed conversations that are no longer active.
   public func retainOnlyConversations(_ activeIds: Set<String>) async {
     await performOffMainNoThrow {
-      guard let handle = self.databaseHandle else { return }
-      let staleIds = Set(self.conversationWatermarks.keys).subtracting(activeIds)
+      let trackedIds = Set(self.conversationWatermarks.keys).union(self.conversationSyncedRevisions.keys)
+      let staleIds = trackedIds.subtracting(activeIds)
       guard !staleIds.isEmpty else { return }
-      try? self.withTransaction(handle) {
-        for staleId in staleIds {
-          try self.deleteConversationRows(handle, conversationId: staleId)
-          self.conversationWatermarks.removeValue(forKey: staleId)
+      if let handle = self.databaseHandle {
+        try? self.withTransaction(handle) {
+          for staleId in staleIds {
+            try self.deleteConversationRows(handle, conversationId: staleId)
+          }
         }
+      }
+      for staleId in staleIds {
+        self.conversationWatermarks.removeValue(forKey: staleId)
+        self.conversationSyncedRevisions.removeValue(forKey: staleId)
       }
     }
   }
@@ -121,22 +162,19 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
         self.databaseHandle = nil
       }
       self.conversationWatermarks.removeAll()
-      self.lastSyncedChangeRevision = 0
+      self.conversationSyncedRevisions.removeAll()
+      self.globalSyncedRevision = nil
     }
   }
 
-  /// Returns whether a conversation needs hydration for the given coordinator `changeRevision`.
+  /// Returns whether a conversation (or the full account when `conversationId` is `nil`)
+  /// needs hydration for the given coordinator `changeRevision`.
   public func needsSync(conversationId: String?, changeRevision: UInt64) async -> Bool {
     await performOffMainNoThrow {
-      guard self.databaseHandle != nil else { return true }
       if let conversationId {
-        if self.conversationWatermarks[conversationId] == nil {
-          return true
-        }
-      } else if self.conversationWatermarks.isEmpty {
-        return true
+        return self.conversationSyncedRevisions[conversationId] != changeRevision
       }
-      return self.lastSyncedChangeRevision != changeRevision
+      return self.globalSyncedRevision != changeRevision
     }
   }
 

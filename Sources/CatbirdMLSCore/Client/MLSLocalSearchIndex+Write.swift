@@ -85,7 +85,7 @@ extension MLSLocalSearchIndex {
 
   func applyRow(_ handle: OpaquePointer, row: MessageRow) throws {
     guard let data = row.plaintextJson.data(using: .utf8),
-          let payload = try? MLSMessagePayload.fromJSONData(data)
+          let payload = try? MLSMessagePayload.decodeFromJSON(data)
     else {
       return
     }

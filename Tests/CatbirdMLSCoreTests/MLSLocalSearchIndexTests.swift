@@ -13,7 +13,7 @@ struct MLSLocalSearchIndexTests {
     createdAtMs: Int64 = 1_700_000_000_000,
     payload: MLSMessagePayload
   ) throws -> MessageRow {
-    let data = try payload.toJSONData()
+    let data = try payload.encodeToJSON()
     let json = try #require(String(bytes: data, encoding: .utf8))
     return MessageRow(
       messageId: id,

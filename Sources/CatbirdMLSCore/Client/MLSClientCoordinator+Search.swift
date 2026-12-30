@@ -3,7 +3,7 @@ import Foundation
 
 /// Per-account in-memory FTS5 search index registry keyed by `accountDidHash`.
 @MainActor
-private final class MLSLocalSearchIndexRegistry {
+final class MLSLocalSearchIndexRegistry {
   static let shared = MLSLocalSearchIndexRegistry()
 
   private var indicesByAccountHash: [String: MLSLocalSearchIndex] = [:]
@@ -17,6 +17,10 @@ private final class MLSLocalSearchIndexRegistry {
     return created
   }
 
+  func hasIndex(for accountDidHash: String) -> Bool {
+    indicesByAccountHash[accountDidHash] != nil
+  }
+
   func purge(accountDidHash: String) async {
     guard let existing = indicesByAccountHash.removeValue(forKey: accountDidHash) else { return }
     await existing.purgeAll()
@@ -24,6 +28,7 @@ private final class MLSLocalSearchIndexRegistry {
 }
 
 public extension MLSClientCoordinator {
+  private static let conversationHydrationPageSize: UInt32 = 200
   private static let searchHydrationPageSize: UInt32 = 500
   private static let maxHydrationPagesPerConversation = 40
 
@@ -108,6 +113,7 @@ public extension MLSClientCoordinator {
 
     if let conversationId {
       let rows = try await loadAllLocalRows(for: conversationId)
+      try Task.checkCancellation()
       try await localSearchIndex.replaceConversation(
         conversationId: conversationId,
         rows: rows,
@@ -116,19 +122,48 @@ public extension MLSClientCoordinator {
       return
     }
 
-    let conversations = try await listConversations(limit: 200)
-    let activeIds = Set(conversations.map(\.conversationId))
-    await localSearchIndex.retainOnlyConversations(activeIds)
-    for conversation in conversations {
-      if Task.isCancelled {
-        return
+    let conversationIds = try await loadAllConversationIds()
+    try await localSearchIndex.synchronizeGlobal(
+      conversationIds: conversationIds,
+      changeRevision: revision
+    ) { id in
+      try await self.loadAllLocalRows(for: id)
+    }
+  }
+
+  /// Pages through all conversations using `beforeUpdatedMs` until the full account list is collected.
+  nonisolated static func collectAllConversationIds(
+    pageSize: UInt32 = conversationHydrationPageSize,
+    fetchPage: (_ beforeUpdatedMs: Int64?, _ limit: UInt32) async throws -> [ConversationRow]
+  ) async throws -> [String] {
+    var orderedIds: [String] = []
+    var seenIds: Set<String> = []
+    var cursor: Int64?
+
+    while true {
+      try Task.checkCancellation()
+      let page = try await fetchPage(cursor, pageSize)
+      if page.isEmpty {
+        break
       }
-      let rows = try await loadAllLocalRows(for: conversation.conversationId)
-      try await localSearchIndex.replaceConversation(
-        conversationId: conversation.conversationId,
-        rows: rows,
-        changeRevision: revision
-      )
+      for conversation in page where seenIds.insert(conversation.conversationId).inserted {
+        orderedIds.append(conversation.conversationId)
+      }
+      guard page.count >= Int(pageSize), let oldestUpdatedAtMs = page.map(\.updatedAtMs).min() else {
+        break
+      }
+      if let previousCursor = cursor, oldestUpdatedAtMs >= previousCursor {
+        break
+      }
+      cursor = oldestUpdatedAtMs
+    }
+
+    return orderedIds
+  }
+
+  private func loadAllConversationIds() async throws -> [String] {
+    try await Self.collectAllConversationIds(pageSize: Self.conversationHydrationPageSize) { beforeUpdatedMs, limit in
+      try await self.listConversations(beforeUpdatedMs: beforeUpdatedMs, limit: limit)
     }
   }
 

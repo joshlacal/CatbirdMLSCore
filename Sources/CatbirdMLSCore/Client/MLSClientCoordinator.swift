@@ -2380,6 +2380,7 @@ public final class MLSClientCoordinator {
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
+    await purgeLocalSearchIndex()
     let c = client
     try await runOffMain {
       try c.deleteAccountData()
@@ -2729,6 +2730,7 @@ public final class MLSClientCoordinator {
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
+    await purgeLocalSearchIndex()
     let c = client
     try await runOffMain {
       try c.signOutAndWipe()
@@ -2745,6 +2747,7 @@ public final class MLSClientCoordinator {
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
     darwinToken = nil
+    await purgeLocalSearchIndex()
     let c = client
     _ = try? await runOffMain {
       try c.prepareForBackground()
