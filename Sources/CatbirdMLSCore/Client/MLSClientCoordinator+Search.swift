@@ -133,7 +133,7 @@ public extension MLSClientCoordinator {
 
   /// Pages through all conversations using `beforeUpdatedMs` until the full account list is collected.
   internal nonisolated static func collectAllConversationIds(
-    pageSize: UInt32 = 200,
+    pageSize: UInt32,
     fetchPage: (_ beforeUpdatedMs: Int64?, _ limit: UInt32) async throws -> [ConversationRow]
   ) async throws -> [String] {
     var orderedIds: [String] = []
