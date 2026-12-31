@@ -32,7 +32,7 @@ pre-commit:
       fail_text: "Workflow security guardrail check failed. Run `python3 Scripts/check-workflow-guardrails.py` to inspect violations."
 
     branch-pins:
-      glob: "{**/Package.swift,**/Package.resolved,**/project.pbxproj}"
+      glob: "{Package.swift,Package.resolved,**/Package.swift,**/Package.resolved,**/project.pbxproj}"
       run: python3 Scripts/check-branch-pins.py
       fail_text: "Mutable SwiftPM branch pin detected. Pin dependencies by version tag or exact revision instead."
 
