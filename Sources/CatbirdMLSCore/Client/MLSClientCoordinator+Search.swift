@@ -159,7 +159,11 @@ public extension MLSClientCoordinator {
       return
     }
 
-    let collection = try await (loadConversationIds?() ?? loadAllConversationIds())
+    let collection: MLSConversationIdCollection = if let loadConversationIds {
+      try await loadConversationIds()
+    } else {
+      try await loadAllConversationIds()
+    }
     try Task.checkCancellation()
     guard !isHandleClosed else {
       await purgeLocalSearchIndex()
