@@ -151,6 +151,23 @@ class ArtifactGuards(unittest.TestCase):
         git_ok = [final, '', 'b' * 40, '', '']
         with patch.object(a.ffi, 'run', side_effect=git_ok):
             a.publication(root, self.expected, receipt, final, tag, open_prs)
+
+        exact_manifest = manifest
+        pins = []
+        for name in ('Petrel', 'PetrelCatbird'):
+            revision = self.expected['sources'][name]
+            exact_manifest = exact_manifest.replace(f'revision: "{revision}"', 'exact: "4.0.0"')
+            pins.append({
+                'identity': name.lower(),
+                'location': f'https://github.com/joshlacal/{name}.git',
+                'state': {'revision': revision, 'version': '4.0.0'},
+            })
+        (root / 'Package.swift').write_text(exact_manifest)
+        (root / 'Package.resolved').write_text(json.dumps({'pins': pins}))
+        with patch.object(a.ffi, 'run', side_effect=git_ok):
+            a.publication(root, self.expected, receipt, final, tag, open_prs)
+        (root / 'Package.swift').write_text(manifest)
+
         checksum.write_text('0' * 64 + '  CatbirdMLSFFI.xcframework.zip\n')
         with patch.object(a.ffi, 'run', side_effect=git_ok), self.assertRaisesRegex(ValueError, 'Final archive checksum file'):
             a.publication(root, self.expected, receipt, final, tag, open_prs)

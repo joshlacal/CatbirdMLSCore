@@ -144,12 +144,10 @@ jobs:
           if-no-files-found: error
   public-package:
     needs: verify-release
-    runs-on: xcode-27
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,14 +156,14 @@ jobs:
       - name: Show toolchain
         run: |
           set -euo pipefail
-          test -d "$DEVELOPER_DIR"
-          xcodebuild -version
-          xcrun swift --version
+          swift --version
+          jq --version
       - name: Evaluate the final Swift package as an external consumer
         env:
           CATBIRD_MLS_LOCAL_INTEGRATION: "0"
           EXPECTED_ARCHIVE_SHA256: ${{ inputs.expected_archive_sha256 }}
         run: |
+          set -euo pipefail
           swift package dump-package > "$RUNNER_TEMP/package.json"
           jq -e --arg checksum "$EXPECTED_ARCHIVE_SHA256" '
             [.targets[] | select(.name == "CatbirdMLSFFI" and .type == "binary")]

@@ -2,16 +2,15 @@ name: CI
 
 # Pull-request checks for CatbirdMLSCore, split so the macOS runner (scarce,
 # shared queue) does only what needs Xcode:
+#   changes (ubuntu): detects non-doc file changes (excluding docs/** and **/*.md).
 #   python-scripts (ubuntu): all Python tooling tests (including Package.swift
 #     evaluation) and a check that every workflow action is pinned to a commit SHA.
 #   lint (ubuntu): SwiftLint, SwiftFormat, and their baseline ratchets.
 #   swift (xcode-27): Swift tests against the published FFI release.
+#   ci-gate (ubuntu): always-run aggregator check required by the main branch ruleset.
 
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
   push:
     branches: [main]
     paths-ignore:
@@ -27,8 +26,30 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect non-doc changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 Scripts/detect-ci-changes.py
+
   python-scripts:
     name: Python scripts
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -71,6 +92,8 @@ jobs:
 
   lint:
     name: Lint
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -112,6 +135,8 @@ jobs:
 
   swift:
     name: Swift tests and lint
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -149,3 +174,78 @@ jobs:
           name: swift-test-log
           path: ${{ runner.temp }}/swift-test.log
           if-no-files-found: ignore
+
+  ci-gate:
+    name: CI Gate
+    needs: [changes, python-scripts, lint, swift]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate required CI job outcomes
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_CODE: ${{ needs.changes.outputs.code }}
+          PYTHON_SCRIPTS_RESULT: ${{ needs.python-scripts.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          SWIFT_RESULT: ${{ needs.swift.result }}
+        run: |
+          set -euo pipefail
+          changes_result="${CHANGES_RESULT:-}"
+          changes_code="${CHANGES_CODE:-}"
+          python_scripts_result="${PYTHON_SCRIPTS_RESULT:-}"
+          lint_result="${LINT_RESULT:-}"
+          swift_result="${SWIFT_RESULT:-}"
+
+          echo "changes=${changes_result}"
+          echo "changes.code=${changes_code}"
+          echo "python-scripts=${python_scripts_result}"
+          echo "lint=${lint_result}"
+          echo "swift=${swift_result}"
+
+          failed=0
+          if [[ "$changes_result" != "success" ]]; then
+            echo "::error::Job 'changes' did not succeed (result=${changes_result})." >&2
+            failed=1
+          fi
+
+          case "$changes_code" in
+            true|false)
+              ;;
+            "")
+              echo "::error::Job 'changes' did not emit required output 'code'." >&2
+              failed=1
+              ;;
+            *)
+              echo "::error::Job 'changes' emitted invalid output 'code=${changes_code}' (expected 'true' or 'false')." >&2
+              failed=1
+              ;;
+          esac
+
+          for pair in \
+            "python-scripts:${python_scripts_result}" \
+            "lint:${lint_result}" \
+            "swift:${swift_result}"; do
+            job="${pair%%:*}"
+            result="${pair#*:}"
+            if [[ "$changes_code" == "false" ]]; then
+              case "$result" in
+                skipped|success)
+                  ;;
+                *)
+                  echo "::error::Job '${job}' failed docs-only gate check (result=${result})." >&2
+                  failed=1
+                  ;;
+              esac
+            else
+              if [[ "$result" != "success" ]]; then
+                echo "::error::Job '${job}' must succeed for code changes (result=${result})." >&2
+                failed=1
+              fi
+            fi
+          done
+
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "CI Gate passed."

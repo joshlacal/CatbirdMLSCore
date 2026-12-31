@@ -12,8 +12,9 @@ public enum NetGuardOversizeBehavior: Equatable, Sendable {
 public enum NetGuardRedirectPolicy: Sendable {
   /// Refuse all redirects and return the `3xx` `HTTPURLResponse` to the caller.
   case stopAndReturnResponse
-  /// Follow up to `maxRedirects` hops, validating each hop asynchronously and stripping
-  /// `Authorization` and `Cookie` headers before following.
+  /// Follow up to `maxRedirects` hops, validating each hop asynchronously (including per-hop
+  /// host/peer guards for non-exempt targets) and stripping `Authorization`, `Cookie`, `DPoP`,
+  /// and `Proxy-Authorization` headers before following.
   case follow(maxRedirects: Int, validateHop: @Sendable (URL) async throws -> URL)
 }
 

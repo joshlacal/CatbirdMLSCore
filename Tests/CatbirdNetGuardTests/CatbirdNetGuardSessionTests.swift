@@ -213,10 +213,20 @@ struct CatbirdNetGuardSessionTests {
     }
   }
 
-  private func makeSession(peer: String) -> NetGuardBoundedSession {
-    let guards = NetGuardSessionGuards(
+  func makeSession(peer: String) -> NetGuardBoundedSession {
+    makeSession(
       resolver: .sync { _ in [.v4(NetGuardIPv4Address(bytes: [93, 184, 216, 34]))] },
-      peerObserver: { _ in [NetGuardPeerObservation(isProxyConnection: false, remoteAddress: peer)] },
+      peerObserver: { _ in [NetGuardPeerObservation(isProxyConnection: false, remoteAddress: peer)] }
+    )
+  }
+
+  func makeSession(
+    resolver: NetGuardSessionGuards.ResolverKind = .sync { _ in [.v4(NetGuardIPv4Address(bytes: [93, 184, 216, 34]))] },
+    peerObserver: @escaping NetGuardPeerObserver
+  ) -> NetGuardBoundedSession {
+    let guards = NetGuardSessionGuards(
+      resolver: resolver,
+      peerObserver: peerObserver,
       metricsTimeout: 0.5
     )
     return NetGuardBoundedSession(protocolClasses: [NetGuardStubProtocol.self], guards: guards)
@@ -271,7 +281,7 @@ private actor ChunkSignal {
   }
 }
 
-private final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
+final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
   enum Route: Sendable {
     case body(mime: String, chunks: [Data])
     case redirect(destination: String)

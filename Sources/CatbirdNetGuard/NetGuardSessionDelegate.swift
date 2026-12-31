@@ -49,127 +49,11 @@ enum NetGuardCompletionTarget {
   }
 }
 
-struct NetGuardTaskState {
-  let policy: NetGuardHTTPRequestPolicy
-  let checksPeer: Bool
-  let target: NetGuardCompletionTarget
-  var redirects = 0
-  var failure: NetGuardHTTPFetchError?
-  var response: URLResponse?
-  var mimeType: String
-  var buffer = Data()
-  var truncated = false
-  var stoppedAtCap = false
-  var cancelledByCaller = false
-  var completed = false
-  var completionError: (any Error)?
-  var peers: [NetGuardPeerObservation]?
-
-  init(policy: NetGuardHTTPRequestPolicy, checksPeer: Bool, target: NetGuardCompletionTarget) {
-    self.policy = policy
-    self.checksPeer = checksPeer
-    self.target = target
-    mimeType = policy.assumedMIMEType
-  }
-
-  mutating func recordResponse(_ incoming: URLResponse) -> Bool {
-    response = incoming
-    if let verdict = validateResponse(incoming) {
-      if failure == nil {
-        failure = verdict
-      }
-      return true
-    }
-    if incoming.expectedContentLength > 0 {
-      buffer.reserveCapacity(min(Int(incoming.expectedContentLength), min(policy.maximumBytes, 4 * 1_048_576)))
-    }
-    return false
-  }
-
-  mutating func appendChunk(_ chunk: Data) -> Bool {
-    guard failure == nil, !stoppedAtCap else {
-      return true
-    }
-    let room = policy.maximumBytes - buffer.count
-    if chunk.count <= room {
-      buffer.append(chunk)
-      return false
-    }
-    switch policy.oversizeBehavior {
-    case .fail:
-      failure = .tooLarge(limit: policy.maximumBytes)
-    case .truncate:
-      buffer.append(chunk.prefix(max(room, 0)))
-      truncated = true
-      stoppedAtCap = true
-    }
-    return true
-  }
-
-  mutating func markCompleted(error: (any Error)?) -> Bool {
-    completed = true
-    if let error, !stoppedAtCap {
-      completionError = error
-      let shouldTruncate = !cancelledByCaller && policy.oversizeBehavior == .truncate && !buffer.isEmpty && failure == nil
-      if shouldTruncate {
-        truncated = true
-      }
-    }
-    return checksPeer && peers == nil
-  }
-
-  func buildOutcome(task: URLSessionTask) -> Result<NetGuardHTTPResponse, any Error> {
-    if cancelledByCaller {
-      return .failure(CancellationError())
-    }
-    if let failure {
-      return .failure(failure)
-    }
-    if let error = completionError, !truncated {
-      return .failure(NetGuardHTTPFetchError.underlying(error))
-    }
-    if checksPeer, !NetGuardPeerObservation.allPublic(peers ?? []) {
-      return .failure(NetGuardHTTPFetchError.blockedHost(task.originalRequest?.url?.host ?? ""))
-    }
-    guard let http = (response ?? task.response) as? HTTPURLResponse else {
-      return .failure(NetGuardHTTPFetchError.nonHTTPResponse)
-    }
-    guard let finalURL = http.url ?? task.originalRequest?.url else {
-      return .failure(NetGuardHTTPFetchError.invalidURL)
-    }
-    return .success(NetGuardHTTPResponse(
-      data: buffer,
-      response: http,
-      finalURL: finalURL,
-      mimeType: mimeType,
-      wasTruncated: truncated
-    ))
-  }
-
-  private mutating func validateResponse(_ incoming: URLResponse) -> NetGuardHTTPFetchError? {
-    guard let http = incoming as? HTTPURLResponse else {
-      return .nonHTTPResponse
-    }
-    if policy.requireSuccessStatus, !(200 ... 299).contains(http.statusCode) {
-      return .httpStatus(http.statusCode)
-    }
-    let detectedType = (http.mimeType ?? policy.assumedMIMEType).lowercased()
-    mimeType = detectedType
-    guard policy.accepts(mimeType: detectedType) else {
-      return .unsupportedContent(detectedType)
-    }
-    if policy.oversizeBehavior == .fail, http.expectedContentLength > Int64(policy.maximumBytes) {
-      return .tooLarge(limit: policy.maximumBytes)
-    }
-    return nil
-  }
-}
-
 final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let trustDelegate: (any URLSessionDelegate)?
-  private let guards: NetGuardSessionGuards?
-  private let lock = NSLock()
-  private var tasks: [Int: NetGuardTaskState] = [:]
+  let guards: NetGuardSessionGuards?
+  let lock = NSLock()
+  var tasks: [Int: NetGuardTaskState] = [:]
   private let metricsFallbackQueue = DispatchQueue(label: "blue.catbird.netguard.bounded-url-session.metrics")
 
   init(trustDelegate: (any URLSessionDelegate)?, guards: NetGuardSessionGuards?) {
@@ -220,21 +104,25 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
     let taskID = task.taskIdentifier
-    let decision = lock.withLock { () -> (NetGuardRedirectPolicy, Int)? in
+    let context = lock.withLock { () -> RedirectContext? in
       guard var state = tasks[taskID] else {
         return nil
       }
       state.response = response
       state.redirects += 1
-      let result = (state.policy.redirectPolicy, state.redirects)
+      let result = RedirectContext(
+        policy: state.policy,
+        count: state.redirects,
+        registeredAt: state.registeredAt
+      )
       tasks[taskID] = state
       return result
     }
-    guard let (redirectPolicy, count) = decision else {
+    guard let context else {
       completionHandler(nil)
       return
     }
-    handleRedirect(policy: redirectPolicy, count: count, request: request, task: task, completionHandler: completionHandler)
+    handleRedirect(context: context, request: request, task: task, completionHandler: completionHandler)
   }
 
   func urlSession(
@@ -320,17 +208,16 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
   }
 
   private func handleRedirect(
-    policy: NetGuardRedirectPolicy,
-    count: Int,
+    context: RedirectContext,
     request: URLRequest,
     task: URLSessionTask,
     completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
-    switch policy {
+    switch context.policy.redirectPolicy {
     case .stopAndReturnResponse:
       completionHandler(nil)
     case let .follow(maxRedirects, validateHop):
-      guard count <= maxRedirects else {
+      guard context.count <= maxRedirects else {
         completionHandler(nil)
         failTask(task, with: .tooManyRedirects)
         return
@@ -342,16 +229,20 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
       }
       Task {
         do {
-          let validatedURL = try await validateHop(url)
-          var next = request
-          next.url = validatedURL
-          next.httpShouldHandleCookies = false
-          next.setValue(nil, forHTTPHeaderField: "Authorization")
-          next.setValue(nil, forHTTPHeaderField: "Cookie")
+          let next = try await self.prepareRedirectRequest(
+            url: url,
+            context: context,
+            request: request,
+            taskID: task.taskIdentifier,
+            validateHop: validateHop
+          )
           completionHandler(next)
         } catch let error as NetGuardHTTPFetchError {
           completionHandler(nil)
           self.failTask(task, with: error)
+        } catch let error as NetGuardError {
+          completionHandler(nil)
+          self.failTask(task, with: Self.mapGuardError(error))
         } catch {
           completionHandler(nil)
           self.failTask(task, with: .underlying(error))
