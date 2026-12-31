@@ -269,62 +269,16 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
     XCTAssertLessThan(results.count, keys.count)
   }
 
-  func testArchiveRestoreEnforcesWorkerCapAndRunsOffMainActor() async {
-    XCTAssertGreaterThan(MLSClientCoordinator.defaultArchiveRestoreConcurrency, 1)
-    XCTAssertLessThan(
-      MLSClientCoordinator.defaultArchiveRestoreConcurrency,
-      MLSClientCoordinator.defaultBatchReadConcurrency
-    )
-
-    let activeIds = (0 ..< 16).map { "convo-\($0)" } + ["convo-0", "convo-1"]
-    let archivedThreads = ArchivedThreadList(
-      threads: (12 ..< 24).map {
-        ArchivedThreadSummary(conversationId: "convo-\($0)", senderHistory: false, ownerArchive: true)
-      },
-      incompleteSequencerDids: ["did:web:seq.example"]
-    )
-    let tracker = ConcurrencyTracker()
-    let cap = MLSClientCoordinator.defaultArchiveRestoreConcurrency
-
-    let report = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
-      activeConversationIds: activeIds,
-      archivedThreads: archivedThreads,
-      maxConcurrent: cap
-    ) { cid in
-      tracker.enter(isMainThread: Self.isCurrentlyOnMainThread())
-      defer { tracker.exit() }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-      if cid == "convo-5" || cid == "convo-19" {
-        throw StubArchiveRestoreError.failed("unavailable-\(cid)")
-      }
-      return cid == "convo-0" ? 0 : 2
-    }
-
-    let stats = tracker.snapshot()
-    XCTAssertEqual(stats.startedCount, 24)
-    XCTAssertGreaterThan(stats.maxActive, 1)
-    XCTAssertLessThanOrEqual(stats.maxActive, cap)
-    XCTAssertEqual(stats.ranOffMainThreadCount, 24)
-    XCTAssertEqual(report.restoredConversations, 21)
-    XCTAssertEqual(report.restoredMessages, 42)
-    XCTAssertEqual(
-      report.failedConversations,
-      ["convo-5": "unavailable-convo-5", "convo-19": "unavailable-convo-19"]
-    )
-    XCTAssertEqual(report.incompleteSequencerDids, ["did:web:seq.example"])
-  }
-
-  func testArchiveRestoreRespectsTaskCancellationAndProtectsPartialWork() async {
-    let activeIds = (0 ..< 40).map { "convo-\($0)" }
+  func testArchiveRestoreThrowsCancellationErrorAfterProtectingPartialWork() async throws {
+    let activeIds = (0 ..< 10).map { "convo-\($0)" }
     let tracker = ConcurrencyTracker()
     let protection = ProtectionPassTracker()
 
-    let task = Task {
+    let task = Task<RestoreAllHistoryReport, Error> {
       let archived = ArchivedThreadList(threads: [], incompleteSequencerDids: [])
-      return await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+      return try await MLSClientCoordinator.aggregateArchivedHistoryRestore(
         activeConversationIds: activeIds,
         archivedThreads: archived,
-        maxConcurrent: 4,
         onCompletedWithRestoredMessages: {
           protection.record(activeWorkers: tracker.activeCount())
         },
@@ -334,27 +288,34 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
           if cid == "convo-0" {
             return 2
           }
-          try await Task.sleep(nanoseconds: 30_000_000)
+          try await Task.sleep(nanoseconds: 500_000_000)
           try Task.checkCancellation()
           return 1
         }
       )
     }
 
-    try? await Task.sleep(nanoseconds: 15_000_000)
+    while tracker.snapshot().startedCount < 2 {
+      await Task.yield()
+    }
     task.cancel()
-    let report = await task.value
+
+    do {
+      _ = try await task.value
+      XCTFail("Expected CancellationError when archive restore task is cancelled")
+    } catch is CancellationError {
+      // Expected
+    }
 
     let stats = tracker.snapshot()
     let protectionStats = protection.snapshot()
-    XCTAssertLessThan(stats.startedCount, activeIds.count)
-    XCTAssertGreaterThanOrEqual(report.restoredMessages, 2)
-    XCTAssertTrue(report.failedConversations.isEmpty)
+    XCTAssertEqual(stats.startedCount, 2)
+    XCTAssertEqual(stats.maxActive, 1)
     XCTAssertEqual(protectionStats.passCount, 1)
     XCTAssertEqual(protectionStats.activeAtPass, [0])
   }
 
-  func testArchiveRestoreRunsSingleProtectionPassOnlyWhenMessagesRestored() async {
+  func testArchiveRestoreRunsSingleProtectionPassOnlyWhenMessagesRestored() async throws {
     let tracker = ConcurrencyTracker()
     let restoredProtection = ProtectionPassTracker()
     let archived = ArchivedThreadList(
@@ -364,17 +325,15 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
       incompleteSequencerDids: []
     )
 
-    let report = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+    let report = try await MLSClientCoordinator.aggregateArchivedHistoryRestore(
       activeConversationIds: ["convo-0", "convo-1"],
       archivedThreads: archived,
-      maxConcurrent: 4,
       onCompletedWithRestoredMessages: {
         restoredProtection.record(activeWorkers: tracker.activeCount())
       },
       restoreConversation: { cid in
         tracker.enter(isMainThread: Self.isCurrentlyOnMainThread())
         defer { tracker.exit() }
-        try? await Task.sleep(nanoseconds: 5_000_000)
         switch cid {
         case "convo-0": return 3
         case "convo-1": return 0
@@ -384,6 +343,7 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
       }
     )
 
+    XCTAssertEqual(tracker.snapshot().maxActive, 1)
     XCTAssertEqual(report.restoredConversations, 2)
     XCTAssertEqual(report.restoredMessages, 7)
     XCTAssertEqual(report.failedConversations, ["convo-3": "missing"])
@@ -392,12 +352,11 @@ final class MLSConversationMemberCacheAndBatchTests: XCTestCase {
     XCTAssertEqual(restoredProtectionStats.activeAtPass, [0])
   }
 
-  func testArchiveRestoreSkipsProtectionPassWhenNoMessagesRestored() async {
+  func testArchiveRestoreSkipsProtectionPassWhenNoMessagesRestored() async throws {
     let emptyProtection = ProtectionPassTracker()
-    let emptyReport = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+    let emptyReport = try await MLSClientCoordinator.aggregateArchivedHistoryRestore(
       activeConversationIds: ["convo-zero", "convo-err"],
       archivedThreads: ArchivedThreadList(threads: [], incompleteSequencerDids: []),
-      maxConcurrent: 4,
       onCompletedWithRestoredMessages: {
         emptyProtection.record(activeWorkers: 0)
       },

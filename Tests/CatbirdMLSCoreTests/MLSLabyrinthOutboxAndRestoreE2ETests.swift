@@ -10,35 +10,6 @@ import XCTest
 /// (`LabyrinthSession`) through `PetrelPlatformTransport`, against `NativeArchiveMockNetwork`.
 /// Live sends carry DS-signed `I13` receipts, so every id is canonical: bare `did:plc`
 /// accounts, UUIDv4 devices, conversations, and messages.
-private final class ArchiveRestoreCallRecorder: @unchecked Sendable {
-  private let lock = NSLock()
-  private var visited: [String] = []
-  private var currentActive = 0
-  private var maxActive = 0
-
-  func enter(_ cid: String) {
-    lock.lock()
-    visited.append(cid)
-    currentActive += 1
-    if currentActive > maxActive {
-      maxActive = currentActive
-    }
-    lock.unlock()
-  }
-
-  func exit() {
-    lock.lock()
-    currentActive -= 1
-    lock.unlock()
-  }
-
-  func snapshot() -> (visited: [String], maxActive: Int) {
-    lock.lock()
-    defer { lock.unlock() }
-    return (visited, maxActive)
-  }
-}
-
 private final class R4CreationLossTransport: @unchecked Sendable {
   private let lock = NSLock()
   private var loseNextCreate = true
@@ -1304,36 +1275,24 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
   }
 
   func testRestoreAllArchivedHistoryUnionsActiveAndArchivedThreadsAndAggregatesPartialErrors() async throws {
-    // Part A: Deterministic union, partial error aggregation, and incompleteSequencerDids forwarding
-    // under both explicit serial (maxConcurrent: 1) and bounded concurrent (maxConcurrent > 1) execution.
-    enum StubRestoreError: Error, CustomStringConvertible, Sendable {
+    // Part A: Deterministic union, partial error aggregation, and incompleteSequencerDids forwarding.
+    enum StubRestoreError: Error, CustomStringConvertible {
       case blocked
       var description: String { "blocked-thread" }
     }
-    let activeIds = ["c-active-1", "c-shared", "c-active-1"]
-    let stubArchivedThreads = ArchivedThreadList(
-      threads: [
-        ArchivedThreadSummary(conversationId: "c-shared", senderHistory: true, ownerArchive: true),
-        ArchivedThreadSummary(conversationId: "c-archived-ok", senderHistory: false, ownerArchive: true),
-        ArchivedThreadSummary(conversationId: "c-archived-fail", senderHistory: false, ownerArchive: true)
-      ],
-      incompleteSequencerDids: ["did:web:unreachable.example"]
-    )
-    let expectedReport = RestoreAllHistoryReport(
-      restoredConversations: 2,
-      restoredMessages: 5,
-      failedConversations: ["c-archived-fail": "blocked-thread"],
-      incompleteSequencerDids: ["did:web:unreachable.example"]
-    )
-
-    let serialRecorder = ArchiveRestoreCallRecorder()
-    let serialAggregated = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
-      activeConversationIds: activeIds,
-      archivedThreads: stubArchivedThreads,
-      maxConcurrent: 1
+    var visitedOrder: [String] = []
+    let aggregated = try await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+      activeConversationIds: ["c-active-1", "c-shared", "c-active-1"],
+      archivedThreads: ArchivedThreadList(
+        threads: [
+          ArchivedThreadSummary(conversationId: "c-shared", senderHistory: true, ownerArchive: true),
+          ArchivedThreadSummary(conversationId: "c-archived-ok", senderHistory: false, ownerArchive: true),
+          ArchivedThreadSummary(conversationId: "c-archived-fail", senderHistory: false, ownerArchive: true),
+        ],
+        incompleteSequencerDids: ["did:web:unreachable.example"]
+      )
     ) { cid in
-      serialRecorder.enter(cid)
-      defer { serialRecorder.exit() }
+      visitedOrder.append(cid)
       switch cid {
       case "c-active-1": return 0
       case "c-shared": return 2
@@ -1342,37 +1301,16 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       default: return 0
       }
     }
-    let serialSnapshot = serialRecorder.snapshot()
-    XCTAssertEqual(serialSnapshot.visited, ["c-active-1", "c-shared", "c-archived-ok", "c-archived-fail"])
-    XCTAssertEqual(serialSnapshot.maxActive, 1)
-    XCTAssertEqual(serialAggregated, expectedReport)
-
-    let concurrentRecorder = ArchiveRestoreCallRecorder()
-    let concurrentAggregated = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
-      activeConversationIds: activeIds,
-      archivedThreads: stubArchivedThreads,
-      maxConcurrent: 3
-    ) { cid in
-      concurrentRecorder.enter(cid)
-      defer { concurrentRecorder.exit() }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-      switch cid {
-      case "c-active-1": return 0
-      case "c-shared": return 2
-      case "c-archived-ok": return 3
-      case "c-archived-fail": throw StubRestoreError.blocked
-      default: return 0
-      }
-    }
-    let concurrentSnapshot = concurrentRecorder.snapshot()
-    XCTAssertEqual(concurrentSnapshot.visited.count, 4)
+    XCTAssertEqual(visitedOrder, ["c-active-1", "c-shared", "c-archived-ok", "c-archived-fail"])
     XCTAssertEqual(
-      Set(concurrentSnapshot.visited),
-      Set(["c-active-1", "c-shared", "c-archived-ok", "c-archived-fail"])
+      aggregated,
+      RestoreAllHistoryReport(
+        restoredConversations: 2,
+        restoredMessages: 5,
+        failedConversations: ["c-archived-fail": "blocked-thread"],
+        incompleteSequencerDids: ["did:web:unreachable.example"]
+      )
     )
-    XCTAssertGreaterThan(concurrentSnapshot.maxActive, 1)
-    XCTAssertLessThanOrEqual(concurrentSnapshot.maxActive, 3)
-    XCTAssertEqual(concurrentAggregated, expectedReport)
 
     // Part B: End-to-end against NativeArchiveMockNetwork + real Rust listArchivedThreads & restoreAllArchivedHistory.
     let aliceDid = "did:plc:alicerestoreallaaaaaaaaa"
