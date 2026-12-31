@@ -78,6 +78,99 @@ struct MLSLocalSearchIndexTests {
     #expect(globalMatches.count == 3)
   }
 
+  @Test("Second member edit is ignored and leaves original text searchable")
+  func secondMemberEditLeavesOriginalTextSearchable() async throws {
+    let index = MLSLocalSearchIndex()
+    let originalRow = try makeRow(
+      id: "m-auth-1",
+      conversationId: "convo-1",
+      senderDid: "did:plc:alice#device-1",
+      seq: 1,
+      payload: .text("Original rooftop plan for Friday.")
+    )
+    let forgedEditRow = try makeRow(
+      id: "m-auth-2",
+      conversationId: "convo-1",
+      senderDid: "did:plc:bob#device-1",
+      seq: 2,
+      payload: .edit(targetMessageId: "m-auth-1", newText: "Forged basement plan.")
+    )
+
+    try await index.replaceConversation(conversationId: "convo-1", rows: [originalRow, forgedEditRow])
+
+    let originalMatches = try await index.searchMessages(query: "rooftop", conversationId: "convo-1")
+    #expect(originalMatches.map(\.messageId) == ["m-auth-1"])
+    let forgedMatches = try await index.searchMessages(query: "basement", conversationId: "convo-1")
+    #expect(forgedMatches.isEmpty)
+  }
+
+  @Test("Author edit from another device fragment still applies")
+  func authorOwnEditAcrossDevicesApplies() async throws {
+    let index = MLSLocalSearchIndex()
+    let originalRow = try makeRow(
+      id: "m-own-1",
+      conversationId: "convo-1",
+      senderDid: "did:plc:alice#device-1",
+      seq: 1,
+      payload: .text("Original harbor location.")
+    )
+    let authorEditRow = try makeRow(
+      id: "m-own-2",
+      conversationId: "convo-1",
+      senderDid: "did:plc:alice#device-2",
+      seq: 2,
+      payload: .edit(targetMessageId: "m-own-1", newText: "Updated mercer location.")
+    )
+
+    try await index.replaceConversation(conversationId: "convo-1", rows: [originalRow, authorEditRow])
+
+    let updatedMatches = try await index.searchMessages(query: "mercer", conversationId: "convo-1")
+    #expect(updatedMatches.map(\.messageId) == ["m-own-1"])
+    let oldMatches = try await index.searchMessages(query: "harbor", conversationId: "convo-1")
+    #expect(oldMatches.isEmpty)
+  }
+
+  @Test("Same message ID in two conversations preserves both embed rows")
+  func sameMessageIdInTwoConversationsKeepsBothEmbeds() async throws {
+    let index = MLSLocalSearchIndex()
+    let firstLink = MLSEmbedData.link(
+      MLSLinkEmbed(
+        url: "https://alpha.example/spec",
+        title: "Alpha Spec",
+        description: nil,
+        domain: "alpha.example"
+      )
+    )
+    let secondLink = MLSEmbedData.link(
+      MLSLinkEmbed(
+        url: "https://beta.example/spec",
+        title: "Beta Spec",
+        description: nil,
+        domain: "beta.example"
+      )
+    )
+    let firstRow = try makeRow(
+      id: "shared-embed-id",
+      conversationId: "convo-1",
+      seq: 1,
+      payload: .text("Alpha link", embed: firstLink)
+    )
+    let secondRow = try makeRow(
+      id: "shared-embed-id",
+      conversationId: "convo-2",
+      seq: 1,
+      payload: .text("Beta link", embed: secondLink)
+    )
+
+    try await index.replaceConversation(conversationId: "convo-1", rows: [firstRow])
+    try await index.replaceConversation(conversationId: "convo-2", rows: [secondRow])
+
+    let firstMedia = try await index.listMediaMessages(conversationId: "convo-1", kinds: [.link])
+    let secondMedia = try await index.listMediaMessages(conversationId: "convo-2", kinds: [.link])
+    #expect(firstMedia.map(\.url) == ["https://alpha.example/spec"])
+    #expect(secondMedia.map(\.url) == ["https://beta.example/spec"])
+  }
+
   private func makeSampleEmbedRows() throws -> [MessageRow] {
     let imageEmbed = MLSEmbedData.image(
       MLSImageEmbed(

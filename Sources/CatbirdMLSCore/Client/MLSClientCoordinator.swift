@@ -2411,10 +2411,16 @@ public final class MLSClientCoordinator {
     darwinToken = nil
     await purgeLocalSearchIndex()
     let c = client
-    try await runOffMain {
-      try c.deleteAccountData()
+    do {
+      try await runOffMain {
+        try c.deleteAccountData()
+      }
+    } catch {
+      await purgeLocalSearchIndex()
+      throw error
     }
     isClosedForSession = true
+    await purgeLocalSearchIndex()
   }
 
   /// Requires completion on every participating delivery service before deleting a hosted account.
@@ -2761,10 +2767,16 @@ public final class MLSClientCoordinator {
     darwinToken = nil
     await purgeLocalSearchIndex()
     let c = client
-    try await runOffMain {
-      try c.signOutAndWipe()
+    do {
+      try await runOffMain {
+        try c.signOutAndWipe()
+      }
+    } catch {
+      await purgeLocalSearchIndex()
+      throw error
     }
     isClosedForSession = true
+    await purgeLocalSearchIndex()
   }
 
   public func close() async {
@@ -2782,6 +2794,7 @@ public final class MLSClientCoordinator {
       try c.prepareForBackground()
     }
     isClosedForSession = true
+    await purgeLocalSearchIndex()
   }
 
   // MARK: - Internal Observers & Background Outbox Drain

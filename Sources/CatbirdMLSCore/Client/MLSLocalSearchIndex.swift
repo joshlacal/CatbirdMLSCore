@@ -74,15 +74,22 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
     conversationIds: [String],
     changeRevision: UInt64,
     hasCompleteCoverage: Bool = true,
+    shouldAbort: (@Sendable () async -> Bool)? = nil,
     loadRows: (String) async throws -> [MessageRow]
   ) async throws {
     for conversationId in conversationIds {
       try Task.checkCancellation()
+      if let shouldAbort, await shouldAbort() {
+        return
+      }
       guard await needsSync(conversationId: conversationId, changeRevision: changeRevision) else {
         continue
       }
       let rows = try await loadRows(conversationId)
       try Task.checkCancellation()
+      if let shouldAbort, await shouldAbort() {
+        return
+      }
       try await replaceConversation(
         conversationId: conversationId,
         rows: rows,
@@ -90,6 +97,9 @@ public final class MLSLocalSearchIndex: @unchecked Sendable {
       )
     }
     try Task.checkCancellation()
+    if let shouldAbort, await shouldAbort() {
+      return
+    }
     guard hasCompleteCoverage else { return }
     await retainOnlyConversations(Set(conversationIds))
     await markGlobalSyncCompleted(changeRevision: changeRevision)

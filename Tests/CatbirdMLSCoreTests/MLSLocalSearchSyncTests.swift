@@ -20,6 +20,15 @@ struct MLSLocalSearchSyncTests {
     seq: Int64,
     payload: MLSMessagePayload
   ) throws -> MessageRow {
+    try Self.buildRow(id: id, conversationId: conversationId, seq: seq, payload: payload)
+  }
+
+  static func buildRow(
+    id: String,
+    conversationId: String,
+    seq: Int64,
+    payload: MLSMessagePayload
+  ) throws -> MessageRow {
     let data = try payload.encodeToJSON()
     let json = try #require(String(bytes: data, encoding: .utf8))
     return MessageRow(
@@ -34,32 +43,6 @@ struct MLSLocalSearchSyncTests {
       createdAtMs: 1_700_000_000_000,
       isOwn: false
     )
-  }
-
-  private func makeCoordinator(accountDid: String) async throws -> (MLSClientCoordinator, URL) {
-    let tempRoot = FileManager.default.temporaryDirectory
-      .appendingPathComponent("CatbirdMLSSearch-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-    let keystore = KeychainPlatformKeyStore(
-      service: "blue.catbird.mls.searchtest.\(UUID().uuidString)",
-      backend: RecordingKeychainBackend()
-    )
-    let config = CatbirdMlsClientConfig(
-      storageRoot: tempRoot.path,
-      accountDid: accountDid,
-      deviceId: UUID().uuidString.lowercased(),
-      homeDsDid: "did:web:chat.catbird.blue",
-      homeDsEndpoint: "https://chat.catbird.blue",
-      pdsEndpoint: "https://pds.catbird.blue"
-    )
-    let coordinator = try await MainActor.run {
-      try MLSClientCoordinator(
-        config: config,
-        keystore: keystore,
-        transport: SearchTestStubTransport()
-      )
-    }
-    return (coordinator, tempRoot)
   }
 
   @Test("Fresh index single-conversation replace does not mark global coverage current")
@@ -265,6 +248,35 @@ struct MLSLocalSearchSyncTests {
     #expect(matches.first?.conversationId == "t0500")
     #expect(await index.needsSync(conversationId: nil, changeRevision: 2) == true)
   }
+}
+
+@Suite("MLSLocalSearchLifecycle")
+struct MLSLocalSearchLifecycleTests {
+  private func makeCoordinator(accountDid: String) async throws -> (MLSClientCoordinator, URL) {
+    let tempRoot = FileManager.default.temporaryDirectory
+      .appendingPathComponent("CatbirdMLSSearch-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    let keystore = KeychainPlatformKeyStore(
+      service: "blue.catbird.mls.searchtest.\(UUID().uuidString)",
+      backend: RecordingKeychainBackend()
+    )
+    let config = CatbirdMlsClientConfig(
+      storageRoot: tempRoot.path,
+      accountDid: accountDid,
+      deviceId: UUID().uuidString.lowercased(),
+      homeDsDid: "did:web:chat.catbird.blue",
+      homeDsEndpoint: "https://chat.catbird.blue",
+      pdsEndpoint: "https://pds.catbird.blue"
+    )
+    let coordinator = try await MainActor.run {
+      try MLSClientCoordinator(
+        config: config,
+        keystore: keystore,
+        transport: SearchTestStubTransport()
+      )
+    }
+    return (coordinator, tempRoot)
+  }
 
   @Test("Coordinator close and signOutAndWipe clear the account search index")
   @MainActor
@@ -272,7 +284,12 @@ struct MLSLocalSearchSyncTests {
     let (closeCoordinator, closeRoot) = try await makeCoordinator(accountDid: "did:web:search-close.example")
     defer { try? FileManager.default.removeItem(at: closeRoot) }
 
-    let closeRow = try makeRow(id: "c1", conversationId: "convo-close", seq: 1, payload: .text("Secret close token"))
+    let closeRow = try MLSLocalSearchSyncTests.buildRow(
+      id: "c1",
+      conversationId: "convo-close",
+      seq: 1,
+      payload: .text("Secret close token")
+    )
     await closeCoordinator.indexMessageForSearch(closeRow)
     let closeHash = closeCoordinator.accountDidHash
     let closeIndex = MLSLocalSearchIndexRegistry.shared.index(for: closeHash)
@@ -286,7 +303,7 @@ struct MLSLocalSearchSyncTests {
     let (signOutCoordinator, signOutRoot) = try await makeCoordinator(accountDid: "did:web:search-signout.example")
     defer { try? FileManager.default.removeItem(at: signOutRoot) }
 
-    let signOutRow = try makeRow(
+    let signOutRow = try MLSLocalSearchSyncTests.buildRow(
       id: "s1",
       conversationId: "convo-signout",
       seq: 1,
@@ -301,5 +318,46 @@ struct MLSLocalSearchSyncTests {
     try await signOutCoordinator.signOutAndWipe()
     #expect(MLSLocalSearchIndexRegistry.shared.hasIndex(for: signOutHash) == false)
     #expect(try await signOutIndex.searchMessages(query: "Secret").isEmpty)
+  }
+
+  @Test("Hydration finishing during close does not repopulate the search index")
+  @MainActor
+  func hydrationFinishingDuringCloseDoesNotRepopulateIndex() async throws {
+    let (coordinator, tempRoot) = try await makeCoordinator(accountDid: "did:web:search-close-race.example")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let secretRow = try MLSLocalSearchSyncTests.buildRow(
+      id: "race-1",
+      conversationId: "convo-race",
+      seq: 1,
+      payload: .text("RaceSecret payload")
+    )
+    let hash = coordinator.accountDidHash
+
+    let (loadStartedStream, loadStartedContinuation) = AsyncStream.makeStream(of: Void.self)
+    let (allowFinishStream, allowFinishContinuation) = AsyncStream.makeStream(of: Void.self)
+
+    let hydrationTask = Task { @MainActor in
+      try await coordinator.synchronizeSearchIndexIfNeeded(conversationId: "convo-race") { _ in
+        loadStartedContinuation.yield()
+        loadStartedContinuation.finish()
+        for await _ in allowFinishStream {
+          break
+        }
+        return [secretRow]
+      }
+    }
+
+    for await _ in loadStartedStream {
+      break
+    }
+    await coordinator.close()
+    allowFinishContinuation.yield()
+    allowFinishContinuation.finish()
+    try await hydrationTask.value
+
+    #expect(MLSLocalSearchIndexRegistry.shared.hasIndex(for: hash) == false)
+    #expect(try await coordinator.searchMessages(query: "RaceSecret", conversationId: "convo-race").isEmpty)
+    #expect(MLSLocalSearchIndexRegistry.shared.hasIndex(for: hash) == false)
   }
 }

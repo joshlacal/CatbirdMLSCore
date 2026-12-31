@@ -48,7 +48,7 @@ extension MLSLocalSearchIndex {
       subtitle TEXT,
       url TEXT,
       payload_json TEXT NOT NULL,
-      PRIMARY KEY (message_id, embed_kind)
+      PRIMARY KEY (conversation_id, message_id, embed_kind)
     );
     CREATE INDEX IF NOT EXISTS idx_mls_embeds_convo_kind_seq
       ON mls_message_embeds (conversation_id, embed_kind, seq DESC);
@@ -115,6 +115,7 @@ extension MLSLocalSearchIndex {
         handle,
         conversationId: row.conversationId,
         targetMessageId: edit.targetMessageId,
+        editorSenderDid: row.senderDid,
         newText: edit.newText
       )
 
@@ -190,6 +191,7 @@ extension MLSLocalSearchIndex {
     _ handle: OpaquePointer,
     conversationId: String,
     targetMessageId: String,
+    editorSenderDid: String,
     newText: String
   ) throws {
     let selectSQL = """
@@ -208,6 +210,9 @@ extension MLSLocalSearchIndex {
 
     guard sqlite3_step(stmt) == SQLITE_ROW else { return }
     let senderDid = columnText(stmt, index: 0) ?? ""
+    let editorRootDid = MLSCredentialBinding.credentialRootDID(editorSenderDid)
+    let targetRootDid = MLSCredentialBinding.credentialRootDID(senderDid)
+    guard !editorRootDid.isEmpty, editorRootDid == targetRootDid else { return }
     let seq = sqlite3_column_int64(stmt, 1)
     let createdAtMs = sqlite3_column_int64(stmt, 2)
 

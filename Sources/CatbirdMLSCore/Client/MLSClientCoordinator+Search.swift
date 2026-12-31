@@ -50,6 +50,7 @@ public extension MLSClientCoordinator {
 
   /// Searches decrypted MLS message history off the main thread using the local SQLite FTS5 index.
   /// Pass `conversationId` to scope to a single chat, or `nil` for unified inbox search.
+  /// At most the newest 20,000 messages of each conversation are indexed.
   func searchMessages(
     query: String,
     conversationId: String? = nil,
@@ -63,6 +64,10 @@ public extension MLSClientCoordinator {
     guard !trimmed.isEmpty, limit > 0 else { return [] }
 
     try await synchronizeSearchIndexIfNeeded(conversationId: conversationId)
+    guard !isHandleClosed else {
+      await purgeLocalSearchIndex()
+      return []
+    }
     return try await localSearchIndex.searchMessages(
       query: trimmed,
       conversationId: conversationId,
@@ -84,6 +89,10 @@ public extension MLSClientCoordinator {
     guard !kinds.isEmpty, limit > 0 else { return [] }
 
     try await synchronizeSearchIndexIfNeeded(conversationId: conversationId)
+    guard !isHandleClosed else {
+      await purgeLocalSearchIndex()
+      return []
+    }
     return try await localSearchIndex.listMediaMessages(
       conversationId: conversationId,
       kinds: kinds,
@@ -115,7 +124,15 @@ public extension MLSClientCoordinator {
 
   // MARK: - Private Hydration
 
-  private func synchronizeSearchIndexIfNeeded(conversationId: String?) async throws {
+  internal func synchronizeSearchIndexIfNeeded(
+    conversationId: String?,
+    loadConversationIds: (() async throws -> MLSConversationIdCollection)? = nil,
+    loadRows: ((String) async throws -> [MessageRow])? = nil
+  ) async throws {
+    guard !isHandleClosed else {
+      await purgeLocalSearchIndex()
+      return
+    }
     let revision = changeRevision
     let needsSync = await localSearchIndex.needsSync(
       conversationId: conversationId,
@@ -123,9 +140,17 @@ public extension MLSClientCoordinator {
     )
     guard needsSync else { return }
 
+    let rowLoader = loadRows ?? { [self] id in
+      try await self.loadAllLocalRows(for: id)
+    }
+
     if let conversationId {
-      let rows = try await loadAllLocalRows(for: conversationId)
+      let rows = try await rowLoader(conversationId)
       try Task.checkCancellation()
+      guard !isHandleClosed else {
+        await purgeLocalSearchIndex()
+        return
+      }
       try await localSearchIndex.replaceConversation(
         conversationId: conversationId,
         rows: rows,
@@ -134,13 +159,21 @@ public extension MLSClientCoordinator {
       return
     }
 
-    let collection = try await loadAllConversationIds()
+    let collection = try await (loadConversationIds?() ?? loadAllConversationIds())
+    try Task.checkCancellation()
+    guard !isHandleClosed else {
+      await purgeLocalSearchIndex()
+      return
+    }
     try await localSearchIndex.synchronizeGlobal(
       conversationIds: collection.conversationIds,
       changeRevision: revision,
-      hasCompleteCoverage: collection.hasCompleteCoverage
-    ) { id in
-      try await self.loadAllLocalRows(for: id)
+      hasCompleteCoverage: collection.hasCompleteCoverage,
+      shouldAbort: { await MainActor.run { self.isHandleClosed } },
+      loadRows: rowLoader
+    )
+    if isHandleClosed {
+      await purgeLocalSearchIndex()
     }
   }
 
