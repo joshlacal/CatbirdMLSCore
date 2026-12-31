@@ -1,8 +1,8 @@
 import Foundation
+import PetrelNetGuard
 #if canImport(FoundationNetworking)
   import FoundationNetworking
 #endif
-import PetrelNetGuard
 
 // MARK: - Re-exported PetrelNetGuard Types
 
@@ -13,8 +13,6 @@ public typealias NetGuardResolvedAddress = PetrelNetGuard.NetGuardResolvedAddres
 public typealias NetGuardAddressAllowlist = PetrelNetGuard.NetGuardAddressAllowlist
 public typealias NetGuardLoopbackPolicy = PetrelNetGuard.NetGuardLoopbackPolicy
 public typealias NetGuardFirstPartyExemption = PetrelNetGuard.NetGuardFirstPartyExemption
-public typealias NetGuardPeerObservation = PetrelNetGuard.NetGuardPeerObservation
-public typealias NetGuardPeerObserver = PetrelNetGuard.NetGuardPeerObserver
 public typealias NetGuardSyncResolver = PetrelNetGuard.NetGuardSyncResolver
 public typealias NetGuardAsyncResolver = PetrelNetGuard.NetGuardAsyncResolver
 public typealias NetGuardError = PetrelNetGuard.NetGuardError
@@ -25,8 +23,66 @@ public typealias NetGuardRedirectPolicy = PetrelNetGuard.NetGuardRedirectPolicy
 public typealias NetGuardHTTPRequestPolicy = PetrelNetGuard.NetGuardHTTPRequestPolicy
 public typealias NetGuardHTTPResponse = PetrelNetGuard.NetGuardHTTPResponse
 public typealias NetGuardHTTPFetchError = PetrelNetGuard.NetGuardHTTPFetchError
-public typealias NetGuardSessionGuards = PetrelNetGuard.NetGuardSessionGuards
-public typealias NetGuardBoundedSession = PetrelNetGuard.NetGuardBoundedSession
+
+// MARK: - Per-Hop Peer Observation
+
+/// One network transaction's connected peer, as `URLSessionTaskMetrics` reports it.
+public struct NetGuardPeerObservation: Sendable, Equatable {
+  public let isProxyConnection: Bool
+  public let remoteAddress: String?
+  public let requestURL: URL?
+
+  public init(isProxyConnection: Bool, remoteAddress: String?, requestURL: URL? = nil) {
+    self.isProxyConnection = isProxyConnection
+    self.remoteAddress = remoteAddress
+    self.requestURL = requestURL
+  }
+
+  var isPublicOrProxy: Bool {
+    if isProxyConnection {
+      return true
+    }
+    guard let address = remoteAddress, !address.isEmpty else {
+      return false
+    }
+    return NetGuardAddressPolicy.isPublicAddressString(address)
+  }
+
+  @Sendable public static func observations(from metrics: URLSessionTaskMetrics) -> [NetGuardPeerObservation] {
+    #if canImport(Darwin)
+      metrics.transactionMetrics
+        .filter { $0.resourceFetchType == .networkLoad }
+        .map {
+          NetGuardPeerObservation(
+            isProxyConnection: $0.isProxyConnection,
+            remoteAddress: $0.remoteAddress,
+            requestURL: $0.request.url
+          )
+        }
+    #else
+      metrics.transactionMetrics
+        .filter { $0.resourceFetchType == .networkLoad }
+        .map {
+          NetGuardPeerObservation(
+            isProxyConnection: $0.isProxyConnection,
+            remoteAddress: nil,
+            requestURL: $0.request.url
+          )
+        }
+    #endif
+  }
+
+  /// True when at least one connection was made and every one reached a public address.
+  public static func allPublic(_ peers: [NetGuardPeerObservation]) -> Bool {
+    guard !peers.isEmpty else {
+      return false
+    }
+    return peers.allSatisfy(\.isPublicOrProxy)
+  }
+}
+
+/// Extracts connected peer observations from `URLSessionTaskMetrics`.
+public typealias NetGuardPeerObserver = @Sendable (URLSessionTaskMetrics) -> [NetGuardPeerObservation]
 
 // MARK: - Client Transition Compatibility Shims
 
