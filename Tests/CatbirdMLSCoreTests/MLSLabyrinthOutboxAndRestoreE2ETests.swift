@@ -1281,7 +1281,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       var description: String { "blocked-thread" }
     }
     var visitedOrder: [String] = []
-    let aggregated = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+    let aggregated = try await MLSClientCoordinator.aggregateArchivedHistoryRestore(
       activeConversationIds: ["c-active-1", "c-shared", "c-active-1"],
       archivedThreads: ArchivedThreadList(
         threads: [
