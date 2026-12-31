@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Idempotently apply or verify the GitHub branch ruleset for `refs/heads/main`.
+"""Validate, verify, or idempotently apply the GitHub branch ruleset for `refs/heads/main`.
 
-Checks existing rulesets via `GET /repos/{owner}/{repo}/rulesets` before calling
-`POST` (create) or `PUT` (update) with `.github/rulesets/main.json`.
+By default (no mode flags, or `--dry-run`), this script performs local payload
+validation only and never calls GitHub. Pass `--apply` explicitly to check
+existing rulesets via `GET /repos/{owner}/{repo}/rulesets` and call `POST`
+(create) or `PUT` (update) with `.github/rulesets/main.json`.
 
 Usage:
+  python3 Scripts/apply-main-ruleset.py
   python3 Scripts/apply-main-ruleset.py --dry-run
   python3 Scripts/apply-main-ruleset.py --verify
   python3 Scripts/apply-main-ruleset.py --apply
@@ -240,13 +243,16 @@ def verify_ruleset(
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Idempotently apply or verify the main branch GitHub ruleset."
+        description=(
+            "Validate, verify, or idempotently apply the main branch GitHub ruleset. "
+            "Defaults to local payload validation only."
+        )
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--apply",
         action="store_true",
-        help="Create or update the ruleset via GitHub API and verify it (default).",
+        help="Explicitly create or update the ruleset via GitHub API and verify it.",
     )
     mode.add_argument(
         "--verify",
@@ -256,7 +262,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     mode.add_argument(
         "--dry-run",
         action="store_true",
-        help="Validate the checked-in payload and print the gh api command without calling GitHub.",
+        help="Validate the checked-in payload locally without calling GitHub (default).",
     )
     parser.add_argument(
         "--repo",
@@ -275,24 +281,25 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        if args.dry_run:
-            payload = load_payload(args.payload)
-            errors = validate_payload(payload)
-            if errors:
-                raise ValueError(
-                    "Invalid ruleset payload:\n  - " + "\n  - ".join(errors)
-                )
-            print(f"Payload {args.payload} is valid for {args.repo}.")
-            print(
-                f"To apply: gh api --method POST repos/{args.repo}/rulesets --input {args.payload}"
-            )
+        if args.apply:
+            apply_ruleset(args.repo, args.payload)
             return 0
 
         if args.verify:
             verify_ruleset(args.repo, args.payload)
             return 0
 
-        apply_ruleset(args.repo, args.payload)
+        payload = load_payload(args.payload)
+        errors = validate_payload(payload)
+        if errors:
+            raise ValueError(
+                "Invalid ruleset payload:\n  - " + "\n  - ".join(errors)
+            )
+        print(f"Payload {args.payload} is valid for {args.repo}.")
+        print(
+            f"No remote changes made. Pass --apply to write to {args.repo} "
+            f"(or run: gh api --method POST repos/{args.repo}/rulesets --input {args.payload})."
+        )
         return 0
     except Exception as exc:  # noqa: BLE001
         print(f"Error: {exc}", file=sys.stderr)

@@ -1,7 +1,12 @@
+import contextlib
 import importlib.util
+import io
+import json
 import pathlib
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT_PATH = pathlib.Path(__file__).resolve().parent.parent / "apply-main-ruleset.py"
 PAYLOAD_PATH = (
@@ -117,6 +122,84 @@ class ApplyMainRulesetTests(unittest.TestCase):
         }
         errors = MOD.verify_remote_ruleset(bad_remote, payload)
         self.assertTrue(any("CI Gate" in err for err in errors))
+
+    def test_default_invocation_validates_locally_without_calling_github(self) -> None:
+        stdout = io.StringIO()
+
+        def fail_if_called(*args, **kwargs):
+            raise AssertionError(f"gh must not be called on default invocation: {args!r} {kwargs!r}")
+
+        with (
+            mock.patch.object(MOD, "_run_gh_api", side_effect=fail_if_called) as mock_gh_api,
+            mock.patch.object(MOD.subprocess, "run", side_effect=fail_if_called) as mock_subprocess_run,
+            contextlib.redirect_stdout(stdout),
+        ):
+            rc = MOD.main([])
+
+        self.assertEqual(rc, 0)
+        mock_gh_api.assert_not_called()
+        mock_subprocess_run.assert_not_called()
+        self.assertIn("is valid", stdout.getvalue())
+        self.assertIn("--apply", stdout.getvalue())
+
+    def test_dry_run_validates_locally_without_calling_github(self) -> None:
+        stdout = io.StringIO()
+
+        def fail_if_called(*args, **kwargs):
+            raise AssertionError(f"gh must not be called on --dry-run: {args!r} {kwargs!r}")
+
+        with (
+            mock.patch.object(MOD, "_run_gh_api", side_effect=fail_if_called) as mock_gh_api,
+            mock.patch.object(MOD.subprocess, "run", side_effect=fail_if_called) as mock_subprocess_run,
+            contextlib.redirect_stdout(stdout),
+        ):
+            rc = MOD.main(["--dry-run"])
+
+        self.assertEqual(rc, 0)
+        mock_gh_api.assert_not_called()
+        mock_subprocess_run.assert_not_called()
+
+    def test_default_invocation_rejects_invalid_payload_without_calling_github(self) -> None:
+        def fail_if_called(*args, **kwargs):
+            raise AssertionError(f"gh must not be called on invalid payload: {args!r} {kwargs!r}")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_payload = pathlib.Path(tmpdir) / "bad.json"
+            bad_payload.write_text(json.dumps({"name": "Broken"}), encoding="utf-8")
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(MOD, "_run_gh_api", side_effect=fail_if_called) as mock_gh_api,
+                mock.patch.object(MOD.subprocess, "run", side_effect=fail_if_called) as mock_subprocess_run,
+                contextlib.redirect_stderr(stderr),
+            ):
+                rc = MOD.main(["--payload", str(bad_payload)])
+
+        self.assertEqual(rc, 1)
+        mock_gh_api.assert_not_called()
+        mock_subprocess_run.assert_not_called()
+        self.assertIn("Invalid ruleset payload", stderr.getvalue())
+
+    def test_explicit_apply_flag_invokes_apply_ruleset(self) -> None:
+        with (
+            mock.patch.object(MOD, "apply_ruleset", return_value={"id": 42}) as mock_apply,
+            mock.patch.object(MOD, "verify_ruleset") as mock_verify,
+        ):
+            rc = MOD.main(["--apply"])
+
+        self.assertEqual(rc, 0)
+        mock_apply.assert_called_once_with(MOD.DEFAULT_REPO, MOD.DEFAULT_PAYLOAD)
+        mock_verify.assert_not_called()
+
+    def test_verify_flag_invokes_verify_ruleset(self) -> None:
+        with (
+            mock.patch.object(MOD, "verify_ruleset", return_value={"id": 42}) as mock_verify,
+            mock.patch.object(MOD, "apply_ruleset") as mock_apply,
+        ):
+            rc = MOD.main(["--verify"])
+
+        self.assertEqual(rc, 0)
+        mock_verify.assert_called_once_with(MOD.DEFAULT_REPO, MOD.DEFAULT_PAYLOAD)
+        mock_apply.assert_not_called()
 
 
 if __name__ == "__main__":
