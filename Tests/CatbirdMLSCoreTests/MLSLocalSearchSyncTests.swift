@@ -338,14 +338,17 @@ struct MLSLocalSearchLifecycleTests {
     let (allowFinishStream, allowFinishContinuation) = AsyncStream.makeStream(of: Void.self)
 
     let hydrationTask = Task { @MainActor in
-      try await coordinator.synchronizeSearchIndexIfNeeded(conversationId: "convo-race") { _ in
-        loadStartedContinuation.yield()
-        loadStartedContinuation.finish()
-        for await _ in allowFinishStream {
-          break
+      try await coordinator.synchronizeSearchIndexIfNeeded(
+        conversationId: "convo-race",
+        loadRows: { _ in
+          loadStartedContinuation.yield()
+          loadStartedContinuation.finish()
+          for await _ in allowFinishStream {
+            break
+          }
+          return [secretRow]
         }
-        return [secretRow]
-      }
+      )
     }
 
     for await _ in loadStartedStream {
