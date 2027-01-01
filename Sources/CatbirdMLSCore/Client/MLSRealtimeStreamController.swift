@@ -216,6 +216,9 @@ public final class MLSRealtimeStreamController {
     if case CatbirdMLS.MlsError.ContextNotInitialized = error {
       return true
     }
+    if case CatbirdMLS.MlsFfiError.ContextClosed = error {
+      return true
+    }
     return false
   }
 
@@ -437,8 +440,11 @@ extension MLSRealtimeStreamController {
     if error is CancellationError || isContextClosedError(error) {
       return true
     }
-    // Rust reports a server error frame as `InvalidState` with this prefix.
+    // Rust reports a server error frame as `InvalidState` / `Internal` with this prefix.
     if case CatbirdMLS.MlsError.InvalidState(let message) = error {
+      return message.contains("SubscriptionStreamError:")
+    }
+    if case CatbirdMLS.MlsError.Internal(let message) = error {
       return message.contains("SubscriptionStreamError:")
     }
     return false

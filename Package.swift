@@ -45,11 +45,11 @@ if !forceRemote,
   sdkDependencies = [
     .package(
       url: "https://github.com/joshlacal/Petrel.git",
-      revision: "e3c7df15838a70c047e57b8998be92f7414e4a7b"
+      exact: "4.0.0"
     ),
     .package(
       url: "https://github.com/joshlacal/PetrelCatbird.git",
-      revision: "337334b5c25e0ee5c0a2e9eeb6d5adace3a9cede"
+      exact: "4.1.0"
     ),
   ]
 }
@@ -262,8 +262,8 @@ let selectedLocalRelativeFFI: String? = {
 func publishedArtifact() -> Target {
   let target: Target = .binaryTarget(
     name: "CatbirdMLSFFI",
-    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.61/CatbirdMLSFFI.xcframework.zip",
-    checksum: "8fd7c94089e0cb5415b1df8c654efee2264507debbd4b3b18cefff324e185208"
+    url: "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.64/CatbirdMLSFFI.xcframework.zip",
+    checksum: "3772052fd5aa973f1ce74c26ccee054e855e5f67cb843a4ef4e3586641eaeb8c"
   )
   // SwiftPM evaluates repository revisions through a virtual /Package.swift before
   // creating a checkout. Only the manifest is materialized for that subprocess.
@@ -386,7 +386,7 @@ let package = Package(
     .testTarget(
       name: "CatbirdMLSCoreTests",
       dependencies: ["CatbirdMLSCore", "CatbirdMLS", "CatbirdMLSTestSupport"],
-      resources: [.copy("SignedWakeFixture")],
+      resources: [.copy("ChannelVectors"), .copy("SignedWakeFixture")],
       swiftSettings: [
         .define("CATBIRD_MLS_CLEAN_SLATE"),
       ]
