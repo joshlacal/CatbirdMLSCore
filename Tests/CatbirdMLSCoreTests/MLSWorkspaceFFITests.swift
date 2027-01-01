@@ -1,6 +1,8 @@
+// SwiftFormat adds the trailing commas that this rule rejects.
+// swiftlint:disable trailing_comma
+@testable import CatbirdMLSCore
 import Foundation
 import Testing
-@testable import CatbirdMLSCore
 
 private final class WorkspaceFFIMockKeyStore: PlatformKeyStore, @unchecked Sendable {
   private let lock = NSLock()
@@ -44,7 +46,7 @@ private final class WorkspaceFFIMockKeyStore: PlatformKeyStore, @unchecked Senda
     return dpopTokens[accountDidHash]
   }
 
-  func storeCachedChatDpopToken(accountDidHash: String, token: String, expiresAtMs: Int64) throws {
+  func storeCachedChatDpopToken(accountDidHash: String, token: String, expiresAtMs _: Int64) throws {
     lock.lock()
     defer { lock.unlock() }
     dpopTokens[accountDidHash] = token
@@ -52,11 +54,11 @@ private final class WorkspaceFFIMockKeyStore: PlatformKeyStore, @unchecked Senda
 }
 
 private final class WorkspaceFFIMockTransport: PlatformTransport, @unchecked Sendable {
-  func executeHttp(request: PlatformHttpRequest) throws -> PlatformHttpResponse {
+  func executeHttp(request _: PlatformHttpRequest) throws -> PlatformHttpResponse {
     PlatformHttpResponse(status: 404, headers: [], body: Data())
   }
 
-  func connectRealtimeStream(homeDsEndpoint: String, cursorSeq: Int64?) throws {}
+  func connectRealtimeStream(homeDsEndpoint _: String, cursorSeq _: Int64?) throws {}
 
   func disconnectRealtimeStream() throws {}
 }
@@ -223,6 +225,8 @@ struct MLSWorkspaceFFITests {
 
   @Test func wave2SnapshotChangedErrorAndContentFreeWakeDetection() throws {
     #expect(MLSClientCoordinator.isSnapshotChangedError(MlsFfiError.Internal(message: "SnapshotChanged")))
+    let conflict = MlsFfiError.Transport(status: 409, retryable: true, message: "SnapshotChanged")
+    #expect(MLSClientCoordinator.isSnapshotChangedError(MLSEngineErrorBridge.bridged(conflict)))
     #expect(MLSClientCoordinator.isSnapshotChangedError(MlsFfiError.Transport(status: 409, retryable: true, message: "SnapshotChanged")))
     #expect(MLSClientCoordinator.isSnapshotChangedError(MlsError.InvalidState(message: "SnapshotChanged: retry")))
     #expect(!MLSClientCoordinator.isSnapshotChangedError(MlsFfiError.InvalidInput(message: "other")))
@@ -236,8 +240,8 @@ struct MLSWorkspaceFFITests {
         "generation": 1,
         "seq": 42,
         "epoch": 9,
-        "recipientAccountHash": accountHash
-      ]
+        "recipientAccountHash": accountHash,
+      ],
     ]
     let wake = try #require(MLSPushExtensionProcessor.decodePushWakePayload(from: contentFreePayload))
     #expect(wake.inlineCiphertext == nil && wake.fetchRequired && MLSPushExtensionProcessor.isContentFreeWake(wake))
@@ -266,11 +270,11 @@ struct MLSWorkspaceFFITests {
   }
 
   @Test func wave2OutboundValidatorAdmitsOwnPDSGetServiceAuthAndAtgrpNSIDs() throws {
-    let ownPDS = URL(string: "https://pds.catbird.blue")!
+    let ownPDS = try #require(URL(string: "https://pds.catbird.blue"))
     try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
       "com.atproto.server.getServiceAuth",
       method: "GET",
-      requestURL: URL(string: "https://pds.catbird.blue/xrpc/com.atproto.server.getServiceAuth?aud=did%3Aweb%3Achat.catbird.blue&lxm=blue.catbird.chat.setConversationPushLevel")!,
+      requestURL: #require(URL(string: "https://pds.catbird.blue/xrpc/com.atproto.server.getServiceAuth?aud=did%3Aweb%3Achat.catbird.blue&lxm=blue.catbird.chat.setConversationPushLevel")),
       ownPDSOrigin: ownPDS
     )
     #expect(throws: MLSOutboundHTTPValidator.ValidationError.disallowedNSID("com.atproto.server.getServiceAuth")) {
@@ -280,7 +284,7 @@ struct MLSWorkspaceFFITests {
       try MLSOutboundHTTPValidator.validatePreparedRequestNSID(
         "com.atproto.server.getServiceAuth",
         method: "GET",
-        requestURL: URL(string: "https://evil.example.com/xrpc/com.atproto.server.getServiceAuth")!,
+        requestURL: #require(URL(string: "https://evil.example.com/xrpc/com.atproto.server.getServiceAuth")),
         ownPDSOrigin: ownPDS
       )
     }
@@ -289,3 +293,5 @@ struct MLSWorkspaceFFITests {
     try MLSOutboundHTTPValidator.validatePreparedRequestNSID("org.atgrp.internal.redeemAdmission")
   }
 }
+
+// swiftlint:enable trailing_comma

@@ -444,7 +444,7 @@ extension MLSRealtimeStreamController {
     if case CatbirdMLS.MlsError.InvalidState(let message) = error {
       return message.contains("SubscriptionStreamError:")
     }
-    if case CatbirdMLS.MlsFfiError.Internal(let message) = error {
+    if case CatbirdMLS.MlsError.Internal(let message) = error {
       return message.contains("SubscriptionStreamError:")
     }
     return false

@@ -15,9 +15,9 @@ public enum MLSDelegationProcessRole: Sendable, Equatable {
   public func defaultHolderId(pid: Int32 = ProcessInfo.processInfo.processIdentifier) -> String {
     switch self {
     case .mainApp:
-      return "ios-main-\(pid)"
+      "ios-main-\(pid)"
     case .shareExtension:
-      return "ios-share-ext-\(pid)"
+      "ios-share-ext-\(pid)"
     }
   }
 }
@@ -77,7 +77,7 @@ public struct MLSDelegationRefreshCoordinator: Sendable {
     }
   }
 
-  public static let defaultSlotTtlMs: Int64 = 15_000
+  public static let defaultSlotTtlMs: Int64 = 15000
   public static let defaultProactiveLeaseTtlMs: Int64 = 270_000
 
   private let operations: Operations
@@ -134,11 +134,8 @@ public struct MLSDelegationRefreshCoordinator: Sendable {
     let resolvedHolder = holderId ?? role.defaultHolderId()
     var slot = try await operations.tryAcquireSlot(channelSpaceUri, groupDid, resolvedHolder, slotTtlMs)
 
-    if let retryAfterMs = slot.retryAfterMs, retryAfterMs > 0 {
-      return .rateLimited(retryAfterMs: retryAfterMs)
-    }
-    if slot.existingLeaseValid, let leaseExpiresAtMs = slot.leaseExpiresAtMs {
-      return .warmLease(leaseExpiresAtMs: leaseExpiresAtMs)
+    if let settled = Self.settledOutcome(slot) {
+      return settled
     }
 
     if !slot.acquired {
@@ -150,14 +147,11 @@ public struct MLSDelegationRefreshCoordinator: Sendable {
       }
 
       // Main app waits briefly for an in-flight sibling holder to finish populating the warm lease.
-      for _ in 0..<max(0, contendedPollAttempts) {
+      for _ in 0 ..< max(0, contendedPollAttempts) {
         try await Task.sleep(for: contendedPollInterval)
         slot = try await operations.tryAcquireSlot(channelSpaceUri, groupDid, resolvedHolder, slotTtlMs)
-        if let retryAfterMs = slot.retryAfterMs, retryAfterMs > 0 {
-          return .rateLimited(retryAfterMs: retryAfterMs)
-        }
-        if slot.existingLeaseValid, let leaseExpiresAtMs = slot.leaseExpiresAtMs {
-          return .warmLease(leaseExpiresAtMs: leaseExpiresAtMs)
+        if let settled = Self.settledOutcome(slot) {
+          return settled
         }
         if slot.acquired {
           break
@@ -173,7 +167,7 @@ public struct MLSDelegationRefreshCoordinator: Sendable {
     }
 
     // We hold the exclusive SQLCipher refresh slot; always release on exit.
-    if case .shareExtension(let allowExtensionOAuthRefresh) = role, !allowExtensionOAuthRefresh {
+    if case let .shareExtension(allowExtensionOAuthRefresh) = role, !allowExtensionOAuthRefresh {
       try? await operations.releaseSlot(channelSpaceUri, resolvedHolder)
       return .handOffToMainApp(
         contendingHolderId: resolvedHolder,
@@ -190,5 +184,18 @@ public struct MLSDelegationRefreshCoordinator: Sendable {
       try? await operations.releaseSlot(channelSpaceUri, resolvedHolder)
       throw error
     }
+  }
+
+  /// The answer a slot attempt already settles: an active rate limit or a warm lease.
+  private static func settledOutcome(
+    _ slot: DelegationRefreshSlotAcquisition
+  ) -> MLSDelegationRefreshCoordinationOutcome? {
+    if let retryAfterMs = slot.retryAfterMs, retryAfterMs > 0 {
+      return .rateLimited(retryAfterMs: retryAfterMs)
+    }
+    if slot.existingLeaseValid, let leaseExpiresAtMs = slot.leaseExpiresAtMs {
+      return .warmLease(leaseExpiresAtMs: leaseExpiresAtMs)
+    }
+    return nil
   }
 }

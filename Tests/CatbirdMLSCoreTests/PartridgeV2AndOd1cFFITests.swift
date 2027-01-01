@@ -1,23 +1,22 @@
+// Each test walks one golden-vector file or one two-process scenario from start to finish.
+// swiftlint:disable file_length type_body_length function_body_length
+// SwiftFormat adds the trailing commas that this rule rejects.
+// swiftlint:disable trailing_comma
+@testable import CatbirdMLSCore
 import CryptoKit
 import Foundation
 import Testing
-@testable import CatbirdMLSCore
 
 /// Independent Swift CryptoKit + UniFFI cross-language verification of
-/// `labyrinth/vectors/partridge_v2_channel_eras.json` (`Spec §7.1–§7.3`, Task W3-1)
+/// `labyrinth/vectors/partridge_v2_channel_eras.json`, copied into `ChannelVectors` (`Spec §7.1–§7.3`, Task W3-1)
 /// and Wave 3 + Wave 4 `OD-1C` Apple FFI contracts (`Task W4-2`).
 struct PartridgeV2AndOd1cFFITests {
   private static func loadGoldenVectorsJSON() throws -> String {
-    let testFile = URL(fileURLWithPath: #filePath)
-    let packageRoot = testFile
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let siblingRoot = packageRoot.deletingLastPathComponent()
-    let vectorsURL = siblingRoot
-      .appendingPathComponent("labyrinth", isDirectory: true)
-      .appendingPathComponent("vectors", isDirectory: true)
-      .appendingPathComponent("partridge_v2_channel_eras.json")
+    let vectorsURL = try #require(
+      Bundle.module.url(
+        forResource: "partridge_v2_channel_eras", withExtension: "json", subdirectory: "ChannelVectors"
+      )
+    )
     return try String(contentsOf: vectorsURL, encoding: .utf8)
   }
 
@@ -29,7 +28,7 @@ struct PartridgeV2AndOd1cFFITests {
     var idx = cleaned.startIndex
     while idx < cleaned.endIndex {
       let next = cleaned.index(idx, offsetBy: 2)
-      let byte = try #require(UInt8(cleaned[idx..<next], radix: 16))
+      let byte = try #require(UInt8(cleaned[idx ..< next], radix: 16))
       out.append(byte)
       idx = next
     }
@@ -59,16 +58,16 @@ struct PartridgeV2AndOd1cFFITests {
     if value < 256 {
       return Data([prefix | 24, UInt8(value)])
     }
-    if value < 65_536 {
-      var be = UInt16(value).bigEndian
-      return Data([prefix | 25]) + withUnsafeBytes(of: &be) { Data($0) }
+    if value < 65536 {
+      var bigEndian = UInt16(value).bigEndian
+      return Data([prefix | 25]) + withUnsafeBytes(of: &bigEndian) { Data($0) }
     }
     if value < (UInt64(1) << 32) {
-      var be = UInt32(value).bigEndian
-      return Data([prefix | 26]) + withUnsafeBytes(of: &be) { Data($0) }
+      var bigEndian = UInt32(value).bigEndian
+      return Data([prefix | 26]) + withUnsafeBytes(of: &bigEndian) { Data($0) }
     }
-    var be = value.bigEndian
-    return Data([prefix | 27]) + withUnsafeBytes(of: &be) { Data($0) }
+    var bigEndian = value.bigEndian
+    return Data([prefix | 27]) + withUnsafeBytes(of: &bigEndian) { Data($0) }
   }
 
   private enum SimpleCBOR {
@@ -80,29 +79,29 @@ struct PartridgeV2AndOd1cFFITests {
 
     func encode() -> Data {
       switch self {
-      case .uint(let value):
+      case let .uint(value):
         return PartridgeV2AndOd1cFFITests.cborUint(major: 0, value: value)
-      case .bytes(let data):
+      case let .bytes(data):
         return PartridgeV2AndOd1cFFITests.cborUint(major: 2, value: UInt64(data.count)) + data
-      case .text(let string):
+      case let .text(string):
         let utf8 = Data(string.utf8)
         return PartridgeV2AndOd1cFFITests.cborUint(major: 3, value: UInt64(utf8.count)) + utf8
-      case .array(let items):
+      case let .array(items):
         var out = PartridgeV2AndOd1cFFITests.cborUint(major: 4, value: UInt64(items.count))
         for item in items {
           out.append(item.encode())
         }
         return out
-      case .map(let dict):
+      case let .map(dict):
         let pairs: [(Data, Data)] = dict.map { key, value in
           (SimpleCBOR.text(key).encode(), value.encode())
         }.sorted { lhs, rhs in
           lhs.0.lexicographicallyPrecedes(rhs.0)
         }
         var out = PartridgeV2AndOd1cFFITests.cborUint(major: 5, value: UInt64(pairs.count))
-        for (k, v) in pairs {
-          out.append(k)
-          out.append(v)
+        for (key, value) in pairs {
+          out.append(key)
+          out.append(value)
         }
         return out
       }
@@ -141,14 +140,14 @@ struct PartridgeV2AndOd1cFFITests {
     let cidBytes16 = try Self.decodeHex(cid.replacingOccurrences(of: "-", with: ""))
     #expect(Self.hexString(cidBytes16) == (inputs["conversationIdBytes16Hex"] as? String))
 
-    let gen = UInt64(try #require(inputs["generation"] as? Int))
+    let gen = try UInt64(#require(inputs["generation"] as? Int))
     let senderDid = try #require(inputs["senderDid"] as? String)
     let era0In = try #require(inputs["era0"] as? [String: Any])
     let era1In = try #require(inputs["era1"] as? [String: Any])
-    let era0Id = UInt64(try #require(era0In["eraId"] as? Int))
-    let era0Open = UInt64(try #require(era0In["openingEpoch"] as? Int))
-    let era1Id = UInt64(try #require(era1In["eraId"] as? Int))
-    let era1Open = UInt64(try #require(era1In["openingEpoch"] as? Int))
+    let era0Id = try UInt64(#require(era0In["eraId"] as? Int))
+    let era0Open = try UInt64(#require(era0In["openingEpoch"] as? Int))
+    let era1Id = try UInt64(#require(era1In["eraId"] as? Int))
+    let era1Open = try UInt64(#require(era1In["openingEpoch"] as? Int))
 
     let era0Doc = try #require(docObj["era0"] as? [String: Any])
     let era1Doc = try #require(docObj["era1"] as? [String: Any])
@@ -169,8 +168,8 @@ struct PartridgeV2AndOd1cFFITests {
     ]).encode()
     #expect(Self.hexString(era1Ctx) == (era1Doc["exporterContextCborHex"] as? String))
 
-    let era0Root = try Self.decodeHex(try #require(era0Doc["eraRootHex"] as? String))
-    let era1Root = try Self.decodeHex(try #require(era1Doc["eraRootHex"] as? String))
+    let era0Root = try Self.decodeHex(#require(era0Doc["eraRootHex"] as? String))
+    let era1Root = try Self.decodeHex(#require(era1Doc["eraRootHex"] as? String))
 
     let era0ReadSecret = Self.hkdfSHA256(
       ikm: era0Root,
@@ -188,8 +187,8 @@ struct PartridgeV2AndOd1cFFITests {
         outputByteCount: 32
       ),
     ]
-    for _ in 0..<3 {
-      let stepInput = Data("blue.catbird.partridge.era-chain-step.v2\0".utf8) + chainKeys.last!
+    for _ in 0 ..< 3 {
+      let stepInput = try Data("blue.catbird.partridge.era-chain-step.v2\0".utf8) + #require(chainKeys.last)
       chainKeys.append(Data(SHA256.hash(data: stepInput)))
     }
     let expectedChainKeys = try #require(era0Doc["chainKeysHex"] as? [String])
@@ -198,7 +197,7 @@ struct PartridgeV2AndOd1cFFITests {
     // Mode B
     let modeBDoc = try #require(docObj["modeB"] as? [String: Any])
     let modeBStep = try #require(modeBDoc["chainStep"] as? Int)
-    let modeBEpoch = UInt64(try #require(modeBDoc["epoch"] as? Int))
+    let modeBEpoch = try UInt64(#require(modeBDoc["epoch"] as? Int))
     let modeBKey = Self.hkdfSHA256(
       ikm: chainKeys[modeBStep],
       salt: Data(),
@@ -231,7 +230,7 @@ struct PartridgeV2AndOd1cFFITests {
 
     // Mode A
     let modeADoc = try #require(docObj["modeA"] as? [String: Any])
-    let modeAEpoch = UInt64(try #require(modeADoc["epoch"] as? Int))
+    let modeAEpoch = try UInt64(#require(modeADoc["epoch"] as? Int))
     let modeACtx = SimpleCBOR.map([
       "conversationId": .bytes(cidBytes16),
       "generation": .uint(gen),
@@ -239,7 +238,7 @@ struct PartridgeV2AndOd1cFFITests {
     ]).encode()
     #expect(Self.hexString(modeACtx) == (modeADoc["exporterContextCborHex"] as? String))
 
-    let modeAKey = try Self.decodeHex(try #require(modeADoc["epochArchiveKeyHex"] as? String))
+    let modeAKey = try Self.decodeHex(#require(modeADoc["epochArchiveKeyHex"] as? String))
     let modeABatchKey = Self.hkdfSHA256(
       ikm: modeAKey,
       salt: Data(),
@@ -290,6 +289,9 @@ struct PartridgeV2AndOd1cFFITests {
     #expect(Self.hexString(eraLinkAad) == (eraLinkDoc["aadCborHex"] as? String))
 
     let extensionsDoc = try #require(docObj["extensions"] as? [String: Any])
+    let inputsDoc = try #require(docObj["inputs"] as? [String: Any])
+    let era0LastActivityMs = try UInt64(#require((inputsDoc["era0"] as? [String: Any])?["lastActivityMs"] as? Int))
+    let era1LastActivityMs = try UInt64(#require((inputsDoc["era1"] as? [String: Any])?["lastActivityMs"] as? Int))
     let ff03Cbor = SimpleCBOR.map([
       "v": .uint(1),
       "eras": .array([
@@ -298,12 +300,14 @@ struct PartridgeV2AndOd1cFFITests {
           "eraId": .uint(era1Id),
           "openingEpoch": .uint(era1Open),
           "eraRoot": .bytes(era1Root),
+          "lastActivityMs": .uint(era1LastActivityMs),
         ]),
         .map([
           "generation": .uint(gen),
           "eraId": .uint(era0Id),
           "openingEpoch": .uint(era0Open),
           "eraRoot": .bytes(era0Root),
+          "lastActivityMs": .uint(era0LastActivityMs),
         ]),
       ]),
     ]).encode()
@@ -311,7 +315,7 @@ struct PartridgeV2AndOd1cFFITests {
 
     // Deterministic k=2 recent-sender witness sampling
     let witnessDoc = try #require(docObj["witnessSelection"] as? [String: Any])
-    let witnessSeq = UInt64(try #require(witnessDoc["seq"] as? Int))
+    let witnessSeq = try UInt64(#require(witnessDoc["seq"] as? Int))
     let messageSenderDid = try #require(witnessDoc["messageSenderDid"] as? String)
     let lookbackSenders = try #require(witnessDoc["lookbackSenders"] as? [String])
     var seqBE = witnessSeq.bigEndian
@@ -323,7 +327,9 @@ struct PartridgeV2AndOd1cFFITests {
       scored.append((digest, candidate))
     }
     scored.sort { lhs, rhs in
-      if lhs.0 != rhs.0 { return lhs.0.lexicographicallyPrecedes(rhs.0) }
+      if lhs.0 != rhs.0 {
+        return lhs.0.lexicographicallyPrecedes(rhs.0)
+      }
       return lhs.1 < rhs.1
     }
     let expectedWitnesses = try #require(witnessDoc["selectedWitnesses"] as? [String])
@@ -405,7 +411,8 @@ struct PartridgeV2AndOd1cFFITests {
 
       // Wave 3: historyVisibility & Archive Indexer config
       let defaultVis = try await coordinator.getChannelHistoryVisibility(conversationId: convoId)
-      #expect(defaultVis == .shared)
+      // A channel with no signed setting must not expose history from before a member joined.
+      #expect(defaultVis == .fromJoin)
       let rollingState = try await coordinator.setChannelHistoryVisibility(
         conversationId: convoId,
         visibility: .rollingDays(rollingDays: 30)
@@ -486,7 +493,7 @@ struct PartridgeV2AndOd1cFFITests {
         role: .mainApp,
         holderId: "ios-main"
       )
-      guard case .refreshed(let mintedToken, let lease) = mainRefresh else {
+      guard case let .refreshed(mintedToken, lease) = mainRefresh else {
         Issue.record("Expected main app to mint single-use delegation token and record proactive lease")
         await coordinator.close()
         return
@@ -502,7 +509,7 @@ struct PartridgeV2AndOd1cFFITests {
         role: .shareExtension(allowExtensionOAuthRefresh: false),
         holderId: "ios-share-ext"
       )
-      guard case .warmLease(let warmExpiry) = extWarm else {
+      guard case let .warmLease(warmExpiry) = extWarm else {
         Issue.record("Expected Share Extension to reuse warm lease from shared App Group SQLCipher")
         await coordinator.close()
         return
@@ -532,7 +539,9 @@ private final class InMemoryWave34KeyStore: PlatformKeyStore, @unchecked Sendabl
   func loadOrCreateDbKey(accountDidHash: String) throws -> Data {
     lock.lock()
     defer { lock.unlock() }
-    if let existing = dbKeys[accountDidHash] { return existing }
+    if let existing = dbKeys[accountDidHash] {
+      return existing
+    }
     let fresh = Data(repeating: 0x37, count: 32)
     dbKeys[accountDidHash] = fresh
     return fresh
@@ -563,7 +572,7 @@ private final class InMemoryWave34KeyStore: PlatformKeyStore, @unchecked Sendabl
     return dpopTokens[accountDidHash]
   }
 
-  func storeCachedChatDpopToken(accountDidHash: String, token: String, expiresAtMs: Int64) throws {
+  func storeCachedChatDpopToken(accountDidHash: String, token: String, expiresAtMs _: Int64) throws {
     lock.lock()
     defer { lock.unlock() }
     dpopTokens[accountDidHash] = token
@@ -571,11 +580,11 @@ private final class InMemoryWave34KeyStore: PlatformKeyStore, @unchecked Sendabl
 }
 
 private final class RejectingWave34Transport: PlatformTransport, @unchecked Sendable {
-  func executeHttp(request: PlatformHttpRequest) throws -> PlatformHttpResponse {
+  func executeHttp(request _: PlatformHttpRequest) throws -> PlatformHttpResponse {
     PlatformHttpResponse(status: 404, headers: [], body: Data())
   }
 
-  func connectRealtimeStream(homeDsEndpoint: String, cursorSeq: Int64?) throws {}
+  func connectRealtimeStream(homeDsEndpoint _: String, cursorSeq _: Int64?) throws {}
   func disconnectRealtimeStream() throws {}
 }
 
@@ -587,3 +596,5 @@ private actor DelegationMintCounter {
     return value
   }
 }
+
+// swiftlint:enable type_body_length function_body_length trailing_comma

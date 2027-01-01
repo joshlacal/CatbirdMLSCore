@@ -277,7 +277,7 @@ public enum MLSAppGroupStorage {
     didHashCacheLock.unlock()
 
     let canonical = try canonicalizeAccountDid(accountDid)
-    let hash = try accountDidHashHex(accountDid: canonical)
+    let hash = try MLSEngineErrorBridge.run { try accountDidHashHex(accountDid: canonical) }
 
     didHashCacheLock.lock()
     if cachedDidHashes.count >= 128 {
@@ -324,7 +324,9 @@ public enum MLSAppGroupStorage {
     try FileManager.default.createDirectory(at: storageRoot, withIntermediateDirectories: true)
     let mlsDir = mlsDirectoryURL(storageRoot: storageRoot)
     try FileManager.default.createDirectory(at: mlsDir, withIntermediateDirectories: true)
-    let report = try wipePreCutoverLocalArtifacts(storageRoot: storageRoot.path)
+    let report = try MLSEngineErrorBridge.run {
+      try wipePreCutoverLocalArtifacts(storageRoot: storageRoot.path)
+    }
     try applyProtectionAttributes(toDirectoryAndContents: mlsDir)
     return report
   }
@@ -1240,13 +1242,15 @@ public final class MLSClientCoordinator {
       Self.ffiDispatchQueue.async {
         continuation.resume(with: Result {
           let preWipe = try MLSAppGroupStorage.prepareStorageRoot(storageRootURL)
-          let client = try CatbirdMlsClient.openForSession(
-            config: normalizedConfig,
-            approvingMemberDid: approvingMemberDid,
-            keystore: keystore,
-            transport: safeTransport,
-            observer: bridge
-          )
+          let client = try MLSEngineErrorBridge.run {
+            try CatbirdMlsClient.openForSession(
+              config: normalizedConfig,
+              approvingMemberDid: approvingMemberDid,
+              keystore: keystore,
+              transport: safeTransport,
+              observer: bridge
+            )
+          }
           let mlsDir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
           try MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: mlsDir)
           let sdkWipe = client.preCutoverWipeReport()
@@ -1653,10 +1657,6 @@ public final class MLSClientCoordinator {
       try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir) }
       scheduleBackgroundOutboxDrain()
       throw CatbirdMLS.MlsError.SyncIncomplete(message: message)
-    } catch CatbirdMLS.MlsFfiError.SyncIncomplete(let applied, let failures) {
-      try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir) }
-      scheduleBackgroundOutboxDrain()
-      throw CatbirdMLS.MlsFfiError.SyncIncomplete(applied: applied, failures: failures)
     }
     if synced > 0 {
       scheduleBackgroundOutboxDrain()
@@ -1741,7 +1741,7 @@ public final class MLSClientCoordinator {
         prepareTicket: {
           try await withCheckedThrowingContinuation { continuation in
             Self.ffiDispatchQueue.async {
-              continuation.resume(with: Result { try c.prepareSubscriptionTicket() })
+              continuation.resume(with: Result { try MLSEngineErrorBridge.run { try c.prepareSubscriptionTicket() } })
             }
           }
         },
@@ -1749,7 +1749,9 @@ public final class MLSClientCoordinator {
           try await withCheckedThrowingContinuation { continuation in
             Self.ffiDispatchQueue.async {
               continuation.resume(with: Result {
-                let count = try c.applyRealtimeEventFrame(frameBytes: frameBytes)
+                let count = try MLSEngineErrorBridge.run {
+                  try c.applyRealtimeEventFrame(frameBytes: frameBytes)
+                }
                 if count > 0 {
                   try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
                 }
@@ -2466,7 +2468,7 @@ public final class MLSClientCoordinator {
   nonisolated public static func parseQrRendezvousPayload(
     _ qrJson: String
   ) throws -> QrRendezvousQrPayload {
-    try CatbirdMLS.parseQrRendezvousPayload(qrJson: qrJson)
+    try MLSEngineErrorBridge.run { try CatbirdMLS.parseQrRendezvousPayload(qrJson: qrJson) }
   }
 
   public func listDevices() async throws -> [RegisteredDeviceInfo] {
@@ -2668,7 +2670,9 @@ public final class MLSClientCoordinator {
   nonisolated public static func parseInviteLinkUrl(
     _ rawUrlOrFragment: String
   ) throws -> ParsedInviteLinkDto {
-    try CatbirdMLS.parseInviteLinkUrl(rawUrlOrFragment: rawUrlOrFragment)
+    try MLSEngineErrorBridge.run {
+      try CatbirdMLS.parseInviteLinkUrl(rawUrlOrFragment: rawUrlOrFragment)
+    }
   }
 
   public func createInviteLink(
@@ -2775,7 +2779,9 @@ public final class MLSClientCoordinator {
     try await withCheckedThrowingContinuation { continuation in
       ffiDispatchQueue.async {
         continuation.resume(with: Result {
-          try ffiPrepareVoiceMessage(pcmPath: pcmPath, sampleRate: sampleRate)
+          try MLSEngineErrorBridge.run {
+            try ffiPrepareVoiceMessage(pcmPath: pcmPath, sampleRate: sampleRate)
+          }
         })
       }
     }
@@ -2785,7 +2791,7 @@ public final class MLSClientCoordinator {
     try await withCheckedThrowingContinuation { continuation in
       ffiDispatchQueue.async {
         continuation.resume(with: Result {
-          try ffiDecodeOpusToPcm(opusData: opusData)
+          try MLSEngineErrorBridge.run { try ffiDecodeOpusToPcm(opusData: opusData) }
         })
       }
     }
@@ -3020,7 +3026,7 @@ public final class MLSClientCoordinator {
   ) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in
       ffiDispatchQueue.async {
-        continuation.resume(with: Result { try operation() })
+        continuation.resume(with: Result { try MLSEngineErrorBridge.run(operation) })
       }
     }
   }
@@ -3037,7 +3043,7 @@ public final class MLSClientCoordinator {
             continuation.resume(throwing: CancellationError())
             return
           }
-          continuation.resume(with: Result { try operation() })
+          continuation.resume(with: Result { try MLSEngineErrorBridge.run(operation) })
         }
       }
     } onCancel: {
