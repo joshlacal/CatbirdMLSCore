@@ -108,7 +108,9 @@ def selected_records():
     if not SELECTED_INPUTS.is_file():
         raise RuntimeError(f"Selected input manifest is absent: {SELECTED_INPUTS}")
     manifest = json.loads(SELECTED_INPUTS.read_text())
-    by_name = {item["repository"]: item for item in manifest["repos"]}
+    raw_repos = manifest["repos"]
+    repo_items = raw_repos.values() if isinstance(raw_repos, dict) else raw_repos
+    by_name = {item["repository"]: item for item in repo_items}
     expected = {
         "CatbirdMLSCore": CORE,
         "Petrel": WORKSPACE / "Petrel",

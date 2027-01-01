@@ -92,6 +92,59 @@ extension RendezvousHandoffBundle: @unchecked Sendable {}
 extension QrRendezvousInitiatorHandle: @unchecked Sendable {}
 extension QrRendezvousResponderHandle: @unchecked Sendable {}
 extension WitnessCrossCheckReport: @unchecked Sendable {}
+extension MlsFfiError: @unchecked Sendable {}
+extension SyncFailureCode: @unchecked Sendable {}
+extension ConversationSyncFailureItem: @unchecked Sendable {}
+extension PlatformCallbackError: @unchecked Sendable {}
+extension WorkspaceClient: @unchecked Sendable {}
+extension WorkspaceBinding: @unchecked Sendable {}
+extension WorkspaceBindingStatus: @unchecked Sendable {}
+extension ChannelPostPolicy: @unchecked Sendable {}
+extension ChannelHistoryPolicy: @unchecked Sendable {}
+extension SessionIdentityContext: @unchecked Sendable {}
+extension MlsSessionRouting: @unchecked Sendable {}
+extension WorkspaceConfigDto: @unchecked Sendable {}
+extension CategoryRecordDto: @unchecked Sendable {}
+extension ChannelRecordDto: @unchecked Sendable {}
+extension WorkspaceSummary: @unchecked Sendable {}
+extension JoinedGroupWithoutChannels: @unchecked Sendable {}
+extension CreateWorkspaceInput: @unchecked Sendable {}
+extension EnableChannelsInput: @unchecked Sendable {}
+extension CreateChannelInput: @unchecked Sendable {}
+extension JoinChannelInput: @unchecked Sendable {}
+extension UpdateChannelCategoryInput: @unchecked Sendable {}
+extension ChannelReconciliationOutcome: @unchecked Sendable {}
+extension ChannelMessageRow: @unchecked Sendable {}
+extension WorkspaceRoleUpdate: @unchecked Sendable {}
+extension WorkspaceDriftReport: @unchecked Sendable {}
+extension PostPolicyRejectionRecord: @unchecked Sendable {}
+extension WorkspaceDiscoveryResult: @unchecked Sendable {}
+extension InitializeWorkspaceSpacesInput: @unchecked Sendable {}
+extension InitializedWorkspaceSpaces: @unchecked Sendable {}
+extension WorkspaceMemberEntryDto: @unchecked Sendable {}
+extension WorkspaceChannelSpaceDto: @unchecked Sendable {}
+extension WorkspaceSnapshotDto: @unchecked Sendable {}
+extension ChannelNotificationMode: @unchecked Sendable {}
+extension ChannelRosterParticipant: @unchecked Sendable {}
+extension ChannelRosterLeaf: @unchecked Sendable {}
+extension PaginatedRosterPage: @unchecked Sendable {}
+extension ChannelVerificationProgress: @unchecked Sendable {}
+extension ChannelD1QuarantineRecord: @unchecked Sendable {}
+extension ChannelHistoryVisibilityDto: @unchecked Sendable {}
+extension ChannelEraStateDto: @unchecked Sendable {}
+extension ChannelScrollbackSource: @unchecked Sendable {}
+extension VerifiedChannelArchiveMessage: @unchecked Sendable {}
+extension ChannelScrollbackPage: @unchecked Sendable {}
+extension ChannelArchiveFlushReport: @unchecked Sendable {}
+extension ChannelArchiveIndexerConfig: @unchecked Sendable {}
+extension CachedChannelArchiveToken: @unchecked Sendable {}
+extension PartridgeV2GoldenVectorReport: @unchecked Sendable {}
+extension ChannelAuthOutageState: @unchecked Sendable {}
+extension ChannelDelegationLeaseRecord: @unchecked Sendable {}
+extension DelegationRefreshSlotAcquisition: @unchecked Sendable {}
+extension ChannelDelegationErrorKind: @unchecked Sendable {}
+extension JoinChannelOd1cInput: @unchecked Sendable {}
+extension SetWorkspaceBindingResult: @unchecked Sendable {}
 
 /// Sequenced security-relevant `PlatformChangeEvent` delivered by the Rust SDK (`P0 S4`).
 /// Preserved in a bounded ring buffer on `MLSClientCoordinator` so burst batches never drop
@@ -387,6 +440,27 @@ public enum MLSAppGroupStorage {
 
 public enum MLSPushExtensionProcessor {
   public static let genericFallbackBody = "New encrypted message"
+  /// Static fallback body emitted by `catbird-mls` for content-free wakes on `channel`
+  /// conversations with `> 100` active leaves (`Spec §6.2 #7`, `7A`).
+  public static let contentFreeChannelFallbackBody = "New channel message"
+
+  /// Returns `true` when the wake carries no inline ciphertext (e.g., `channel` `> 100` leaves
+  /// content-free wakes where `ciphertext` is omitted and the NSE must skip inline decryption).
+  public static func isContentFreeWake(_ wake: PushWakePayload) -> Bool {
+    wake.inlineCiphertext == nil
+  }
+
+  /// Returns `true` when `preview` is a Rust-produced content-free fallback for a large channel
+  /// (`> 100` leaves) that skipped inline decrypt and entry fetching inside the NSE.
+  public static func isContentFreeChannelFallback(
+    _ preview: NotificationPreview,
+    wake: PushWakePayload
+  ) -> Bool {
+    preview.fallbackGeneric
+      && preview.isDisplayable
+      && isContentFreeWake(wake)
+      && preview.body == contentFreeChannelFallbackBody
+  }
 
   /// Normalized check matching Rust `PushWakeKind::parse` (`P0 S4`) so iOS NSE and Rust
   /// `catbird-mls` push processor classify `DeviceAdded` security wakes identically.
@@ -1090,7 +1164,7 @@ public final class MLSClientCoordinator {
   @ObservationIgnored private var reportedUnrecognizedOwnDevices: Set<String> = []
   private static let maxRecentSecurityEvents = 64
 
-  @ObservationIgnored private let client: CatbirdMlsClient
+  @ObservationIgnored let client: CatbirdMlsClient
   @ObservationIgnored private let petrelTransport: PetrelPlatformTransport?
   @ObservationIgnored private let observerBridge: CoordinatorObserverBridge
   @ObservationIgnored private let outboxDrainCoalescer = OutboxDrainCoalescer()
@@ -1135,6 +1209,22 @@ public final class MLSClientCoordinator {
     keystore: PlatformKeyStore,
     transport: PlatformTransport
   ) async throws -> MLSClientCoordinator {
+    try await openForSession(
+      config: config,
+      approvingMemberDid: nil,
+      keystore: keystore,
+      transport: transport
+    )
+  }
+
+  /// Opens a `CatbirdMlsClient` tagged with optional OAuth group-session `approvingMemberDid`
+  /// (`Session.member` when `"Acting as @group via @member"`, `Spec §9.2`).
+  nonisolated public static func openForSession(
+    config: CatbirdMlsClientConfig,
+    approvingMemberDid: String?,
+    keystore: PlatformKeyStore,
+    transport: PlatformTransport
+  ) async throws -> MLSClientCoordinator {
     let canonicalDid = try MLSAppGroupStorage.canonicalizeAccountDid(config.accountDid)
     let storageRootURL = URL(fileURLWithPath: config.storageRoot, isDirectory: true)
     var normalizedConfig = config
@@ -1150,8 +1240,9 @@ public final class MLSClientCoordinator {
       Self.ffiDispatchQueue.async {
         continuation.resume(with: Result {
           let preWipe = try MLSAppGroupStorage.prepareStorageRoot(storageRootURL)
-          let client = try CatbirdMlsClient.open(
+          let client = try CatbirdMlsClient.openForSession(
             config: normalizedConfig,
+            approvingMemberDid: approvingMemberDid,
             keystore: keystore,
             transport: safeTransport,
             observer: bridge
@@ -1562,6 +1653,10 @@ public final class MLSClientCoordinator {
       try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir) }
       scheduleBackgroundOutboxDrain()
       throw CatbirdMLS.MlsError.SyncIncomplete(message: message)
+    } catch CatbirdMLS.MlsFfiError.SyncIncomplete(let applied, let failures) {
+      try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir) }
+      scheduleBackgroundOutboxDrain()
+      throw CatbirdMLS.MlsFfiError.SyncIncomplete(applied: applied, failures: failures)
     }
     if synced > 0 {
       scheduleBackgroundOutboxDrain()
@@ -2914,7 +3009,7 @@ public final class MLSClientCoordinator {
     }
   }
 
-  private func runOffMain<T: Sendable>(
+  func runOffMain<T: Sendable>(
     _ operation: @escaping @Sendable () throws -> T
   ) async throws -> T {
     try await Self.runOffMain(operation)
@@ -3179,5 +3274,13 @@ extension CatbirdMLS.MlsError {
       return []
     }
     return Set(message.matches(of: pattern).map { String($0.output.1) })
+  }
+}
+
+extension CatbirdMLS.MlsFfiError {
+  /// The conversations a structured `MlsFfiError.SyncIncomplete` names, or `nil` for other cases.
+  public var syncIncompleteConversationIDs: Set<String>? {
+    guard case .SyncIncomplete(_, let failures) = self else { return nil }
+    return Set(failures.map(\.conversationId))
   }
 }
