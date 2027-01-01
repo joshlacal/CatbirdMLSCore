@@ -67,6 +67,15 @@ def verify(expected, run, artifact, workspace):
         ffi.require(sum(e.file_size for e in entries) < 8 * 1024**3, 'Unexpected outer artifact size')
         for entry in entries:
             archive.extract(entry, unpacked)
+    return verify_unpacked(
+        expected, unpacked, workspace,
+        {'artifact_id': artifact['id'], 'artifact_digest': artifact['digest']},
+        'Verified remote build artifact; no native rebuild or publication.',
+    )
+
+
+def verify_unpacked(expected, unpacked, workspace, origin, scope):
+    """Check the framework archive, paired files and provenance, whoever built them."""
     support = unpacked / 'release-support'
     proof = load(support / 'ffi-provenance.json')
     ffi.require(proof['inputs']['sources'] == expected['sources'], 'Provenance source revisions mismatch')
@@ -115,11 +124,11 @@ def verify(expected, run, artifact, workspace):
     receipt = {
         'source_run_id': expected['source_run_id'], 'source_run_attempt': expected['source_run_attempt'],
         'source_head_sha': expected['sources']['CatbirdMLSCore'], 'sources': expected['sources'],
-        'artifact_id': artifact['id'], 'artifact_digest': artifact['digest'],
+        **origin,
         'archive_sha256': archive_sha, 'archive_size_bytes': binary.stat().st_size,
         'release_tag': expected['release_tag'], 'metadata_files_sha256': ffi.files(metadata),
         **({'features': features} if features is not None else {}),
-        'framework_file_count': len(actual_framework), 'scope': 'Verified remote build artifact; no native rebuild or publication.',
+        'framework_file_count': len(actual_framework), 'scope': scope,
     }
     ffi.save(metadata / 'handoff-receipt.json', receipt)
     print(json.dumps(receipt, indent=2))

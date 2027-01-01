@@ -5,11 +5,10 @@
 # Every input is fetched at its exact commit into fresh Git-only clones under a
 # work directory outside any jj checkout, laid out like the release workflow.
 # The output (CatbirdMLSFFI.xcframework.zip, its checksum and release-support/)
-# is a qualified local candidate. It is NOT publishable: publish-verified-ffi.yml
-# only accepts an artifact recorded by a GitHub Actions run of build-ffi.yml, and
-# the provenance here names a local run ID. Use it to qualify the inputs, to
-# test Catbird against the binary, or to decide whether a GitHub release run is
-# worth starting.
+# is a qualified local candidate whose provenance names a local run ID. After its
+# details are pinned in Scripts/ffi-release-inputs.json and the release PR is open,
+# Scripts/publish-local-ffi.py checks and publishes it. A candidate built with
+# --skip-swift-tests cannot be published.
 #
 # Run it in the cargo build slot:
 #   ctl run --slot cargo -- Scripts/local-ffi-release.sh \
@@ -178,7 +177,13 @@ cp release-support/Package.swift.committed Package.swift
 [[ "$status" -eq 0 ]] || { echo "Swift package verification failed" >&2; exit "$status"; }
 
 step "Archive the paired release and provenance"
-ditto -c -k --keepParent Sources/CatbirdMLSFFI.xcframework "$ASSET_NAME"
+# macOS tags files it creates with com.apple.provenance, which ditto would
+# otherwise store as "._" entries that are not part of the verified framework.
+ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent Sources/CatbirdMLSFFI.xcframework "$ASSET_NAME"
+if unzip -Z1 "$ASSET_NAME" | grep -E '(^|/)(\._|__MACOSX)'; then
+  echo "local-ffi-release.sh: the archive contains macOS metadata files" >&2
+  exit 1
+fi
 shasum -a 256 "$ASSET_NAME" > "$ASSET_NAME.sha256"
 python3 Scripts/ffi-release.py provenance
 
@@ -186,4 +191,4 @@ step "Done"
 echo "Candidate: $core/$ASSET_NAME"
 cat "$core/$ASSET_NAME.sha256"
 echo "Provenance: $core/release-support/ffi-provenance.json (run ${GITHUB_RUN_ID})"
-echo "Not publishable: publish-verified-ffi.yml requires a GitHub Actions build-ffi.yml artifact."
+echo "Next: pin it, open the release PR, then run Scripts/publish-local-ffi.py --candidate $workdir"
