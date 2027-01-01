@@ -73,7 +73,7 @@ Never boot or touch the `iPhone 18 Pro Max` simulator (`51D953A5-461C-42C0-A947-
 1. Commit or checkpoint Rust changes in `../catbird-mls`, `../catbird-atproto`, or `../labyrinth` first (receipts reject dirty working copies).
 2. Run `CMAKE_POLICY_VERSION_MINIMUM=3.5 ~/.cargo/bin/ctl run --slot xcode -- ./Scripts/rebuild-ffi.sh` (`CATBIRD_MLS_FEATURES=labyrinth` required; previous framework archived under `_trash/ffi-rebuild/<UTC>/`).
 3. Regenerate and verify `DevelopmentIntegration/spaces-apple-artifact-manifest.json` ([DevelopmentIntegration/README.md](DevelopmentIntegration/README.md)).
-4. Test via `DevelopmentIntegration/run-local.sh` inside `ctl run --slot xcode`. Publishing a new immutable FFI release requires CI Swift tests and Josh's approval.
+4. Test via `DevelopmentIntegration/run-local.sh` inside `ctl run --slot xcode`. Publishing a new immutable FFI release requires a full `Scripts/local-ffi-release.sh` run (Swift tests included) and Josh's approval. `Scripts/publish-local-ffi.py` checks and publishes that candidate from the Mac; GitHub Actions is turned off.
 
 Cross-process App+NSE contention, S2S federation, and `TornWriteVfs` mid-WAL power-loss tests run in `../catbird-sim`:
 ```bash
