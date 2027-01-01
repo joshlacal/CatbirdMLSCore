@@ -1,12 +1,13 @@
 {
-  "originHash" : "f093671abd6a56263f4a561fb1ee766f329a31e20aeb41cfc684003df7b0e8d6",
+  "originHash" : "c9fa642c0c780b859f46d770838a24edb5aff3a07be802bab5076a005d87efdd",
   "pins" : [
     {
       "identity" : "petrel",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/Petrel.git",
       "state" : {
-        "revision" : "e3c7df15838a70c047e57b8998be92f7414e4a7b"
+        "revision" : "c89d4f2fd1b9c880f2b1768ef2125a92d349d0d2",
+        "version" : "4.0.0"
       }
     },
     {
@@ -14,7 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/PetrelCatbird.git",
       "state" : {
-        "revision" : "337334b5c25e0ee5c0a2e9eeb6d5adace3a9cede"
+        "revision" : "58758bda25f4f1be5521e0df0b9d2e7b1ada3a7c",
+        "version" : "4.1.0"
       }
     },
     {

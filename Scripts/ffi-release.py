@@ -75,35 +75,34 @@ def files(root):
     return {str(p.relative_to(root)): sha(p) for p in sorted(root.rglob('*')) if p.is_file()}
 
 
-def dependency_pin(manifest, repository):
-    pattern = rf'url:\s*"https://github\.com/joshlacal/{repository}\.git",\s*revision:\s*"([0-9a-f]{{40}})"'
+def sdk_dependency_pin(package_dir, repository, *, allow_version_range=False):
+    manifest = (package_dir / 'Package.swift').read_text()
+    url = f'https://github.com/joshlacal/{repository}'
+    pattern = rf'url:\s*"{re.escape(url)}\.git",\s*(revision:|exact:|\.upToNextMinor\(from:|from:)\s*"([^"]+)"'
     matches = re.findall(pattern, manifest)
     require(len(matches) == 1, f'Expected one immutable {repository} dependency')
-    return matches[0]
-
-
-def sdk_dependency_pin(package_dir, repository):
-    manifest = (package_dir / 'Package.swift').read_text()
-    rev_pattern = rf'url:\s*"https://github\.com/joshlacal/{repository}\.git",\s*revision:\s*"([0-9a-f]{{40}})"'
-    rev_matches = re.findall(rev_pattern, manifest)
-    if rev_matches:
-        require(len(rev_matches) == 1, f'Expected one immutable {repository} dependency')
-        return rev_matches[0]
-    ver_pattern = rf'url:\s*"https://github\.com/joshlacal/{repository}\.git",\s*(?:\.upToNextMinor\(from:|from:|exact:)\s*"[^"]+"'
-    ver_matches = re.findall(ver_pattern, manifest)
-    require(len(ver_matches) == 1, f'Expected one immutable {repository} dependency')
+    requirement, value = matches[0]
+    if requirement == 'revision:':
+        require(re.fullmatch(r'[0-9a-f]{40}', value), f'Expected full commit SHA for {repository}')
+        return value
+    exact = requirement == 'exact:'
+    require(exact or allow_version_range, f'Expected exact version for {repository}')
     resolved_path = package_dir / 'Package.resolved'
     require(resolved_path.is_file(), f'Expected Package.resolved for versioned {repository} dependency')
     pins = json.loads(resolved_path.read_text()).get('pins', [])
-    expected_url = f'https://github.com/joshlacal/{repository}'
-    matched = [
-        p.get('state', {}).get('revision', '')
+    states = [
+        p.get('state', {})
         for p in pins
         if p.get('identity') == repository.lower()
-        and p.get('location', '').removesuffix('.git') == expected_url
+        and p.get('location', '').removesuffix('.git') == url
     ]
-    require(len(matched) == 1 and re.fullmatch(r'[0-9a-f]{40}', matched[0]), f'Expected one pinned {repository} revision in Package.resolved')
-    return matched[0]
+    require(len(states) == 1, f'Expected one pinned {repository} revision in Package.resolved')
+    state = states[0]
+    revision = state.get('revision', '')
+    require(re.fullmatch(r'[0-9a-f]{40}', revision), f'Expected full commit SHA for {repository} in Package.resolved')
+    if exact:
+        require(state.get('version') == value, f'{repository} version differs from Package.resolved')
+    return revision
 
 
 def local_manifest(manifest):
@@ -263,8 +262,9 @@ def preflight(root):
     manifest = (root / 'Package.swift').read_text()
     local_manifest(manifest)
     for name in ('Petrel', 'PetrelCatbird'):
-        require(dependency_pin(manifest, name) == sources[name], f'Core {name} pin differs from workflow input')
-    require(sdk_dependency_pin(root.parent / 'PetrelCatbird', 'Petrel') == sources['Petrel'], 'SDK Petrel pin differs from Core')
+        require(sdk_dependency_pin(root, name) == sources[name], f'Core {name} pin differs from workflow input')
+    overlay_pin = sdk_dependency_pin(root.parent / 'PetrelCatbird', 'Petrel', allow_version_range=True)
+    require(overlay_pin == sources['Petrel'], 'SDK Petrel pin differs from Core')
     support = root / 'release-support'
     support.mkdir(exist_ok=False)
     bundle_fingerprint = source_bundle_fingerprint(native)

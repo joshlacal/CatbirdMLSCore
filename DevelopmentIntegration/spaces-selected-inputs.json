@@ -4,41 +4,41 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "e8097686d46ecd5ba4f9370904e19f10996eb1a7",
-      "source_jj_commit": "e8097686d46ecd5ba4f9370904e19f10996eb1a7"
+      "source_git_head": "9029327e6e9facc8a55313b3b2af9318318182d1",
+      "source_jj_commit": "9029327e6e9facc8a55313b3b2af9318318182d1"
     },
     "Petrel": {
       "path": "Petrel",
       "repository": "Petrel",
-      "source_git_head": "e3c7df15838a70c047e57b8998be92f7414e4a7b",
-      "source_jj_commit": "e3c7df15838a70c047e57b8998be92f7414e4a7b"
+      "source_git_head": "c89d4f2fd1b9c880f2b1768ef2125a92d349d0d2",
+      "source_jj_commit": "c89d4f2fd1b9c880f2b1768ef2125a92d349d0d2"
     },
     "PetrelCatbird": {
       "path": "PetrelCatbird",
       "repository": "PetrelCatbird",
-      "source_git_head": "337334b5c25e0ee5c0a2e9eeb6d5adace3a9cede",
-      "source_jj_commit": "337334b5c25e0ee5c0a2e9eeb6d5adace3a9cede"
+      "source_git_head": "58758bda25f4f1be5521e0df0b9d2e7b1ada3a7c",
+      "source_jj_commit": "58758bda25f4f1be5521e0df0b9d2e7b1ada3a7c"
     },
     "catbird-atproto": {
       "path": "catbird-atproto",
       "repository": "catbird-atproto",
-      "source_git_head": "a6ab4f711d22f492602930ec107bb8936f7fd9ab",
-      "source_jj_commit": "a6ab4f711d22f492602930ec107bb8936f7fd9ab"
+      "source_git_head": "0a13d460e622741bbe20d5de5ca36127754579ed",
+      "source_jj_commit": "0a13d460e622741bbe20d5de5ca36127754579ed"
     },
     "catbird-mls": {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "dfa06f0516cc64815e25463811d342f491c831d6",
-      "source_jj_commit": "dfa06f0516cc64815e25463811d342f491c831d6"
+      "source_git_head": "54abefc71ef6b94b958c681da10ae67a2e8f6bb9",
+      "source_jj_commit": "54abefc71ef6b94b958c681da10ae67a2e8f6bb9"
     },
     "labyrinth": {
       "path": "labyrinth",
       "repository": "labyrinth",
-      "source_git_head": "b8c2ece066c7867e05cf5b5f832b824002b7843d",
-      "source_jj_commit": "b8c2ece066c7867e05cf5b5f832b824002b7843d"
+      "source_git_head": "af86da1ca070b422183e2be4deed7c7ae732bf37",
+      "source_jj_commit": "af86da1ca070b422183e2be4deed7c7ae732bf37"
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.63 Apple framework is built from catbird-mls dfa06f05 and labyrinth b8c2ece0 on all seven architectures, with Petrel e3c7df15 (3.5.0) and PetrelCatbird 337334b5. The generated Swift bindings are unchanged from v1.5.60. It is built with the default version 5 backup writer.",
+  "scope": "The v1.5.64 Apple framework is built from catbird-mls 54abefc7 and labyrinth af86da1c on all seven architectures, with Petrel c89d4f2f (4.0.0) and PetrelCatbird 58758bda (4.1.0). It adds channels. It is built on the maintainer's Mac with Scripts/local-ffi-release.sh, with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }

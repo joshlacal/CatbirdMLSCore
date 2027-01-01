@@ -146,6 +146,43 @@ class ReleaseGuards(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SDK Petrel pin differs'):
             ffi.preflight(self.root)
 
+    def test_core_exact_version_must_match_resolved_version_and_build_revision(self):
+        manifest = self.manifest()
+        resolved = self.root / 'Package.resolved'
+        pins = []
+        for name in ('Petrel', 'PetrelCatbird'):
+            dependency = self.dependency(name)
+            manifest = manifest.replace(dependency, dependency.replace(
+                f'revision: "{self.revisions[name]}"', 'exact: "4.0.0"'))
+            pins.append({
+                'identity': name.lower(),
+                'location': f'https://github.com/joshlacal/{name}.git',
+                'state': {'revision': self.revisions[name], 'version': '4.0.0'},
+            })
+        self.write(self.root / 'Package.swift', manifest)
+        self.write(resolved, json.dumps({'pins': pins}))
+        ffi.preflight(self.root)
+
+        pins[0]['state']['version'] = '4.0.1'
+        self.write(resolved, json.dumps({'pins': pins}))
+        with self.assertRaisesRegex(ValueError, 'Petrel version differs'):
+            ffi.preflight(self.root)
+
+        pins[0]['state'] = {'revision': 'f' * 40, 'version': '4.0.0'}
+        self.write(resolved, json.dumps({'pins': pins}))
+        with self.assertRaisesRegex(ValueError, 'Core Petrel pin differs'):
+            ffi.preflight(self.root)
+
+    def test_core_rejects_a_version_range_even_with_a_resolved_pin(self):
+        self.write(self.root / 'Package.swift', self.manifest().replace(
+            f'revision: "{self.revisions["Petrel"]}"', 'from: "4.0.0"'))
+        self.write(self.root / 'Package.resolved', json.dumps({
+            'pins': [{'identity': 'petrel', 'location': 'https://github.com/joshlacal/Petrel.git',
+                      'state': {'revision': self.revisions['Petrel'], 'version': '4.0.0'}}]
+        }))
+        with self.assertRaisesRegex(ValueError, 'Expected exact version for Petrel'):
+            ffi.preflight(self.root)
+
     def test_rejects_local_only_manifest(self):
         self.write(self.root / 'Package.swift', ffi.local_manifest(self.manifest()))
         with self.assertRaisesRegex(ValueError, 'public URL'):
@@ -180,7 +217,8 @@ class ReleaseGuards(unittest.TestCase):
 
     def test_public_manifest_rewrite_preserves_dependency_pins(self):
         value = ffi.local_manifest(self.manifest())
-        self.assertEqual(ffi.dependency_pin(value, 'PetrelCatbird'), self.revisions['PetrelCatbird'])
+        self.write(self.root / 'Package.swift', value)
+        self.assertEqual(ffi.sdk_dependency_pin(self.root, 'PetrelCatbird'), self.revisions['PetrelCatbird'])
         self.assertIn('path: "Sources/CatbirdMLSFFI.xcframework"', value)
 
     def test_provenance_rejects_framework_mutation_after_build(self):

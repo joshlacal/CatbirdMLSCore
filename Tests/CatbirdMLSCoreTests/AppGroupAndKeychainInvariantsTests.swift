@@ -1061,8 +1061,10 @@ final class AppGroupAndKeychainInvariantsTests: XCTestCase {
       XCTFail("Expected enrollDevice to fail when transport throws ArbitraryForeignCallbackError")
     } catch let mlsError as CatbirdMLS.MlsError {
       XCTAssertFalse(String(describing: mlsError).isEmpty)
+    } catch let ffiError as CatbirdMLS.MlsFfiError {
+      XCTAssertFalse(String(describing: ffiError).isEmpty)
     } catch {
-      XCTFail("Expected CatbirdMLS.MlsError across UniFFI, got \(error)")
+      XCTFail("Expected CatbirdMLS.MlsError or MlsFfiError across UniFFI, got \(error)")
     }
 
     await coordinator.close()

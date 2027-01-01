@@ -1,6 +1,6 @@
 # OSV Scanner configuration for CatbirdMLSCore.
 # Documented, time-bounded waivers for unfixable or unmaintained transitive
-# advisories in the pinned native catbird-mls@dfa06f051 Cargo.lock
+# advisories in the pinned native catbird-mls Cargo.lock
 # (Scripts/ffi-release-inputs.json).
 
 [[IgnoredVulns]]

@@ -318,16 +318,34 @@ public enum NetGuardFirstPartyExemption {
 public struct NetGuardPeerObservation: Sendable, Equatable {
   public let isProxyConnection: Bool
   public let remoteAddress: String?
+  public let requestURL: URL?
 
-  public init(isProxyConnection: Bool, remoteAddress: String?) {
+  public init(isProxyConnection: Bool, remoteAddress: String?, requestURL: URL? = nil) {
     self.isProxyConnection = isProxyConnection
     self.remoteAddress = remoteAddress
+    self.requestURL = requestURL
+  }
+
+  var isPublicOrProxy: Bool {
+    if isProxyConnection {
+      return true
+    }
+    guard let address = remoteAddress, !address.isEmpty else {
+      return false
+    }
+    return NetGuardAddressPolicy.isPublicAddressString(address)
   }
 
   @Sendable public static func observations(from metrics: URLSessionTaskMetrics) -> [NetGuardPeerObservation] {
     metrics.transactionMetrics
       .filter { $0.resourceFetchType == .networkLoad }
-      .map { NetGuardPeerObservation(isProxyConnection: $0.isProxyConnection, remoteAddress: $0.remoteAddress) }
+      .map {
+        NetGuardPeerObservation(
+          isProxyConnection: $0.isProxyConnection,
+          remoteAddress: $0.remoteAddress,
+          requestURL: $0.request.url
+        )
+      }
   }
 
   /// True when at least one connection was made and every one reached a public address.
@@ -337,15 +355,7 @@ public struct NetGuardPeerObservation: Sendable, Equatable {
     guard !peers.isEmpty else {
       return false
     }
-    return peers.allSatisfy { peer in
-      if peer.isProxyConnection {
-        return true
-      }
-      guard let address = peer.remoteAddress, !address.isEmpty else {
-        return false
-      }
-      return NetGuardAddressPolicy.isPublicAddressString(address)
-    }
+    return peers.allSatisfy(\.isPublicOrProxy)
   }
 }
 

@@ -67,6 +67,15 @@ def verify(expected, run, artifact, workspace):
         ffi.require(sum(e.file_size for e in entries) < 8 * 1024**3, 'Unexpected outer artifact size')
         for entry in entries:
             archive.extract(entry, unpacked)
+    return verify_unpacked(
+        expected, unpacked, workspace,
+        {'artifact_id': artifact['id'], 'artifact_digest': artifact['digest']},
+        'Verified remote build artifact; no native rebuild or publication.',
+    )
+
+
+def verify_unpacked(expected, unpacked, workspace, origin, scope):
+    """Check the framework archive, paired files and provenance, whoever built them."""
     support = unpacked / 'release-support'
     proof = load(support / 'ffi-provenance.json')
     ffi.require(proof['inputs']['sources'] == expected['sources'], 'Provenance source revisions mismatch')
@@ -115,11 +124,11 @@ def verify(expected, run, artifact, workspace):
     receipt = {
         'source_run_id': expected['source_run_id'], 'source_run_attempt': expected['source_run_attempt'],
         'source_head_sha': expected['sources']['CatbirdMLSCore'], 'sources': expected['sources'],
-        'artifact_id': artifact['id'], 'artifact_digest': artifact['digest'],
+        **origin,
         'archive_sha256': archive_sha, 'archive_size_bytes': binary.stat().st_size,
         'release_tag': expected['release_tag'], 'metadata_files_sha256': ffi.files(metadata),
         **({'features': features} if features is not None else {}),
-        'framework_file_count': len(actual_framework), 'scope': 'Verified remote build artifact; no native rebuild or publication.',
+        'framework_file_count': len(actual_framework), 'scope': scope,
     }
     ffi.save(metadata / 'handoff-receipt.json', receipt)
     print(json.dumps(receipt, indent=2))
@@ -184,7 +193,7 @@ def publication(root, expected, receipt, final_sha, tag, open_prs, repository='j
     checksum_line = f"{receipt['archive_sha256']}  {archive_name}\n".encode('ascii')
     ffi.require(checksum.is_file() and checksum.read_bytes() == checksum_line, 'Final archive checksum file does not match artifact')
     for name in ('Petrel', 'PetrelCatbird'):
-        ffi.require(ffi.dependency_pin(manifest, name) == expected['sources'][name], 'Final SDK dependency mismatch')
+        ffi.require(ffi.sdk_dependency_pin(root, name) == expected['sources'][name], 'Final SDK dependency mismatch')
     ffi.require(ffi.sha(root / 'Sources/CatbirdMLS/CatbirdMLS.swift') == receipt['metadata_files_sha256']['CatbirdMLS.swift'], 'Final Swift binding mismatch')
     ffi.require(expected['generated_swift_sha256'] == receipt['metadata_files_sha256']['CatbirdMLS.swift'], 'Published binding selection digest mismatch')
     ffi.require(expected['archive_sha256'] == receipt['archive_sha256'], 'Published archive selection digest mismatch')

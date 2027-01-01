@@ -930,20 +930,21 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     let r2 = try await device1.rescueConversationOnKick(conversationId: ep2)
     XCTAssertEqual(r2, 1)
 
+    // Setting up a share-backed recovery code rotates the mailbox by one (1 -> 2).
     let preRevocationCode = try await device1.setupRecoveryCode()
 
-    // The old iPad enrolls into the mailbox with the recovery code (Gate 3 rotation 1 -> 2), then
-    // Device 1 revokes its Labyrinth device key (2 -> 3), re-keys the recovery code at Epoch 3
+    // The old iPad enrolls into the mailbox with the recovery code (Gate 3 rotation 2 -> 3), then
+    // Device 1 revokes its Labyrinth device key (3 -> 4), re-keys the recovery code at Epoch 4
     // (revocation invalidates pre-revocation recovery codes), rescues Epoch 3, and wipes itself.
     let ipad = try await open(try device(did: aliceDid, deviceId: ipadDeviceId, label: "OldIPad"))
     _ = try await ipad.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
     let ipadStatus = try await ipad.restoreWithRecoveryCode(preRevocationCode)
-    XCTAssertEqual(ipadStatus.epochSeq, 2)
+    XCTAssertEqual(ipadStatus.epochSeq, 3)
     await ipad.close()
     let oldIPadKey = try XCTUnwrap(network.labyrinthDeviceKeyHex(account: aliceDid, chatDeviceId: ipadDeviceId))
 
     let revocation = try await device1.revokeLabyrinthDevice(targetDeviceId: oldIPadKey)
-    XCTAssertEqual(revocation.status.epochSeq, 3)
+    XCTAssertEqual(revocation.status.epochSeq, 4)
     XCTAssertTrue(revocation.status.recoveryNeedsAttention)
     let persistedAttentionStatus = try await device1.labyrinthStatus()
     XCTAssertTrue(
@@ -981,7 +982,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     try await device1.signOutAndWipe()
 
     // Device 2 verifies pre-revocation code rejection, then restores with re-keyed code
-    // (backward 3->2->1->0, rotates 3->4), rescues Epoch 4, wipes Device 2
+    // (backward 4->3->2->1->0, rotates 4->5), rescues Epoch 4, wipes Device 2
     let device2 = try await open(try device(did: aliceDid, deviceId: "a11ce005-0000-4000-8000-000000000002", label: "Dev2"))
     _ = try await device2.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
     do {
@@ -991,7 +992,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       // Expected: pre-revocation recovery code invalidated on device revocation.
     }
     let st2 = try await device2.restoreWithRecoveryCode(recoveryCode)
-    XCTAssertEqual(st2.epochSeq, 4)
+    XCTAssertEqual(st2.epochSeq, 5)
 
     for cid in [ep1, ep2, ep3] {
       let count = try await device2.restoreConversationFromOwnerMailbox(conversationId: cid)
@@ -1017,11 +1018,11 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
     XCTAssertEqual(r4, 1)
     try await device2.signOutAndWipe()
 
-    // Device 3 restores with the SAME 40-char recoveryCode from Device 1 (rotates 4->5) and recovers all 4 epochs!
+    // Device 3 restores with the SAME 40-char recoveryCode from Device 1 (rotates 5->6) and recovers all 4 epochs!
     let device3 = try await open(try device(did: aliceDid, deviceId: "a11ce005-0000-4000-8000-000000000003", label: "Dev3"))
     _ = try await device3.enrollDevice(grantedScopes: MLSAppGroupStorage.requiredSpacesScopes)
     let st3 = try await device3.restoreWithRecoveryCode(recoveryCode)
-    XCTAssertEqual(st3.epochSeq, 5)
+    XCTAssertEqual(st3.epochSeq, 6)
 
     for cid in [ep1, ep2, ep3, ep4] {
       let count = try await device3.restoreConversationFromOwnerMailbox(conversationId: cid)
@@ -1281,7 +1282,7 @@ final class MLSLabyrinthOutboxAndRestoreE2ETests: XCTestCase {
       var description: String { "blocked-thread" }
     }
     var visitedOrder: [String] = []
-    let aggregated = await MLSClientCoordinator.aggregateArchivedHistoryRestore(
+    let aggregated = try await MLSClientCoordinator.aggregateArchivedHistoryRestore(
       activeConversationIds: ["c-active-1", "c-shared", "c-active-1"],
       archivedThreads: ArchivedThreadList(
         threads: [
