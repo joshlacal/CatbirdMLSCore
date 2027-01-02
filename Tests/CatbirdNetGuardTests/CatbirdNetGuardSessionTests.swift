@@ -1,6 +1,9 @@
 import CatbirdNetGuard
 import Foundation
 import Testing
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 @Suite("CatbirdNetGuard DNS cache and bounded session", .serialized)
 struct CatbirdNetGuardSessionTests {
@@ -180,7 +183,7 @@ struct CatbirdNetGuardSessionTests {
     let request = try URLRequest(url: #require(URL(string: "https://invalidated.example/x")))
     session.invalidateAndCancel()
     // Invalidation lands on the session's own queue. Wait for it, so the request cannot win the race.
-    _ = await session.underlyingSession.allTasks
+    await waitForSessionQueue(session)
 
     do {
       _ = try await session.perform(request, policy: NetGuardHTTPRequestPolicy(maximumBytes: 1024))
@@ -196,7 +199,7 @@ struct CatbirdNetGuardSessionTests {
     let request = try URLRequest(url: #require(URL(string: "https://invalidated-sync.example/x")))
     session.invalidateAndCancel()
     // Same wait as above: without it an unguarded task could be created before invalidation lands.
-    _ = await session.underlyingSession.allTasks
+    await waitForSessionQueue(session)
 
     let outcome: Result<NetGuardHTTPResponse, any Error> = await withCheckedContinuation { continuation in
       DispatchQueue.global().async {
@@ -278,101 +281,5 @@ private actor ChunkSignal {
         waiter = continuation
       }
     }
-  }
-}
-
-final class NetGuardStubProtocol: URLProtocol, @unchecked Sendable {
-  enum Route: Sendable {
-    case body(mime: String, chunks: [Data])
-    case redirect(destination: String)
-    case stalledAfterFirstChunk(mime: String, firstChunk: Data, onFirstChunk: @Sendable () -> Void)
-  }
-
-  private struct Entry {
-    var route: Route
-    var headers: [String: String] = [:]
-    var lastURL: URL?
-  }
-
-  private static let lock = NSLock()
-  private nonisolated(unsafe) static var entries: [String: Entry] = [:]
-  private let instanceLock = NSLock()
-  private nonisolated(unsafe) var stopped = false
-
-  static func install(host: String, route: Route) {
-    lock.withLock { entries[host] = Entry(route: route) }
-  }
-
-  static func lastHeaders(host: String) -> [String: String] {
-    lock.withLock { entries[host]?.headers ?? [:] }
-  }
-
-  static func lastURL(host: String) -> URL? {
-    lock.withLock { entries[host]?.lastURL }
-  }
-
-  override static func canInit(with _: URLRequest) -> Bool {
-    true
-  }
-
-  override static func canonicalRequest(for request: URLRequest) -> URLRequest {
-    request
-  }
-
-  override func startLoading() {
-    guard let url = request.url, let host = url.host else {
-      client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-      return
-    }
-    let route = Self.lock.withLock { () -> Route? in
-      Self.entries[host]?.headers = request.allHTTPHeaderFields ?? [:]
-      Self.entries[host]?.lastURL = url
-      return Self.entries[host]?.route
-    }
-    switch route {
-    case let .redirect(target)?:
-      guard let targetURL = URL(string: target),
-            let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": target])
-      else {
-        client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-        return
-      }
-      var next = URLRequest(url: targetURL)
-      next.httpMethod = "GET"
-      next.allHTTPHeaderFields = request.allHTTPHeaderFields
-      client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
-      // When the session declines the redirect (e.g. .stopAndReturnResponse), URLSession does not
-      // call stopLoading() and instead waits for the protocol to deliver the 302 response and finish.
-      DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { [self] in
-        let isStopped = instanceLock.withLock { stopped }
-        guard !isStopped else { return }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocolDidFinishLoading(self)
-      }
-    case let .body(mime, chunks)?:
-      guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime]) else {
-        client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-        return
-      }
-      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-      for chunk in chunks {
-        client?.urlProtocol(self, didLoad: chunk)
-      }
-      client?.urlProtocolDidFinishLoading(self)
-    case let .stalledAfterFirstChunk(mime, firstChunk, onFirstChunk)?:
-      guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime]) else {
-        client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-        return
-      }
-      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-      client?.urlProtocol(self, didLoad: firstChunk)
-      onFirstChunk()
-    case nil:
-      client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
-    }
-  }
-
-  override func stopLoading() {
-    instanceLock.withLock { stopped = true }
   }
 }

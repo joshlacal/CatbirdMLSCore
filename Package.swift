@@ -334,7 +334,9 @@ let package = Package(
     ),
     .target(
       name: "CatbirdNetGuard",
-      dependencies: []
+      dependencies: [
+        .product(name: "PetrelNetGuard", package: "Petrel"),
+      ]
     ),
     .target(
       name: "CatbirdMLSCore",

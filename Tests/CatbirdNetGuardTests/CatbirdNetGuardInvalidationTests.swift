@@ -2,6 +2,9 @@ import CatbirdNetGuard
 import Dispatch
 import Foundation
 import Testing
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 @Suite("CatbirdNetGuard Session Invalidation Safety", .serialized)
 struct CatbirdNetGuardInvalidationTests {
@@ -195,7 +198,9 @@ struct CatbirdNetGuardInvalidationTests {
     }
 
     // Wait briefly for didBecomeInvalidWithError delegate callback to mark session invalid.
-    _ = await session.underlyingSession.allTasks
+    #if canImport(Darwin)
+      _ = await session.underlyingSession.allTasks
+    #endif
     try await Task.sleep(for: .milliseconds(25))
 
     do {

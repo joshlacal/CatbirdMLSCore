@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 final class NetGuardSyncWaiter: @unchecked Sendable {
   private let lock = NSLock()
@@ -107,17 +110,19 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
   }
 
-  func urlSession(
-    _ session: URLSession,
-    didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-  ) {
-    if let delegate = trustDelegate, let handle = delegate.urlSession(_:didReceive:completionHandler:) {
-      handle(session, challenge, completionHandler)
-    } else {
-      completionHandler(.performDefaultHandling, nil)
+  #if canImport(Darwin)
+    func urlSession(
+      _ session: URLSession,
+      didReceive challenge: URLAuthenticationChallenge,
+      completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+      if let delegate = trustDelegate, let handle = delegate.urlSession(_:didReceive:completionHandler:) {
+        handle(session, challenge, completionHandler)
+      } else {
+        completionHandler(.performDefaultHandling, nil)
+      }
     }
-  }
+  #endif
 
   func urlSession(
     _: URLSession,

@@ -1,6 +1,9 @@
 import CatbirdNetGuard
 import Foundation
 import Testing
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 extension CatbirdNetGuardSessionTests {
   @Test func exemptToNonExemptRedirectBlocksNonPublicPeerAndReportsRedirectHost() async throws {
