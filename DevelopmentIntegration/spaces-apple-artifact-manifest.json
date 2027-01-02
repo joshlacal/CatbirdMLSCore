@@ -38,8 +38,8 @@
         "size_bytes": 66
       },
       "ios-arm64/libCatbirdMLSFFI.a": {
-        "sha256": "246c35bbda66cda93256363f198dfda3f1ba288f4b7a53d2d27e9a86d62fd03a",
-        "size_bytes": 917601040
+        "sha256": "4c76b4b6525df77c0ee93859e1a253f46151dd3076625c8e0a5fd55a3d13b2c6",
+        "size_bytes": 917615920
       },
       "ios-arm64_x86_64-maccatalyst/Headers/CatbirdMLSFFI.h": {
         "sha256": "4ec9d9541e7de124b01bf516603190b04337dee4ae57213c669df72eb960d041",
@@ -50,8 +50,8 @@
         "size_bytes": 66
       },
       "ios-arm64_x86_64-maccatalyst/libCatbirdMLSFFI.a": {
-        "sha256": "2c30c4c38efb6ae4861891acb11121d0c4d01017e167424ba256a1c7a678a71b",
-        "size_bytes": 1841788808
+        "sha256": "450d6331c7db4ab45485bfdcac23a5ea44f304964008e424efc0168ce2e2c202",
+        "size_bytes": 1841357904
       },
       "ios-arm64_x86_64-simulator/Headers/CatbirdMLSFFI.h": {
         "sha256": "4ec9d9541e7de124b01bf516603190b04337dee4ae57213c669df72eb960d041",
@@ -62,11 +62,11 @@
         "size_bytes": 66
       },
       "ios-arm64_x86_64-simulator/libCatbirdMLSFFI.a": {
-        "sha256": "bfec42437725241740dd92e375fa08555f860f1ec4cad4495eb32a7724027b9a",
-        "size_bytes": 1838386560
+        "sha256": "f2071d7a912b5b99b365e3c860e7eb76329e4d83ed1cebb39cf7ea18dd913b3b",
+        "size_bytes": 1838056600
       },
       "labyrinth-space-protocol.json": {
-        "sha256": "023b14d44cbdb775cb432f15a00c7261d8e575856b0aba52e27c9a4158640c63",
+        "sha256": "2254a0fce1ff235c647c93b02940582dc795bbace6723453fd6a4bd7c6ec1a37",
         "size_bytes": 782
       },
       "macos-arm64_x86_64/Headers/CatbirdMLSFFI.h": {
@@ -78,8 +78,8 @@
         "size_bytes": 66
       },
       "macos-arm64_x86_64/libCatbirdMLSFFI.a": {
-        "sha256": "a24c3d5a8480fa3ee41dabecff2373739960917fb8031aafc300efbca33cd39c",
-        "size_bytes": 1841987024
+        "sha256": "8f71fc08baf76f9de140cf5e8e759e95cb9ba37e7f9f00105f3fcb04cdaedd6b",
+        "size_bytes": 1841977192
       }
     },
     "libraries": [
@@ -128,11 +128,11 @@
       }
     ],
     "path": "../Sources/CatbirdMLSFFI.xcframework",
-    "sha256": "6f5071a689be00852e90f6bb07cbcbee48fbafcf503c5eca0630dea908395e71"
+    "sha256": "ef327e353f1cc7b07db8e12cbdd07027374992e8cab49c90d8d9b76415d3876e"
   },
   "identity": {
     "algorithm": "sha256",
-    "canonical_sha256": "04b9c7953a672acbd2307e955e27870842a822ac3266dc3038031bcab086b566"
+    "canonical_sha256": "55d066ae8c0800a6a104d98d9b1c2ee6d4bf8284232942fd5e2e1b8e3520e3cd"
   },
   "interface": {
     "generated_swift": {
@@ -158,7 +158,7 @@
       "Petrel": "../../Petrel",
       "PetrelCatbird": "../../PetrelCatbird"
     },
-    "manifest_sha256": "62b9ba2fff924d435c157b5a38f56ac9ccf1b3f2a673ee5ca55a87f1d0217b6e",
+    "manifest_sha256": "419aad2d4bd6131db16c08f22a1979359132c1363d70de33eab7bf35f374d786",
     "path": ".."
   },
   "qualification": "reviewed-source",
@@ -166,10 +166,10 @@
   "scope": "apple-native-uniffi",
   "selected_inputs": {
     "path": "spaces-selected-inputs.json",
-    "sha256": "b32560161a93d3255f15f73c2aba0474fd5531e84eaafcca8a2e9226a6f62cc8"
+    "sha256": "46ccbbafe924c51ad87fc23d7cd624318bc9462bea69c5f063075da862056bbe"
   },
   "source": {
-    "bundle_sha256": "f81e43b51ac571781030680b58ef7673d45f91f4611d1c63410ae8511de0e3c8",
+    "bundle_sha256": "6eaa9e4ff11674a5062db85ebe7ff2a88bd459a4fddae6679f51269f5271f614",
     "cargo_lock_sha256": "6fbaf885fe353ace5bd911f9d2ece7fbad7c346cf1e37c86d437879a959914b1",
     "local_path_dependencies": {
       "Petrel-rust": {
@@ -9187,16 +9187,16 @@
         "size_bytes": 97320
       },
       "src/client/live_plane.rs": {
-        "sha256": "910d75cde3a7c1b74b05094bd5cfb1dbe3295f9fa4ec39294b97b8322967bc5c",
-        "size_bytes": 637818
+        "sha256": "f850bbd484d004587efc545e7e57447060cefc9e299e08c0f17f82b4e3bc42c0",
+        "size_bytes": 638582
       },
       "src/client/live_plane_unit_tests.rs": {
         "sha256": "fad493fc0e08736daa6ac2b6e3f14c6bf7139c5c7c673d1c8dd353696ba528fd",
         "size_bytes": 462936
       },
       "src/client/live_sync.rs": {
-        "sha256": "04de423c915fb818a68ab3131cc19030f7a50759704b9ef073c1af133af8386a",
-        "size_bytes": 712496
+        "sha256": "1701729ab4b79e3435c34b2aa6026dcf63d4e3d2a8aeb21fd3c984e60927e108",
+        "size_bytes": 712949
       },
       "src/client/live_sync_directories.rs": {
         "sha256": "04c6276915fdad66564171a44904764da2b0afcfdf48066777d5da03a158626c",
@@ -9219,8 +9219,8 @@
         "size_bytes": 5600
       },
       "src/client/live_sync_unit_tests.rs": {
-        "sha256": "92471533fd273ede3a5d4bf079d375d300f5cabf2684f567ba470293281df216",
-        "size_bytes": 173643
+        "sha256": "ce701c52e7d5b900681b7ebbe5224c849c8f70e1483a3ef5d187cd8f918bb0b5",
+        "size_bytes": 173825
       },
       "src/client/message_erase.rs": {
         "sha256": "40e4633721323aa7e5dccfa781b38bbdcbf2154e7ccade8eba6ddddb85742264",
@@ -9995,8 +9995,8 @@
         "size_bytes": 87561
       },
       "tests/client_live_chat_data_plane.rs": {
-        "sha256": "42dd922f95ba8760717bbff3d41f405c671f46d6fddde19ea83d9391357c3a35",
-        "size_bytes": 700028
+        "sha256": "ce4800ce90a170f24d89e2dfd5591c914537505a48ba821d0a5814b6508e5499",
+        "size_bytes": 709312
       },
       "tests/client_live_chat_data_plane/archive_established.rs": {
         "sha256": "9477c6916a8f0bf1bbcf491834672c45427404f3dc0c5cab64592fb18eb50da5",
@@ -10531,7 +10531,7 @@
         "size_bytes": 186
       }
     },
-    "native_source_sha256": "9de56287c4d827710a9ccb95a9c9b37c36878a13aecefb2fcbd6f28a1ec1a482",
+    "native_source_sha256": "b12a23df05aee1c3f7129276a605e117546c6e2812d679b583eb6575ca02ff11",
     "repositories": {
       "Petrel": {
         "commit": "c89d4f2fd1b9c880f2b1768ef2125a92d349d0d2",
@@ -10554,7 +10554,7 @@
         "path": "../../catbird-atproto"
       },
       "catbird-mls": {
-        "commit": "54abefc71ef6b94b958c681da10ae67a2e8f6bb9",
+        "commit": "492c183aca55389ecaf69b4df65d2f9ec02cd6e1",
         "path": "../../catbird-mls"
       },
       "labyrinth": {

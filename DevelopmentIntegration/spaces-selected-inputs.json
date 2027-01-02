@@ -4,8 +4,8 @@
     "CatbirdMLSCore": {
       "path": "CatbirdMLSCore",
       "repository": "CatbirdMLSCore",
-      "source_git_head": "9029327e6e9facc8a55313b3b2af9318318182d1",
-      "source_jj_commit": "9029327e6e9facc8a55313b3b2af9318318182d1"
+      "source_git_head": "bc9095855cf680a33932d4480685385f517c0d87",
+      "source_jj_commit": "bc9095855cf680a33932d4480685385f517c0d87"
     },
     "Petrel": {
       "path": "Petrel",
@@ -28,8 +28,8 @@
     "catbird-mls": {
       "path": "catbird-mls",
       "repository": "catbird-mls",
-      "source_git_head": "54abefc71ef6b94b958c681da10ae67a2e8f6bb9",
-      "source_jj_commit": "54abefc71ef6b94b958c681da10ae67a2e8f6bb9"
+      "source_git_head": "492c183aca55389ecaf69b4df65d2f9ec02cd6e1",
+      "source_jj_commit": "492c183aca55389ecaf69b4df65d2f9ec02cd6e1"
     },
     "labyrinth": {
       "path": "labyrinth",
@@ -39,6 +39,6 @@
     }
   },
   "schema_version": 2,
-  "scope": "The v1.5.64 Apple framework is built from catbird-mls 54abefc7 and labyrinth af86da1c on all seven architectures, with Petrel c89d4f2f (4.0.0) and PetrelCatbird 58758bda (4.1.0). It adds channels. It is built on the maintainer's Mac with Scripts/local-ffi-release.sh, with the default version 5 backup writer.",
+  "scope": "The v1.5.65 Apple framework is built from catbird-mls 492c183a and labyrinth af86da1c on all seven architectures, with Petrel c89d4f2f (4.0.0) and PetrelCatbird 58758bda (4.1.0). It fixes invitations refused after a member removal. It is built on the maintainer's Mac with Scripts/local-ffi-release.sh, with the default version 5 backup writer.",
   "source_policy": "Selected baselines must remain ancestors; the artifact manifest separately records the final exact source identities and hashes."
 }
