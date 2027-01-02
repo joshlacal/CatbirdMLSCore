@@ -205,8 +205,19 @@ public final class MLSRealtimeStreamController {
     )
   }
 
-  public static func isRateLimitedError(_ error: Error) -> Bool {
-    String(describing: error).localizedCaseInsensitiveContains("RateLimited")
+  nonisolated public static func isRateLimitedError(_ error: Error) -> Bool {
+    if case CatbirdMLS.MlsFfiError.ChannelAuthRateLimited = error {
+      return true
+    }
+    if case let CatbirdMLS.MlsFfiError.Transport(status, _, _) = error, status == 429 {
+      return true
+    }
+    let description = String(describing: error)
+    return description.localizedCaseInsensitiveContains("RateLimited")
+      || description.localizedCaseInsensitiveContains("RateLimitExceeded")
+      || description.localizedCaseInsensitiveContains("HTTP 429")
+      || description.localizedCaseInsensitiveContains("status 429")
+      || description.localizedCaseInsensitiveContains("status=Some(429)")
   }
 
   public nonisolated static func isContextClosedError(_ error: Error) -> Bool {
@@ -445,6 +456,9 @@ extension MLSRealtimeStreamController {
       return message.contains("SubscriptionStreamError:")
     }
     if case CatbirdMLS.MlsError.Internal(let message) = error {
+      return message.contains("SubscriptionStreamError:")
+    }
+    if case CatbirdMLS.MlsFfiError.Internal(let message) = error {
       return message.contains("SubscriptionStreamError:")
     }
     return false

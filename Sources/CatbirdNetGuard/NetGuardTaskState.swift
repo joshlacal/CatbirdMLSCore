@@ -136,3 +136,83 @@ struct NetGuardTaskState {
     return nil
   }
 }
+
+/// Coordinates atomic `URLSession` invalidation with task creation, registration, and resumption so
+/// `underlyingSession.dataTask(with:)` is never invoked on an invalidated `URLSession` (which
+/// raises an uncatchable Objective-C exception that aborts across FFI) and in-flight task
+/// registration never races `invalidateAndCancel()`.
+final class NetGuardInvalidationState: @unchecked Sendable {
+  private let lock = NSLock()
+  private var invalidated = false
+
+  var isInvalidated: Bool {
+    lock.withLock { invalidated }
+  }
+
+  func ensureValid() throws {
+    let wasInvalidated = lock.withLock { invalidated }
+    if wasInvalidated {
+      throw NetGuardHTTPFetchError.underlying(URLError(.cancelled))
+    }
+  }
+
+  /// Marks the session invalidated. Returns `true` on the first transition only.
+  @discardableResult
+  func markInvalidated() -> Bool {
+    lock.withLock {
+      guard !invalidated else { return false }
+      invalidated = true
+      return true
+    }
+  }
+
+  func startDataTask(
+    on session: URLSession,
+    with request: URLRequest,
+    delegate: NetGuardSessionDelegate,
+    initialState: NetGuardTaskState
+  ) throws -> URLSessionDataTask {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !invalidated else {
+      throw NetGuardHTTPFetchError.underlying(URLError(.cancelled))
+    }
+    let task = session.dataTask(with: request)
+    delegate.register(task: task, initialState: initialState)
+    task.resume()
+    return task
+  }
+}
+
+/// Bridges Swift cooperative task cancellation to an asynchronously created `URLSessionDataTask`
+/// regardless of whether `onCancel` fires before or after `bind(_:delegate:)`.
+final class NetGuardCancellationBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var task: URLSessionDataTask?
+  private var cancelled = false
+
+  func bind(_ createdTask: URLSessionDataTask, delegate: NetGuardSessionDelegate) {
+    let shouldCancel = lock.withLock { () -> Bool in
+      if cancelled {
+        return true
+      }
+      task = createdTask
+      return false
+    }
+    if shouldCancel {
+      delegate.cancel(taskIdentifier: createdTask.taskIdentifier)
+      createdTask.cancel()
+    }
+  }
+
+  func cancel(delegate: NetGuardSessionDelegate) {
+    let activeTask = lock.withLock { () -> URLSessionDataTask? in
+      cancelled = true
+      return task
+    }
+    if let activeTask {
+      delegate.cancel(taskIdentifier: activeTask.taskIdentifier)
+      activeTask.cancel()
+    }
+  }
+}
