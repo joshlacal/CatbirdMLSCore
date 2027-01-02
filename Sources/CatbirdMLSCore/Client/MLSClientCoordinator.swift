@@ -1170,6 +1170,7 @@ public final class MLSClientCoordinator {
   @ObservationIgnored private let petrelTransport: PetrelPlatformTransport?
   @ObservationIgnored private let observerBridge: CoordinatorObserverBridge
   @ObservationIgnored private let outboxDrainCoalescer = OutboxDrainCoalescer()
+  @ObservationIgnored private let darwinWakeupCoalescer = MLSDarwinPushWakeupCoalescer()
   /// Holds the process awake while a background outbox drain runs and closes storage if the
   /// system is about to suspend it (`I9`). Replaceable in tests.
   @ObservationIgnored var backgroundAssertions: any MLSBackgroundAssertionProviding =
@@ -1683,12 +1684,19 @@ public final class MLSClientCoordinator {
   }
 
   private func performSingleConversationSyncPass(conversationId: String) async throws -> UInt32 {
-    let c = client
+    let mlsClient = client
     let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
-    let synced = try await runOffMain {
-      let count = try c.syncConversation(conversationId: conversationId)
-      try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
-      return count
+    let synced: UInt32
+    do {
+      synced = try await runOffMain {
+        let count = try mlsClient.syncConversation(conversationId: conversationId)
+        try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+        return count
+      }
+    } catch CatbirdMLS.MlsError.SyncIncomplete(let message) {
+      try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir) }
+      scheduleBackgroundOutboxDrain()
+      throw CatbirdMLS.MlsError.SyncIncomplete(message: message)
     }
     if synced > 0 {
       scheduleBackgroundOutboxDrain()
@@ -1708,14 +1716,21 @@ public final class MLSClientCoordinator {
   /// Decodes and applies one `blue.catbird.chat.subscribeEvents` DAG-CBOR or JSON frame off-main.
   @discardableResult
   public func applyRealtimeEventFrame(frameBytes: Data) async throws -> UInt32 {
-    let c = client
+    let mlsClient = client
     let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
-    let applied = try await runOffMain {
-      let count = try c.applyRealtimeEventFrame(frameBytes: frameBytes)
-      if count > 0 {
-        try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+    let applied: UInt32
+    do {
+      applied = try await runOffMain {
+        let count = try mlsClient.applyRealtimeEventFrame(frameBytes: frameBytes)
+        if count > 0 {
+          try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
+        }
+        return count
       }
-      return count
+    } catch CatbirdMLS.MlsError.SyncIncomplete(let message) {
+      try? await runOffMain { try MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir) }
+      scheduleBackgroundOutboxDrain()
+      throw CatbirdMLS.MlsError.SyncIncomplete(message: message)
     }
     if applied > 0 {
       scheduleBackgroundOutboxDrain()
@@ -1729,7 +1744,6 @@ public final class MLSClientCoordinator {
     guard !isHandleClosed else { return }
     if realtimeStream == nil {
       let c = client
-      let dir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
       #if DEBUG
       let allowLoopback = true
       #else
@@ -1745,20 +1759,9 @@ public final class MLSClientCoordinator {
             }
           }
         },
-        applyFrame: { frameBytes in
-          try await withCheckedThrowingContinuation { continuation in
-            Self.ffiDispatchQueue.async {
-              continuation.resume(with: Result {
-                let count = try MLSEngineErrorBridge.run {
-                  try c.applyRealtimeEventFrame(frameBytes: frameBytes)
-                }
-                if count > 0 {
-                  try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: dir)
-                }
-                return count
-              })
-            }
-          }
+        applyFrame: { [weak self] frameBytes in
+          guard let self else { throw CancellationError() }
+          return try await self.applyRealtimeEventFrame(frameBytes: frameBytes)
         },
         isHandleClosed: { [weak self] in
           self?.isHandleClosed ?? true
@@ -2502,6 +2505,7 @@ public final class MLSClientCoordinator {
 
   public func deleteAccountData() async throws {
     stopRealtimeStream()
+    darwinWakeupCoalescer.setSuspended(true)
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
@@ -2835,6 +2839,7 @@ public final class MLSClientCoordinator {
   @discardableResult
   public func prepareForBackground() async throws -> BackgroundCheckpointReport {
     stopRealtimeStream()
+    darwinWakeupCoalescer.setSuspended(true)
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     let c = client
@@ -2853,6 +2858,7 @@ public final class MLSClientCoordinator {
       try? MLSAppGroupStorage.applyProtectionAttributes(toDirectoryAndContents: dir)
     }
     isClosedForSession = false
+    darwinWakeupCoalescer.setSuspended(false)
     outboxDrainCoalescer.setSuspended(false)
     scheduleBackgroundOutboxDrain()
   }
@@ -2862,6 +2868,7 @@ public final class MLSClientCoordinator {
     onCloseCallback?()
     stopRealtimeStream()
     keyPackageReplenisher.reset()
+    darwinWakeupCoalescer.setSuspended(true)
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
@@ -2885,6 +2892,7 @@ public final class MLSClientCoordinator {
     onCloseCallback?()
     stopRealtimeStream()
     keyPackageReplenisher.reset()
+    darwinWakeupCoalescer.setSuspended(true)
     outboxDrainCoalescer.setSuspended(true)
     petrelTransport?.invalidatePrewarmedServiceAuth()
     darwinToken?.unregister(notificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification)
@@ -3009,10 +3017,29 @@ public final class MLSClientCoordinator {
   fileprivate func handleDarwinNotification() {
     darwinWakeupCount += 1
     guard !isHandleClosed else { return }
-    let c = client
-    Self.backgroundMaintenanceQueue.async {
-      try? c.handleDarwinPushWakeup()
-    }
+    let mlsClient = client
+    let mlsDir = MLSAppGroupStorage.mlsDirectoryURL(storageRoot: storageRootURL)
+    darwinWakeupCoalescer.schedule(
+      on: Self.backgroundMaintenanceQueue,
+      isHandleClosed: { mlsClient.isHandleClosed() },
+      perform: { [weak self] in
+        do {
+          try MLSEngineErrorBridge.run {
+            try mlsClient.handleDarwinPushWakeup()
+          }
+          try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: mlsDir)
+          Task { @MainActor [weak self] in
+            self?.scheduleBackgroundOutboxDrain()
+          }
+        } catch CatbirdMLS.MlsError.SyncIncomplete(let message) {
+          try? MLSAppGroupStorage.applyProtectionAttributesToNewEntries(in: mlsDir)
+          Task { @MainActor [weak self] in
+            self?.scheduleBackgroundOutboxDrain()
+          }
+          throw CatbirdMLS.MlsError.SyncIncomplete(message: message)
+        }
+      }
+    )
   }
 
   func runOffMain<T: Sendable>(

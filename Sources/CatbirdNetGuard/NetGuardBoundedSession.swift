@@ -183,8 +183,7 @@ public struct NetGuardSessionGuards: Sendable {
 public final class NetGuardBoundedSession: @unchecked Sendable {
   private let sessionDelegate: NetGuardSessionDelegate
   private let delegateQueue: OperationQueue
-  private let invalidationLock = NSLock()
-  private var isInvalidated = false
+  private let invalidation = NetGuardInvalidationState()
   public let underlyingSession: URLSession
   public let guards: NetGuardSessionGuards?
 
@@ -195,7 +194,12 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     guards: NetGuardSessionGuards? = .system
   ) {
     self.guards = guards
-    let delegate = NetGuardSessionDelegate(trustDelegate: trustDelegate, guards: guards)
+    let invalidationState = invalidation
+    let delegate = NetGuardSessionDelegate(
+      trustDelegate: trustDelegate,
+      guards: guards,
+      onDidBecomeInvalid: { invalidationState.markInvalidated() }
+    )
     let underlyingQueue = DispatchQueue(
       label: "blue.catbird.netguard.bounded-url-session",
       qos: .userInitiated,
@@ -224,9 +228,7 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
   /// Cancels outstanding requests and shuts the session down. Later `perform` and `performSync`
   /// calls throw `NetGuardHTTPFetchError.underlying(URLError(.cancelled))`.
   public func invalidateAndCancel() {
-    invalidationLock.lock()
-    defer { invalidationLock.unlock() }
-    isInvalidated = true
+    guard invalidation.markInvalidated() else { return }
     underlyingSession.invalidateAndCancel()
   }
 
@@ -237,6 +239,7 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     validateInitialHop: (@Sendable (URL) async throws -> URL)? = nil
   ) async throws -> NetGuardHTTPResponse {
     precondition(policy.maximumBytes > 0, "maximumBytes must be positive")
+    try invalidation.ensureValid()
     let started = DispatchTime.now().uptimeNanoseconds
     let activeGuards = activeGuards(for: request, exemptHosts: policy.exemptHosts)
     let validatedRequest = try await prepareAsyncRequest(
@@ -250,21 +253,31 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     effectivePolicy.totalTimeout = transferTimeout
 
     try Task.checkCancellation()
-    let task = try makeDataTask(with: validatedRequest)
+    try invalidation.ensureValid()
+    let cancelBox = NetGuardCancellationBox()
+    let checksPeer = activeGuards != nil
     do {
       let response = try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
-          sessionDelegate.register(
-            task: task,
-            policy: effectivePolicy,
-            checksPeer: activeGuards != nil,
-            target: .async(continuation)
-          )
-          task.resume()
+          do {
+            let initialState = NetGuardTaskState(
+              policy: effectivePolicy,
+              checksPeer: checksPeer,
+              target: .async(continuation)
+            )
+            let task = try invalidation.startDataTask(
+              on: underlyingSession,
+              with: validatedRequest,
+              delegate: sessionDelegate,
+              initialState: initialState
+            )
+            cancelBox.bind(task, delegate: sessionDelegate)
+          } catch {
+            continuation.resume(throwing: error)
+          }
         }
       } onCancel: {
-        sessionDelegate.cancel(taskIdentifier: task.taskIdentifier)
-        task.cancel()
+        cancelBox.cancel(delegate: sessionDelegate)
       }
       try Task.checkCancellation()
       return response
@@ -284,6 +297,7 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     precondition(!Thread.isMainThread, "NetGuardBoundedSession.performSync must never block the main thread")
     precondition(policy.maximumBytes > 0, "maximumBytes must be positive")
     precondition(timeoutSeconds > 0, "timeoutSeconds must be positive")
+    try invalidation.ensureValid()
 
     let started = DispatchTime.now().uptimeNanoseconds
     let activeGuards = activeGuards(for: request, exemptHosts: policy.exemptHosts)
@@ -303,14 +317,17 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
     }
 
     let waiter = NetGuardSyncWaiter()
-    let task = try makeDataTask(with: request)
-    sessionDelegate.register(
-      task: task,
+    let initialState = NetGuardTaskState(
       policy: policy,
       checksPeer: activeGuards != nil,
       target: .sync(waiter)
     )
-    task.resume()
+    let task = try invalidation.startDataTask(
+      on: underlyingSession,
+      with: request,
+      delegate: sessionDelegate,
+      initialState: initialState
+    )
 
     guard let outcome = waiter.wait(timeoutSeconds: remaining) else {
       sessionDelegate.remove(taskIdentifier: task.taskIdentifier)
@@ -318,17 +335,6 @@ public final class NetGuardBoundedSession: @unchecked Sendable {
       throw NetGuardHTTPFetchError.timedOut(seconds: timeoutSeconds)
     }
     return try outcome.get()
-  }
-
-  /// `URLSession` raises an Objective-C exception, which Swift cannot catch, for a task created after
-  /// invalidation. Creating the task under the lock closes the race with `invalidateAndCancel()`.
-  private func makeDataTask(with request: URLRequest) throws -> URLSessionDataTask {
-    invalidationLock.lock()
-    defer { invalidationLock.unlock() }
-    guard !isInvalidated else {
-      throw NetGuardHTTPFetchError.underlying(URLError(.cancelled))
-    }
-    return underlyingSession.dataTask(with: request)
   }
 
   private func activeGuards(for request: URLRequest, exemptHosts: Set<String>) -> NetGuardSessionGuards? {

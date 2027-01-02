@@ -123,9 +123,11 @@ struct MLSRealtimeFrameFailureTests {
     let uninitialized: Error = CatbirdMLS.MlsError.ContextNotInitialized(message: "")
     let badTicket: Error =
       CatbirdMLS.MlsError.InvalidState(message: "SubscriptionStreamError:InvalidTicket")
+    let rawFfiStreamError: Error =
+      CatbirdMLS.MlsFfiError.Internal(message: "Invalid state: SubscriptionStreamError:CursorExpired")
     let notReady: Error = CatbirdMLS.MlsError.InvalidState(message: "group is not ready")
     let badTag: Error = CatbirdMLS.MlsError.Cryptography(message: "bad tag")
-    let ending = [CancellationError(), closed, uninitialized, badTicket]
+    let ending = [CancellationError(), closed, uninitialized, badTicket, rawFfiStreamError]
     let surviving = [syncIncomplete, rateLimited, notReady, badTag]
 
     for error in ending {
@@ -134,6 +136,20 @@ struct MLSRealtimeFrameFailureTests {
     for error in surviving {
       #expect(!MLSRealtimeStreamController.frameFailureEndsConnection(error))
     }
+
+    let pdsRateLimit = CatbirdMLS.MlsError.Internal(
+      message: "Internal error: Transport error (status 429, retryable=true): RateLimitExceeded"
+    )
+    let raw429 = CatbirdMLS.MlsFfiError.Transport(status: 429, retryable: true, message: "Too Many Requests")
+    let channel429 = CatbirdMLS.MlsFfiError.ChannelAuthRateLimited(
+      channelSpaceUri: "at:space/did:plc:x/blue.catbird.chat.channels/default",
+      retryAfterSeconds: 30,
+      reason: "slow down"
+    )
+    #expect(MLSRealtimeStreamController.isRateLimitedError(pdsRateLimit))
+    #expect(MLSRealtimeStreamController.isRateLimitedError(raw429))
+    #expect(MLSRealtimeStreamController.isRateLimitedError(channel429))
+    #expect(!MLSRealtimeStreamController.isRateLimitedError(badTag))
   }
 
   @Test("A burst of frame failures runs one repair sync")
