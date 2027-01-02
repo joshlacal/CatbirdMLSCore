@@ -54,27 +54,31 @@ enum NetGuardCompletionTarget {
 
 final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let trustDelegate: (any URLSessionDelegate)?
+  private let onDidBecomeInvalid: @Sendable () -> Void
   let guards: NetGuardSessionGuards?
   let lock = NSLock()
   var tasks: [Int: NetGuardTaskState] = [:]
   private let metricsFallbackQueue = DispatchQueue(label: "blue.catbird.netguard.bounded-url-session.metrics")
 
-  init(trustDelegate: (any URLSessionDelegate)?, guards: NetGuardSessionGuards?) {
+  init(
+    trustDelegate: (any URLSessionDelegate)?,
+    guards: NetGuardSessionGuards?,
+    onDidBecomeInvalid: @escaping @Sendable () -> Void = {}
+  ) {
     self.trustDelegate = trustDelegate
     self.guards = guards
+    self.onDidBecomeInvalid = onDidBecomeInvalid
   }
 
   func register(
     task: URLSessionDataTask,
-    policy: NetGuardHTTPRequestPolicy,
-    checksPeer: Bool,
-    target: NetGuardCompletionTarget
+    initialState: NetGuardTaskState
   ) {
     let taskID = task.taskIdentifier
     lock.withLock {
-      tasks[taskID] = NetGuardTaskState(policy: policy, checksPeer: checksPeer, target: target)
+      tasks[taskID] = initialState
     }
-    if let deadline = policy.totalTimeout {
+    if let deadline = initialState.policy.totalTimeout {
       scheduleTimeout(deadline, taskID: taskID, task: task)
     }
   }
@@ -85,6 +89,25 @@ final class NetGuardSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
 
   func cancel(taskIdentifier: Int) {
     lock.withLock { tasks[taskIdentifier]?.cancelledByCaller = true }
+  }
+
+  func urlSession(_: URLSession, didBecomeInvalidWithError error: (any Error)?) {
+    onDidBecomeInvalid()
+    let pendingStates: [NetGuardTaskState] = lock.withLock {
+      let drained = Array(tasks.values)
+      tasks.removeAll()
+      return drained
+    }
+    let terminalError: any Error = error ?? URLError(.cancelled)
+    for state in pendingStates {
+      if state.cancelledByCaller {
+        state.target.finish(.failure(CancellationError()))
+      } else if let failure = state.failure {
+        state.target.finish(.failure(failure))
+      } else {
+        state.target.finish(.failure(NetGuardHTTPFetchError.underlying(terminalError)))
+      }
+    }
   }
 
   #if canImport(Darwin)

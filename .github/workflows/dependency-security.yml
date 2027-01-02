@@ -2,7 +2,8 @@ name: Dependency Security
 
 # Scans every committed SwiftPM Package.resolved lockfile and the pinned native
 # catbird-mls Cargo.lock with osv-scanner on Linux (ubuntu-24.04), uploads SARIF
-# results to GitHub Code Scanning, and fails the check on high or critical advisories.
+# results to GitHub Code Scanning, and fails the check on medium, high, critical,
+# or unrated advisories.
 
 on:
   pull_request:
@@ -147,7 +148,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: Enforce high/critical vulnerability gate
+      - name: Enforce medium/high/critical and unrated vulnerability gate
         shell: python3 {0}
         run: |
           import json
@@ -171,6 +172,8 @@ jobs:
               sys.exit(1)
 
           high_or_critical = []
+          medium_or_moderate = []
+          unrated = []
           all_findings = []
 
           for result in results:
@@ -194,10 +197,16 @@ jobs:
                       except ValueError:
                           score = None
                       is_high = db_sev in {"HIGH", "CRITICAL"} or (score is not None and score >= 7.0)
+                      is_medium = db_sev in {"MEDIUM", "MODERATE"} or (score is not None and score >= 4.0)
+                      is_unrated = db_sev == "" and score is None
                       finding = f"{source}: {pkg_name}@{pkg_ver} -> {vid} (severity={db_sev or 'N/A'}, cvss={score_str or 'N/A'})"
                       all_findings.append(finding)
                       if is_high:
                           high_or_critical.append(finding)
+                      elif is_medium:
+                          medium_or_moderate.append(finding)
+                      elif is_unrated:
+                          unrated.append(finding)
 
           if not all_findings:
               print("No known vulnerabilities detected by osv-scanner.")
@@ -207,12 +216,20 @@ jobs:
           for item in all_findings:
               print(f"  - {item}")
 
-          if high_or_critical:
-              for item in high_or_critical:
-                  print(f"::error::High/Critical advisory: {item}")
+          blocking = False
+          for item in high_or_critical:
+              print(f"::error::High/Critical advisory: {item}")
+              blocking = True
+          for item in medium_or_moderate:
+              print(f"::error::Medium/Moderate advisory: {item}")
+              blocking = True
+          for item in unrated:
+              print(f"::error::Unrated advisory: {item}")
+              blocking = True
+          if blocking:
               sys.exit(1)
 
-          print("No High or Critical advisories found.")
+          print("No Medium, High, Critical, or Unrated advisories found.")
 
   upload-sarif:
     name: Upload SARIF
